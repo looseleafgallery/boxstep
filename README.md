@@ -13,6 +13,7 @@ it, and when, is not decided here; whoever uses it decides that.
 | `core/ingest.py` | the command line, installed as `herdr-inbox-ingest`: writes and reads lists and cards |
 | `core/inbox.py` | the pane the operator reads and answers in |
 | [`core/CARD.md`](core/CARD.md) | the contract: card fields, sources, an agent's list, answers, and the command line |
+| [`docs/agent-model.md`](docs/agent-model.md) | design, not built: roles, instances, sessions and how a list follows them |
 | `adapters/herdr/inbox/` | herdr plugin `signal426.inbox`, which opens the pane as a popup |
 | `adapters/herdr/pick/` | herdr plugin `signal426.pick`, the agent picker, which shows each agent's open count |
 | `adapters/herdr/agent-focus.sh` | jumps to the pane running a named session |
