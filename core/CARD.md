@@ -63,6 +63,10 @@ Ingest holds the numbering rule, so it doesn't rest on the agent's memory:
 - An open item's content can't change under its number. New content needs a new number.
 - Either refusal exits 3, writes nothing, and names the next free number.
 - `cards.json` records the writer's `CLAUDE_CODE_SESSION_ID` as `session_id`.
+- `cards.json` keeps `item_hashes`, a map from an item's number to the SHA-256 of its headline:
+  `question`, else `action`, with surrounding quotes stripped, whitespace collapsed and case
+  folded. A number's hash is set once and kept after the item closes and drops out of the list, and
+  `--adopt` carries it over, so an answer given by number can be traced to the text it answered.
 
 The pane shows the focused pane's agent by default, from its `agent-<name>` source only. `t`
 switches to every source. The header gives the list's age without warning about it. It warns when

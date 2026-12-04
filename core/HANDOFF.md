@@ -1,6 +1,6 @@
 # Inbox handoff
 
-Updated 2026-12-04T23:00Z.
+Updated 2026-12-04T23:36Z.
 
 ## State
 
@@ -30,6 +30,11 @@ Updated 2026-12-04T23:00Z.
     for the same pair is harmless.
   - Not covered: the agent space (`~/.agents/<name>/`) is still keyed by name, so a renamed session
     starts with an empty handoff. Moving the space is a separate change.
+
+- **Item hashes** (2026-12-01, brought here 2026-12-04). An agent list's `cards.json` keeps
+  `item_hashes`, described in `CARD.md`. Something outside this repo reads them straight from
+  `cards.json` today, to check an answer given by number against the item's text. Any redesign of
+  the store must keep them, or an equivalent that check can read.
 
 ## Next
 

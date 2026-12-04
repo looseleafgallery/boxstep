@@ -674,6 +674,25 @@ class Ingest(unittest.TestCase):
         self.assertEqual(res.returncode, 0, res.stderr)
         self.assertIn("next free #9", res.stdout)
 
+    def test_agent_list_keeps_a_hash_of_every_item_for_good(self):
+        import hashlib
+        self.assertEqual(self.agent_list([{"id": "4", "question": "Let ledger leads push?"}]).returncode, 0)
+        self.assertEqual(self.agent_list([]).returncode, 0)
+        doc = self.agent_doc()
+        want = hashlib.sha256(b"let ledger leads push?").hexdigest()
+        self.assertEqual(doc["item_hashes"], {"4": want})
+        cards = doc["cards"]
+        for c in cards:
+            c["closed_seen_at"] = "2000-01-01T00:00:00Z"  # long closed: dropped from the cards next write
+        with open(os.path.join(self.cache, "herdr-inbox", "agent-dotfiles", "cards.json"), "w") as f:
+            json.dump(doc, f)
+        self.assertEqual(self.agent_list([{"id": "5", "action": "push"}]).returncode, 0)
+        doc = self.agent_doc()
+        self.assertEqual([c["id"] for c in doc["cards"]], ["5"])
+        self.assertEqual(doc["item_hashes"]["4"], want)  # kept after the item itself is gone
+        self.assertEqual(self.adopt("renamed", "dotfiles").returncode, 0)
+        self.assertEqual(self.agent_doc("renamed")["item_hashes"]["4"], want)
+
     def adopt(self, new, old):
         return self.ingest("--agent", new, "--adopt", old)
 
