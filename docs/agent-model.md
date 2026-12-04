@@ -1,6 +1,6 @@
 # Agent model
 
-Written 2026-12-01T23:09Z. A design, not built. The code today keys everything by session name;
+Written 2026-12-01T23:09Z, updated 2026-12-04T22:57Z. A design, not built. The code today keys everything by session name;
 see "What this replaces".
 
 ## Decisions
@@ -76,11 +76,49 @@ on the architect's list (open as of 2026-12-01T23:09Z). Until they are adopted t
 - A fresh start with zero, one and two orphans.
 - A rename in the middle of a session.
 
-## Not verified, and the design depends on them
+## What the harness was measured to do
 
-- Whether the harness session id survives a resume, `/clear` and compaction.
-- Whether a session-end hook exists, and what it carries.
-- Whether the first prompt after `/rename` carries the new title.
+Measured 2026-12-04 on Claude Code 2.1.337 with a throwaway hook that logged its input. Every run
+was headless (`-p`), so "the next prompt" was always a new process resuming the session.
+
+| Question | Measured |
+|---|---|
+| Does the session id survive a resume? | Yes. Same `session_id` and `transcript_path`; SessionStart `source` is `resume`. |
+| A compaction? | Yes, for `/compact`. PreCompact fires, then SessionStart with `source: compact`, same id and path. |
+| `/clear`? | No. SessionEnd fires for the old id with `reason: clear`, then SessionStart with `source: clear` and a new id and a new transcript. The title carries over. The old id can still be resumed. |
+| Is there a session-end hook? | Yes, SessionEnd: `session_id`, `transcript_path`, `cwd`, `reason`. It carries no `session_title`. |
+| When does it fire? | On a run finishing, on `/clear`, and on SIGTERM, SIGHUP and SIGINT. Not on SIGKILL. |
+| Does a hook fire at `/rename`? | No, and no UserPromptSubmit fires for the command. |
+| Does the next prompt carry the new title? | Yes, on SessionStart and UserPromptSubmit of the next run. |
+| What do the subagent hooks carry? | The parent's `session_id` and `transcript_path`, an `agent_id` and `agent_type`; SubagentStop adds `agent_transcript_path`. No timestamp. A compaction produces a SubagentStop with an empty `agent_type` and no SubagentStart. |
+
+What follows for the lifecycle:
+
+- `session_title` is on SessionStart and UserPromptSubmit only. A session's end must be matched by
+  `session_id`.
+- A killed session leaves no SessionEnd, so "no live session" can't rest on that event alone.
+- `/clear` gives a new session id, so "a resumed session is the same instance" needs a rule for it.
+  The pair SessionEnd `reason: clear` and SessionStart `source: clear` identifies it.
+- Several sessions can carry one name at once, each with its own id.
+
+Not exercised: an interactive session (quit, ctrl-d, a closed pane, a second prompt in the same
+process after `/rename`), automatic compaction, `--continue`, `--fork-session`, named agent types
+and nested subagents.
+
+## Threads and grants
+
+Decided by the operator in the `architect` session on 2026-12-04, as the architect relayed it; not
+read from the operator's session by the writer of this file. The operator's words, on the
+architect's summary: "1. thread model and grants sounds great".
+
+- The unit is a thread: one decision with its trail, beginning at the first proposal.
+- Its states are proposed, decided, done and dropped. A re-proposal is a new version. `blocked_by`
+  is the one edge between threads.
+- A ruling is a grant, bound to one version of a proposal and delivered to the acting session on
+  the operator's key press.
+
+Not built. Until it is, and until whoever sets the rules for sessions changes them, an answer
+counts only where it is typed today.
 
 ## What this replaces
 
