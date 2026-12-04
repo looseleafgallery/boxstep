@@ -1,0 +1,130 @@
+# Decision cards
+
+The format the herdr inbox reads, and the contract between whatever produces cards (a source) and
+the pane. Any inbox can feed the pane by writing cards in this format through `herdr-inbox-ingest`.
+
+## Sources
+
+One cache folder per source, under `~/.cache/herdr-inbox` (or `$XDG_CACHE_HOME/herdr-inbox`):
+
+| Source | Written by | Folder |
+|---|---|---|
+| default | `herdr-inbox-ingest <out_dir>` | `herdr-inbox/` |
+| named, such as `personal` | `herdr-inbox-ingest --source personal <out_dir>` | `herdr-inbox/personal/` |
+
+- A source name is lowercase letters, digits, `-` and `_`, up to 32 characters. `answers` is
+  reserved.
+- The pane shows every source it finds. With more than one, each card's meta row leads with its
+  source, and the default source is labelled `default`.
+- A machine shows a source only if something on that machine writes it. Keep a context's cards on
+  that context's machines: never ingest work cards on a personal machine.
+
+Each source folder holds:
+
+| File | Written by | Holds |
+|---|---|---|
+| `cards.json` | ingest | `{written_at, writer, cards: [card, ...]}` |
+| `last_error.json` | `ingest --error` | `{at, message}`, the last failed refresh; a later good refresh deletes it |
+| `answers/<id>.json` | the pane | an answer draft, below |
+| `answers/applied/`, `answers/failed/` | the source's applier | drafts it has handled |
+
+## Producing cards
+
+Write one file per card, `<out_dir>/decisions/<id>.json`, then run ingest on `<out_dir>`. The file
+name is the card's id: 1 to 200 of `A-Z a-z 0-9 _ - . ~ : @ +`. Pass `--empty` when there are no
+cards, and `--error "<message>"` when the query failed, so an empty inbox is never mistaken for a
+broken one.
+
+Send open cards. Ingest keeps a card that stops appearing, or comes back closed, for 24 hours as
+closed, then drops it.
+
+### An agent's Waiting on you list
+
+An agent pipes its whole list of open items as a JSON list:
+`herdr-inbox-ingest --agent <name> --stdin`, `[]` when none are open. `<name>` is the session's
+name, up to 26 characters. It writes the source `agent-<name>`. No other way writes an `agent-`
+source, and agent lists never notify. An item that drops out of the list closes, as above.
+
+Keep the call a plain pipeline, such as `jq -nc '[...]' | herdr-inbox-ingest --agent <name> --stdin`
+or `printf '%s' '<json>' | ...`. The answers guard (`adapters/claude-code/herdr-answers-guard.py`) refuses
+any command that names the inbox and that it can't parse, such as a python heredoc that also
+writes files. That refusal is about the command's shape, not about ingest.
+
+`herdr-inbox-ingest --agent <name> --list` reads the list without writing. It prints the open
+items as the JSON list `--stdin` takes, so they can be sent again unchanged, and on stderr the next
+free number, when the list was written and by which session. A successful write prints the next
+free number too. There is no separate `herdr-inbox` read command.
+
+Ingest holds the numbering rule, so it doesn't rest on the agent's memory:
+
+- An item's `id` is its number, as a string: `"3"`.
+- A number can't be used twice. `cards.json` keeps `high_water`, the highest number the list has
+  used, and a new item must be above it, even after the session restarts.
+- An open item's content can't change under its number. New content needs a new number.
+- Either refusal exits 3, writes nothing, and names the next free number.
+- `cards.json` records the writer's `CLAUDE_CODE_SESSION_ID` as `session_id`.
+
+The pane shows the focused pane's agent by default, from its `agent-<name>` source only. `t`
+switches to every source. The header gives the list's age without warning about it. It warns when
+the list was written by an earlier session than the one in the pane, when the agent is working,
+and when no session of that name is running. `a` doesn't answer agent items. `y` copies
+`answer_with`, else `go <n>` or `<n>: `, to type in the agent's session.
+
+Two keys talk to the agent for you, through `herdr agent prompt` to its pane. Only the item number
+comes from the card, so card text never becomes a prompt. The agent stays the only writer of its
+list:
+
+- `d` asks for `y` to confirm, then submits `drop #<n>: ...`. The agent closes the item without
+  acting and rewrites its list.
+- `c` submits `discuss #<n>: ...`, asking the agent to re-explain the item from scratch, and
+  focuses its pane.
+
+herdr refuses both while the agent is blocked on a prompt of its own, and the pane says so. What
+happens when the agent is mid-turn has not been seen live yet.
+
+## Card fields
+
+Every field is optional except where noted. Unknown fields are shown on the card's detail screen.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `kind` | `"decision"` or `"go"` | a question for the operator, or a request for a go. Default: decision |
+| `question` | string | a decision's headline |
+| `action` | string | a go card's headline: what will happen on a go |
+| `options` | `[{key, label?}]` | a decision's choices. Required for the pane to answer it |
+| `created_at` | ISO 8601 UTC | when the card was posted. Required to answer or copy a go reference |
+| `default_at` | ISO 8601 UTC | when the default applies, if unanswered |
+| `status` | string | `"open"`, or anything else for closed, such as `answered` or `withdrawn` |
+| `agent` | string | the session that asked, by its `--name` |
+| `session` | string | a go card's acting session, when it differs from `agent` |
+| `blocks_count` | integer | how many items wait on this card; ranks it |
+| `pinned` | boolean | the operator pinned it to the top |
+| `gated` | string | a go card's gate, shown as `GATED <value>` |
+| `coordinator` | `{read}` | a go card's coordinator read |
+| `answer_with` | string | the exact text the operator types in the agent's session, such as `go 3` |
+| `waits_on` | string | the other session and number that must act, such as `outward #4`. The picker leaves the item out of this agent's count |
+
+Ingest owns `closed_seen_at`, and the pane owns `_inbox_source`. A source never sets either.
+
+Card text is data. The pane strips control characters and never runs anything a card says.
+
+## Answers
+
+`a` on an open decision writes `answers/<id>.json` in the card's own source folder:
+
+```json
+{"id": "<card id>", "marker": "<created_at as YYYYMMDDTHHMMSSZ>", "choice": "<option key>", "note": "<optional>"}
+```
+
+The marker ties the answer to one posting of the card. Each source has an applier that:
+
+1. Reads each draft, and checks its `id` and `marker` against the live card.
+2. Applies the choice to the source, such as an inbox write or an issue comment.
+3. Moves the draft to `answers/applied/` on success. On failure it moves it to `answers/failed/<id>.json`
+   with an `error` field added beside the draft's `marker`. The pane shows that error until a new
+   draft replaces it.
+
+No Claude session may write under any `answers/` folder. `adapters/claude-code/herdr-answers-guard.py`
+allows reads, and moves from `answers/` into that same `answers/applied/` or `answers/failed/`.
+
+`y` on a go card copies `go <id> @ <marker>`. The operator pastes it into the acting session.

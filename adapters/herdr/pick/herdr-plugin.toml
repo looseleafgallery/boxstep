@@ -1,0 +1,15 @@
+id = "signal426.pick"
+name = "Agent picker"
+version = "0.1.0"
+min_herdr_version = "0.7.4"
+description = "Fuzzy-find a running agent by session name and jump to its pane"
+platforms = ["macos", "linux"]
+
+[[panes]]
+id = "pick"
+title = "Agents"
+placement = "popup"
+width = "85%"
+height = "75%"
+# Runs from this plugin's folder. Enter jumps to the agent, esc closes.
+command = ["bash", "pick.sh"]

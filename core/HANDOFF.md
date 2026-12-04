@@ -1,0 +1,59 @@
+# Inbox handoff
+
+Updated 2026-12-04T23:00Z.
+
+## State
+
+- The inbox takes more than one source:
+  - `herdr-inbox-ingest --source <name>` writes `~/.cache/herdr-inbox/<name>/`. Without the flag it
+    writes the root as before, so the first writer needs no change.
+  - The pane merges every source. With more than one, each card shows its source and the header
+    shows each source's age.
+  - Answers go to the card's own source folder.
+  - The answers guard covers every source's `answers/`, and refuses moves between sources.
+- `CARD.md` is the card format and the source and applier contract.
+- A card with no `kind` is a decision everywhere, `a` included. Until this fix `a` refused it
+  with "a answers decision cards only", while the list showed it as a decision.
+
+- `herdr-inbox-ingest --agent <name> --list` reads
+  an agent's list: open items as JSON on stdout, next free number on stderr. A write prints the
+  next free number too. Pipe `--list` through `jq` into `--stdin` to add an item; the answers
+  guard passes that pipeline.
+
+- **Renaming a session keeps its list** (2026-12-01). `herdr-inbox-ingest --agent <new> --adopt
+  <old>` moves the old list's cards and its high water to `agent-<new>`.
+  - It moves the open cards and those closed in the last 24 hours, and takes the higher of the two
+    high waters.
+  - It retires the old folder: `cards.json` goes, and `retired.json` names the new list. The pane
+    stops showing it, and `--stdin` or `--list` under the old name exits 3 and points at the new one.
+  - It is refused, with nothing written, when the new name already has open items. Running it again
+    for the same pair is harmless.
+  - Not covered: the agent space (`~/.agents/<name>/`) is still keyed by name, so a renamed session
+    starts with an empty handoff. Moving the space is a separate change.
+
+## Next
+
+- A source fed from an issue tracker:
+  - A script that reads issues labelled `needs-you` with `gh` and writes them out as cards.
+  - An applier that posts each answer as an issue comment that carries the marker.
+  - A `launchd` job that runs both. Opt-in per machine, through config.
+- The issue body format that carries a card's fields. Proposed, not agreed. In short:
+  - Card id `<source>-<number>`, title is the question or action, labels `needs-you`
+    (open card), `go` (go card) and `pinned`. Closed or unlabelled is closed.
+  - One hidden block in the body, `<!-- herdr-card v1 {json} -->`, holding `created_at` and
+    `options` (required) and the other card fields; `>` escaped as `\u003e`.
+  - Asking again edits the block with a new `created_at`, so the marker changes.
+  - Answer comment, first line `herdr-answer: <key> @ <marker>`; the applier rechecks the issue
+    is open, labelled and on the same marker before posting.
+  - Open: who may ask; who applies the default; whether a malformed issue reaches the pane.
+- Open-card count in herdr's sidebar through `herdr pane report-metadata`. Untested from a popup
+  plugin.
+
+## Installed
+
+- Not installed from this repo yet: the live links still point at the copies this code was moved
+  from. `install.sh` links `~/.local/bin/herdr-inbox-ingest` to `core/ingest.py` and the plugin to
+  `adapters/herdr/inbox`, whose `inbox.py` is a link to `core/inbox.py`. The pane runs fresh on
+  each popup open, so a pull in the linked checkout installs it.
+
+Tests: `python3 -m unittest core/test_inbox.py adapters/claude-code/test_herdr_answers_guard.py`.

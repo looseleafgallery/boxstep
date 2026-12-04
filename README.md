@@ -1,0 +1,51 @@
+# boxstep
+
+The decision inbox: where sessions put the questions and goes they need from the operator, and
+where the operator reads and answers them.
+
+It owns the app, the shapes that go in and out of it, and the store. What a session should do with
+it, and when, is not decided here; whoever uses it decides that.
+
+## What is where
+
+| Path | What it is |
+|---|---|
+| `core/ingest.py` | the command line, installed as `herdr-inbox-ingest`: writes and reads lists and cards |
+| `core/inbox.py` | the pane the operator reads and answers in |
+| [`core/CARD.md`](core/CARD.md) | the contract: card fields, sources, an agent's list, answers, and the command line |
+| `adapters/herdr/inbox/` | herdr plugin `signal426.inbox`, which opens the pane as a popup |
+| `adapters/herdr/pick/` | herdr plugin `signal426.pick`, the agent picker, which shows each agent's open count |
+| `adapters/herdr/agent-focus.sh` | jumps to the pane running a named session |
+| `adapters/claude-code/herdr-answers-guard.py` | Claude Code hook that keeps sessions from writing answers |
+
+The store is `~/.cache/herdr-inbox` (or `$XDG_CACHE_HOME/herdr-inbox`). Nothing outside this repo
+reads or writes its files: use `herdr-inbox-ingest`.
+
+Code that names a multiplexer or an agent harness belongs under `adapters/`. `core/` still calls
+herdr and reads Claude Code's session id in a few places; those move out in later steps.
+
+## Install
+
+    ./install.sh
+    ./check.sh
+
+`install.sh` makes these, and changes nothing that isn't its own:
+
+- `~/.local/bin/herdr-inbox-ingest` and `~/.local/bin/herdr-agent-focus.sh`
+- `~/.claude/hooks/herdr-answers-guard.py`
+- the herdr plugins `signal426.inbox` and `signal426.pick`, when herdr is installed
+
+A link or plugin that points somewhere else is left alone. To take one over from a checkout these
+files used to live in, name it: `./install.sh --replace-from <that checkout>`, as often as needed.
+
+Not done here, because it belongs to the machine's own setup: key bindings for the plugins and the
+jump script, registering the hook in Claude Code's settings (the entry is in
+[`adapters/claude-code/HANDOFF.md`](adapters/claude-code/HANDOFF.md)), and installing `fzf` and `jq`
+for the picker.
+
+The links point into this checkout, so a pull installs the new version, and checking out a branch
+without a file removes it.
+
+## Tests
+
+    python3 -m unittest core/test_inbox.py adapters/claude-code/test_herdr_answers_guard.py test_install.py
