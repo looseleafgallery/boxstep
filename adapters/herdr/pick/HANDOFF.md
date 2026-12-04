@@ -1,6 +1,6 @@
 # herdr agent picker handoff
 
-Updated 2026-11-04T19:48Z.
+Updated 2026-12-01T20:15Z.
 
 ## State
 
@@ -8,11 +8,12 @@ Updated 2026-11-04T19:48Z.
   name (`--name` or `/rename`), else its terminal title, with status, workspace, tab and folder.
   fzf filters, the preview shows the agent's recent screen, enter focuses it, esc closes.
 - Names resolve because herdr's Claude hook records each pane's session id; without it the picker
-  falls back to titles. `checks/herdr.sh` checks the hook and the plugin link.
+  falls back to titles. `check.sh` checks the plugin link.
 
 ## Installed
 
-- Linked from the main checkout by `link_herdr_plugins` in `lib/post.sh`.
+- Not installed from this repo yet: the live plugin still points at the copy this was moved from.
+  `install.sh` links it from `adapters/herdr/pick`.
 
 ## Tested
 

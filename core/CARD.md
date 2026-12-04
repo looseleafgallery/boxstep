@@ -46,7 +46,7 @@ name, up to 26 characters. It writes the source `agent-<name>`. No other way wri
 source, and agent lists never notify. An item that drops out of the list closes, as above.
 
 Keep the call a plain pipeline, such as `jq -nc '[...]' | herdr-inbox-ingest --agent <name> --stdin`
-or `printf '%s' '<json>' | ...`. The answers guard (`hooks/herdr-answers-guard.py`) refuses
+or `printf '%s' '<json>' | ...`. The answers guard (`adapters/claude-code/herdr-answers-guard.py`) refuses
 any command that names the inbox and that it can't parse, such as a python heredoc that also
 writes files. That refusal is about the command's shape, not about ingest.
 
@@ -124,7 +124,7 @@ The marker ties the answer to one posting of the card. Each source has an applie
    with an `error` field added beside the draft's `marker`. The pane shows that error until a new
    draft replaces it.
 
-No Claude session may write under any `answers/` folder. `hooks/herdr-answers-guard.py`
+No Claude session may write under any `answers/` folder. `adapters/claude-code/herdr-answers-guard.py`
 allows reads, and moves from `answers/` into that same `answers/applied/` or `answers/failed/`.
 
 `y` on a go card copies `go <id> @ <marker>`. The operator pastes it into the acting session.

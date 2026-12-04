@@ -40,7 +40,7 @@ session_name() {
 }
 
 # Open Waiting on you items per agent, from each agent's own list in the inbox
-# cache, agent-<name>/cards.json (CARD.md in the agents repo, herdr-inbox/). A card with waits_on is
+# cache, agent-<name>/cards.json (core/CARD.md). A card with waits_on is
 # another agent's item and counts there only. {} when there are no lists.
 open_counts() {
   local cache="${XDG_CACHE_HOME:-$HOME/.cache}/herdr-inbox" f name
