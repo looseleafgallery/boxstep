@@ -1,6 +1,6 @@
 # Agent model
 
-Written 2026-12-01T23:09Z, updated 2026-12-04T22:57Z. A design, not built. The code today keys everything by session name;
+Written 2026-12-01T23:09Z, updated 2026-12-04T23:15Z. A design, not built. The code today keys everything by session name;
 see "What this replaces".
 
 ## Decisions
@@ -78,8 +78,9 @@ on the architect's list (open as of 2026-12-01T23:09Z). Until they are adopted t
 
 ## What the harness was measured to do
 
-Measured 2026-12-04 on Claude Code 2.1.337 with a throwaway hook that logged its input. Every run
-was headless (`-p`), so "the next prompt" was always a new process resuming the session.
+Measured 2026-12-04 on Claude Code 2.1.337 with a throwaway hook that logged its input. Runs were
+headless (`-p`), where "the next prompt" is a new process resuming the session, except the rows
+marked interactive, which drove one running session in a terminal.
 
 | Question | Measured |
 |---|---|
@@ -88,8 +89,10 @@ was headless (`-p`), so "the next prompt" was always a new process resuming the 
 | `/clear`? | No. SessionEnd fires for the old id with `reason: clear`, then SessionStart with `source: clear` and a new id and a new transcript. The title carries over. The old id can still be resumed. |
 | Is there a session-end hook? | Yes, SessionEnd: `session_id`, `transcript_path`, `cwd`, `reason`. It carries no `session_title`. |
 | When does it fire? | On a run finishing, on `/clear`, and on SIGTERM, SIGHUP and SIGINT. Not on SIGKILL. |
-| Does a hook fire at `/rename`? | No, and no UserPromptSubmit fires for the command. |
-| Does the next prompt carry the new title? | Yes, on SessionStart and UserPromptSubmit of the next run. |
+| Interactive: on `/exit`? | Yes, with `reason: prompt_input_exit`. |
+| Interactive: when the terminal closes under the session? | Yes, with `reason: other`. |
+| Does a hook fire at `/rename`? | No, and no UserPromptSubmit fires for the command. Headless and interactive. |
+| Does the next prompt carry the new title? | Yes. Headless: on SessionStart and UserPromptSubmit of the next run. Interactive: on the next UserPromptSubmit in the same process, same `session_id`. |
 | What do the subagent hooks carry? | The parent's `session_id` and `transcript_path`, an `agent_id` and `agent_type`; SubagentStop adds `agent_transcript_path`. No timestamp. A compaction produces a SubagentStop with an empty `agent_type` and no SubagentStart. |
 
 What follows for the lifecycle:
@@ -101,9 +104,11 @@ What follows for the lifecycle:
   The pair SessionEnd `reason: clear` and SessionStart `source: clear` identifies it.
 - Several sessions can carry one name at once, each with its own id.
 
-Not exercised: an interactive session (quit, ctrl-d, a closed pane, a second prompt in the same
-process after `/rename`), automatic compaction, `--continue`, `--fork-session`, named agent types
-and nested subagents.
+- A rename is seen only at the next prompt, so `SessionRenamed` is produced then, not at the rename.
+
+Not exercised: quitting with ctrl-d, a pane closed by the multiplexer itself (whether it hangs up
+or kills), automatic compaction, `--continue`, `--fork-session`, named agent types and nested
+subagents.
 
 ## Threads and grants
 
