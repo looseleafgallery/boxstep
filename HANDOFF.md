@@ -1,6 +1,6 @@
 # boxstep handoff
 
-Updated 2026-12-05T20:37Z.
+Updated 2026-12-05T22:46Z.
 
 ## State
 
@@ -33,6 +33,9 @@ Updated 2026-12-05T20:37Z.
     Not live until `install.sh` is re-run, and it has no key yet.
   - Terminals in the view (2026-12-05T20:37Z): `:terminals` lists the surface's panes with no agent, and `n`
     there opens a new terminal in a place of its own. Detail: `core/HANDOFF.md`.
+  - Starting an agent from the view (2026-12-05T22:46Z): `n` in `:agents` lists the harness's roles, then
+    asks for a folder on a line that begins as home, and starts a session there in a place of
+    its own. Detail: `core/HANDOFF.md`.
   - 2026-12-05T19:04Z: `d` in `:agents` closes a row's pane after a `y`; `f` in `:threads` lists
     one agent's threads.
   - 2026-12-05T19:15Z: `d` in `:agents` also takes an instance with no session off the list, until a

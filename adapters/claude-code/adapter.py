@@ -70,6 +70,25 @@ def typed(prompt):
     return text if text.strip() else None
 
 
+ROLE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
+
+
+def roles(env):
+    """The roles a session can be started in: the agent files in Claude Code's own folder.
+    INVARIANT: a role is plain letters, digits, - and _, since it is typed at a shell."""
+    folder = os.path.join(env.get("CLAUDE_CONFIG_DIR") or os.path.join(env.get("HOME") or os.path.expanduser("~"), ".claude"), "agents")
+    try:
+        names = [name[:-3] for name in os.listdir(folder) if name.endswith(".md")]
+    except OSError:
+        return []
+    return sorted(name for name in names if ROLE.fullmatch(name))
+
+
+def launch(role, name):
+    """(the executable, its arguments) that start a session in `role`, called `name`."""
+    return "claude", ["--agent", role, "--name", name]
+
+
 def is_harness(comm):
     """True for the command of a Claude Code process, as `ps` names it."""
     return os.path.basename(comm.split(" ")[0]) == "claude"
