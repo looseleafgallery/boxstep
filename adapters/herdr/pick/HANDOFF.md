@@ -1,19 +1,23 @@
 # herdr agent picker handoff
 
-Updated 2026-12-01T20:15Z.
+Updated 2026-12-05T05:03Z.
 
 ## State
 
-- Merged and in use. alt+f opens the `signal426.pick` popup: every agent pane by its Claude session
-  name (`--name` or `/rename`), else its terminal title, with status, workspace, tab and folder.
+- alt+f opens the `signal426.pick` popup: every agent pane by its instance handle (`dev`,
+  `dev.2`) when boxstep has indexed its session, else its terminal title, with its waiting count,
+  status, workspace, tab and folder.
   fzf filters, the preview shows the agent's recent screen, enter focuses it, esc closes.
-- Names resolve because herdr's Claude hook records each pane's session id; without it the picker
-  falls back to titles. `check.sh` checks the plugin link.
+- 2026-12-05: rows come from `boxstep agents --json`, run from this checkout by path. The picker
+  no longer reads `cards.json` or transcripts. Handles appear once the index hook is registered;
+  until then every row is a title.
+- Time to build the rows, picker run with a stand-in `fzf`, two agents in one workspace, five runs
+  each: 0.06 to 0.07 s before the change (first run 0.21 s), 0.06 s after.
+- `check.sh` checks the plugin link.
 
 ## Installed
 
-- Not installed from this repo yet: the live plugin still points at the copy this was moved from.
-  `install.sh` links it from `adapters/herdr/pick`.
+- `install.sh` links it from `adapters/herdr/pick`.
 
 ## Tested
 
