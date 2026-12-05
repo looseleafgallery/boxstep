@@ -1,6 +1,6 @@
 # Inbox handoff
 
-Updated 2026-12-05T20:20Z.
+Updated 2026-12-05T20:37Z.
 
 ## State
 
@@ -98,6 +98,12 @@ Updated 2026-12-05T20:20Z.
   When a reload took the selected row away and chose another, the first `g` only says which
   row is now selected (`State.shifted`); any key clears that. `a` then `g` or `n` is unchanged.
   Not seen: a go sent this way to a live session.
+- Terminals are a kind of their own (2026-12-05T20:37Z): `:terminals` (`boxstep ui --kind terminals`, plugin
+  entry `terminals`) lists the surface's panes with no agent; enter, `l`, `n` and `d` work
+  there. `:agents` no longer lists terminals and `n` is not a key in it (the operator's
+  proposal: a key for agents and a key for terminals). `:t` still means threads. Painted once
+  against the live store: one terminal listed. A re-run of `install.sh` is needed for herdr to
+  learn the new plugin entry.
 
 ## Next
 

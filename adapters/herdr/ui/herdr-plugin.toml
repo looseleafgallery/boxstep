@@ -1,8 +1,8 @@
 id = "signal426.ui"
 name = "boxstep"
-version = "0.2.0"
+version = "0.3.0"
 min_herdr_version = "0.7.4"
-description = "The full-screen view: agents, with a jump to one, and the threads that wait on you"
+description = "The full-screen view: agents and terminals, with a jump to one, and the threads that wait on you"
 platforms = ["macos", "linux"]
 
 [[panes]]
@@ -19,3 +19,10 @@ title = "Threads"
 placement = "zoomed"
 # Enter opens a thread, y copies its answer, q closes.
 command = ["python3", "boxstep.py", "ui", "--kind", "threads"]
+
+[[panes]]
+id = "terminals"
+title = "Terminals"
+placement = "zoomed"
+# Enter goes to a terminal, n opens a new one, d closes one, q closes.
+command = ["python3", "boxstep.py", "ui", "--kind", "terminals"]

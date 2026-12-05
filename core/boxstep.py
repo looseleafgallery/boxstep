@@ -643,7 +643,7 @@ def tell(mods, row, verb):
 
 
 def cmd_ui(kind, paint_once):
-    """The full-screen view. It reads through agent_rows and thread_rows, and goes to a pane or
+    """The full-screen view. It reads through agent_rows (agents and terminals) and thread_rows, and goes to a pane or
     reads its screen through the surface adapter that showed it."""
     import ui
     mods = adapters()
