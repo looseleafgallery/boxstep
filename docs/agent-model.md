@@ -34,6 +34,17 @@ architect relayed them; the answers were read from that session's record.
 - **#10.** Question: "new store under ~/.local/state/boxstep and a boxstep command, with
   herdr-inbox-ingest kept as a compatibility path until the agents repo moves?"
   Answer (04:53:39Z): "go 10".
+- **#12.** Question: "when an ended session is resumed after a fresh session has already taken over
+  its instance, which one may write?"
+  Answer (05:05:23Z): "12: first". The session already running stays the instance's one writer.
+  The resumed session is in the same instance, contended: it may read, and its writes fail with an
+  error naming the writer. It becomes the writer when the writer ends.
+- **#13.** Question: "when two or more instances of a role are idle, which one does a fresh session
+  continue?"
+  Answer (05:05:23Z): "13: agreed on your recommended behavior". The behaviour the architect had
+  recommended: continue the one idle instance that has open threads; if none has any, the lowest
+  handle; if two or more have, start a new instance and tell the session which exist. This
+  replaces #5's "only when exactly one" clause.
 
 ## The model
 
@@ -51,9 +62,12 @@ boxstep knows a role only as a name. It holds no list of roles and no rule about
 ## Lifecycle
 
 - A resumed session is the same instance.
-- A fresh session of a role continues an earlier instance only when exactly one instance of that
-  role exists with no live session. Otherwise it is a new instance with the next free handle, and
-  it is told which earlier ones exist.
+- A fresh session of a role continues an earlier instance of that role with no live session: the
+  one with open threads; when none has any, the lowest handle. When two or more have open threads
+  it is a new instance with the next free handle, and it is told which earlier ones exist. With no
+  earlier instance free, it is a new instance too.
+- An ended session that comes back is live again in its own instance. When another session holds
+  the instance by then, the one that came back is contended until that one ends.
 - After `/clear`, the new session joins the instance of the session that just ended with reason
   `clear` in the same pane. With no pane to match on, the fresh-start rule applies.
 - A session with no role is not indexed. Its role is its agent type, else its title.
@@ -93,8 +107,9 @@ Step 1 of four: the index, and nothing about threads.
 - The picker reads `boxstep agents --json`.
 
 The lifecycle tests are in `core/test_index.py`: a fresh start with zero, one and two orphans; two
-sessions starting together with one orphan; a resume; a compaction; `/clear` with and without a
-pane; a killed session; a rename.
+sessions starting together with one orphan; a resume; a resume after a takeover; a compaction;
+`/clear` with and without a pane; a killed session; a rename. Threads don't exist yet, so "has open
+threads" is always false outside the tests, and a fresh start continues the lowest idle handle.
 
 ## Design changes
 
@@ -110,19 +125,24 @@ Where the build departs from the architect's brief of 2026-12-05, and why.
 - **A start in a pane ends any other live session indexed in that pane** (reason `pane-reused`),
   as well as the surface check the brief names. A killed session leaves no event, and the surface
   can lag behind a start.
-- **The surface ends a session only when it is sure:** its pane is no longer listed, or runs a
-  different session. A pane that is listed with no session id proves nothing. So a session killed
-  in a pane that stays open counts as live until something else starts there.
-- **An ended session that comes back** (a resume, or a prompt from a session wrongly thought gone)
-  is live again in its own instance when nothing else holds it.
-- **Not built: an ended session that comes back after another session continued its instance.**
-  I1 and I2 pull against each other there. The index refuses the event with a named error,
-  `Contended`, which the hook logs; the session stays indexed as ended. It waits on the operator
-  (item #12 on the architect's list). The choice of an instance's one writer is one function,
-  `index.writer`.
-- **No instance is ever deleted,** so instances with no live session pile up, and once a role has
-  two of them a fresh start no longer continues either. Whether to refine the rule waits on the
-  operator (#13 on the architect's list). The rule is one function, `index.continue_or_new`.
+- **The surface ends a session only when its pane is no longer listed.** The session id herdr
+  reports for a pane is not used for that: on 2026-12-05 Claude Code moved a running session to a
+  new id in the same pane (a fork into a background process; the old transcript ends with
+  `continued-in`, the new one starts with `derived-from`), and herdr went on reporting the old id.
+  So a session killed in a pane that stays open counts as live until something else starts there.
+  For the same reason `boxstep agents` matches a pane to a live session by its id, else by the
+  pane the session started in.
+- **Not decided: a session that takes over a pane from a live session of its role,** as that fork
+  does. The pane's earlier session is ended and the fresh-start rule applies, so the new session
+  continues the instance only when no other instance of the role is idle. Which hook events the
+  fork fires, and with what `source`, was not measured.
+- **An ended session that comes back** is a resume, or a prompt from a session wrongly thought
+  gone. Ruling #12 covers both.
+- **Nothing refuses a contended session's writes yet,** because step 1 has no write commands.
+  `index.require_writer` is the check they will call, and it is tested. The choice of an
+  instance's one writer is one function, `index.writer`.
+- **No instance is ever deleted,** so instances with no live session pile up. The continue rule is
+  one function, `index.continue_or_new`.
 - **The waiting count in `boxstep agents` is a stand-in:** the open items of the list kept under
   the session's title, as the picker counted them. Two instances whose sessions share a title show
   the same count. Threads replace it.
@@ -163,7 +183,7 @@ What follows for the lifecycle:
 - A rename is seen only at the next prompt, so `SessionRenamed` is produced then, not at the rename.
 
 Not exercised: quitting with ctrl-d, a pane closed by the multiplexer itself (whether it hangs up
-or kills), automatic compaction, `--continue`, `--fork-session`, nested subagents, and an agent type defined in the user's own
+or kills), automatic compaction, `--continue`, `--fork-session`, a session moved to the background, nested subagents, and an agent type defined in the user's own
 agents folder.
 
 ## Threads and grants

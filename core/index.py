@@ -17,7 +17,7 @@ VERSION = 1
 
 
 class Contended(Exception):
-    """An ended session came back while another session holds its instance."""
+    """A session tried to act for an instance that another session holds."""
 
 
 def now_iso():
@@ -25,7 +25,7 @@ def now_iso():
 
 
 def empty():
-    return {"version": VERSION, "instances": {}, "sessions": {}}
+    return {"version": VERSION, "seq": 0, "instances": {}, "sessions": {}}
 
 
 def read(state_dir=None):
@@ -38,6 +38,7 @@ def read(state_dir=None):
         raise ValueError("index.json is not a version %d index" % VERSION)
     doc.setdefault("instances", {})
     doc.setdefault("sessions", {})
+    doc.setdefault("seq", 0)
     return doc
 
 
@@ -66,15 +67,26 @@ def changing(state_dir=None):
 # ── reading ──────────────────────────────────────────────────────────────────
 
 def live_sessions(idx, handle):
+    """The instance's running sessions, in the order they last became live."""
     return sorted((sid for sid, s in idx["sessions"].items()
                    if s["instance"] == handle and not s.get("ended_at")),
-                  key=lambda sid: idx["sessions"][sid]["started_at"])
+                  key=lambda sid: idx["sessions"][sid]["live_seq"])
 
 
 def writer(idx, handle):
-    """The one session that may act for an instance, or None. INVARIANT: I1, at most one."""
+    """The one session that may act for an instance, or None: the one running longest.
+    INVARIANT: I1. A session that comes back while another holds the instance waits its turn."""
     live = live_sessions(idx, handle)
     return live[0] if live else None
+
+
+def require_writer(idx, sid):
+    """Returns the session's handle, or raises Contended naming the session that holds it."""
+    handle = idx["sessions"][sid]["instance"]
+    holder = writer(idx, handle)
+    if holder != sid:
+        raise Contended("%s is held by session %s; this session may read but not write" % (handle, holder))
+    return handle
 
 
 def last_session(idx, handle):
@@ -104,14 +116,25 @@ def next_handle(idx, role):
 
 
 def continue_or_new(idx, role, now):
-    """The fresh-start rule: continue the sole instance of the role with no live session, else a
-    new one. Returns (handle, the earlier instances it was not given)."""
-    idle = sorted(h for h, i in idx["instances"].items() if i["role"] == role and not writer(idx, h))
-    if len(idle) == 1:
+    """The fresh-start rule. Of the role's instances with no live session: continue the one with
+    open threads; with none, the lowest handle; with several, none of them. Returns (handle, the
+    earlier instances it was not given)."""
+    idle = sorted((h for h, i in idx["instances"].items() if i["role"] == role and not writer(idx, h)),
+                  key=lambda h: (len(h), h))
+    open_ = [h for h in idle if has_open_threads(idx, h)]
+    if len(open_) == 1:
+        return open_[0], []
+    if idle and not open_:
         return idle[0], []
     handle = next_handle(idx, role)
     idx["instances"][handle] = {"role": role, "created_at": now}
-    return handle, idle
+    return handle, open_
+
+
+def _live(idx, session):
+    idx["seq"] += 1
+    session["live_seq"] = idx["seq"]
+    session["ended_at"] = session["end_reason"] = None
 
 
 def _end(session, reason, now):
@@ -133,11 +156,7 @@ def session_started(idx, ev, now=None):
     known = idx["sessions"].get(sid)
     if known:
         if known.get("ended_at"):
-            holder = writer(idx, known["instance"])
-            if holder:
-                raise Contended("session %s belongs to %s, which session %s now holds" % (
-                    sid, known["instance"], holder))
-            known["ended_at"] = known["end_reason"] = None
+            _live(idx, known)
         for key in ("title", "transcript_path"):
             if ev.get(key):
                 known[key] = ev[key]
@@ -168,8 +187,9 @@ def session_started(idx, ev, now=None):
     idx["sessions"][sid] = {
         "instance": handle, "harness": ev.get("harness"), "title": ev.get("title"),
         "transcript_path": ev.get("transcript_path"), "source": ev.get("source"),
-        "started_at": now, "ended_at": None, "end_reason": None, "placement": place,
+        "started_at": now, "placement": place,
     }
+    _live(idx, idx["sessions"][sid])
     return {"handle": handle, "session_id": sid, "created": created, "earlier": earlier}
 
 
@@ -188,16 +208,17 @@ def session_ended(idx, sid, reason, now=None):
 
 
 def reconcile(idx, surface, panes, now=None):
-    """SessionEnded for each live session the surface shows gone: its pane is no longer listed, or
-    runs another session. `panes` is what the surface answered; None means it didn't answer."""
+    """SessionEnded for each live session whose pane the surface no longer lists. `panes` is what
+    the surface answered; None means it didn't answer.
+
+    The session id a surface reports for a pane is not evidence: a harness can move a session to
+    a new id in the same pane without the surface hearing of it."""
     if panes is None:
         return
-    by_pane = {p["pane"]: p.get("session_id") for p in panes}
+    listed = {p["pane"] for p in panes}
     for sid, session in idx["sessions"].items():
         place = session.get("placement") or {}
         if session.get("ended_at") or place.get("surface") != surface:
             continue
-        if place.get("pane") not in by_pane:
+        if place.get("pane") not in listed:
             _end(session, "pane-gone", now or now_iso())
-        elif by_pane[place["pane"]] not in (None, "", sid):
-            _end(session, "pane-reused", now or now_iso())

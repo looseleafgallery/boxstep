@@ -18,8 +18,9 @@ Updated 2026-12-05T05:03Z.
   are unchanged.
   - Not live until `install.sh` is re-run (it links `~/.local/bin/boxstep`) and the hook is
     registered in Claude Code's settings (`adapters/claude-code/HANDOFF.md`).
-  - Waiting on the operator, on another session's list: an ended session that comes back after
-    another continued its instance, and whether the continue rule is refined.
+  - Not decided: what a session that takes over a pane from a live session of its role continues
+    (`docs/agent-model.md`, "Design changes"). Claude Code does this when it moves a session to
+    the background.
   - Next steps: threads and the import of lists; the views; rulings.
 - Area handoffs: `core/HANDOFF.md`, `adapters/herdr/pick/HANDOFF.md`,
   `adapters/claude-code/HANDOFF.md`.

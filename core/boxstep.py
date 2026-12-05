@@ -110,11 +110,15 @@ def cmd_whoami(as_json):
               file=sys.stderr)
         return 1
     handle = session["instance"]
+    holder = index.writer(idx, handle)
+    if holder != sid and not session.get("ended_at"):
+        print("boxstep: %s is held by session %s; this session may read but not write" % (handle, holder),
+              file=sys.stderr)
     if as_json:
         role = idx["instances"][handle]["role"]
         print(json.dumps({
             "handle": handle, "role": role, "session_id": sid,
-            "writer": index.writer(idx, handle) == sid,
+            "writer": holder == sid, "writer_session": holder,
             "others": sorted(h for h, i in idx["instances"].items() if i["role"] == role and h != handle),
         }))
     else:
@@ -138,12 +142,18 @@ def cmd_agents():
             with index.changing() as idx:
                 index.reconcile(idx, surface.NAME, panes)
     by_session = {p["session_id"]: p for p in panes or [] if p.get("session_id")}
+    by_pane = {p["pane"]: p for p in panes or []}
     rows, shown = [], set()
     for handle in sorted(idx["instances"]):
         sid = index.last_session(idx, handle)
         session = idx["sessions"].get(sid) or {}
         live = index.writer(idx, handle) is not None
-        pane = by_session.get(sid) if live else None
+        place = session.get("placement") or {}
+        pane = None
+        if live:
+            # The surface can still name the id a session had before the harness moved it.
+            pane = by_session.get(sid) or (
+                by_pane.get(place.get("pane")) if surface and place.get("surface") == surface.NAME else None)
         if pane:
             shown.add(pane["pane"])
         count, oldest = waiting(session.get("title"))
@@ -157,6 +167,17 @@ def cmd_agents():
             "surface": surface.NAME if pane else None, "pane": pane["pane"] if pane else None,
             "place": pane["place"] if pane else None, "dir": pane["dir"] if pane else None,
         })
+        for other in index.live_sessions(idx, handle)[1:]:
+            held = idx["sessions"][other]
+            pane = by_session.get(other) or by_pane.get((held.get("placement") or {}).get("pane"))
+            if pane and pane["pane"] in shown:
+                pane = None
+            if pane:
+                shown.add(pane["pane"])
+            rows.append(dict(rows[-1], state="contended", session_id=other, title=held.get("title"),
+                             observed=pane["status"] if pane else None, task=pane["title"] if pane else None,
+                             surface=surface.NAME if pane else None, pane=pane["pane"] if pane else None,
+                             place=pane["place"] if pane else None, dir=pane["dir"] if pane else None))
     for pane in panes or []:
         if pane["pane"] in shown:
             continue

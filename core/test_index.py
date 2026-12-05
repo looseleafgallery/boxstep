@@ -39,13 +39,33 @@ class LifecycleTest(unittest.TestCase):
         res = start(self.idx, "b")
         self.assertEqual((res["handle"], res["created"]), ("dev", False))
 
-    def test_fresh_start_with_two_orphans_is_a_new_instance_and_is_told_of_them(self):
-        start(self.idx, "a")
-        start(self.idx, "b")
-        index.session_ended(self.idx, "a", "other")
-        index.session_ended(self.idx, "b", "other")
-        res = start(self.idx, "c")
-        self.assertEqual((res["handle"], res["created"], res["earlier"]), ("dev.3", True, ["dev", "dev.2"]))
+    def two_orphans(self, n=2):
+        for sid in "abcdefghijkl"[:n]:
+            start(self.idx, sid)
+        for sid in "abcdefghijkl"[:n]:
+            index.session_ended(self.idx, sid, "other")
+
+    def with_threads(self, *handles):
+        real = index.has_open_threads
+        index.has_open_threads = lambda idx, handle: handle in handles
+        self.addCleanup(setattr, index, "has_open_threads", real)
+
+    def test_fresh_start_with_two_orphans_and_no_threads_continues_the_lowest_handle(self):
+        self.two_orphans(11)
+        res = start(self.idx, "z")
+        self.assertEqual((res["handle"], res["created"], res["earlier"]), ("dev", False, []))
+        self.assertEqual(start(self.idx, "y")["handle"], "dev.2")
+
+    def test_fresh_start_continues_the_one_orphan_that_has_open_threads(self):
+        self.two_orphans(3)
+        self.with_threads("dev.3")
+        self.assertEqual(start(self.idx, "z")["handle"], "dev.3")
+
+    def test_fresh_start_with_two_orphans_that_have_threads_is_a_new_instance_and_is_told_of_them(self):
+        self.two_orphans(3)
+        self.with_threads("dev.2", "dev.3")
+        res = start(self.idx, "z")
+        self.assertEqual((res["handle"], res["created"], res["earlier"]), ("dev.4", True, ["dev.2", "dev.3"]))
 
     def test_fresh_start_beside_a_live_session_is_a_new_instance(self):
         start(self.idx, "a")
@@ -73,13 +93,26 @@ class LifecycleTest(unittest.TestCase):
         start(self.idx, "a", source="resume")
         self.assertEqual(index.writer(self.idx, "dev"), "a")
 
-    def test_resume_after_another_session_took_the_instance_is_refused_by_name(self):
+    def test_resume_after_takeover_is_contended_until_the_writer_ends(self):
         start(self.idx, "a")
         index.session_ended(self.idx, "a", "other")
         start(self.idx, "b")
-        with self.assertRaises(index.Contended):
-            start(self.idx, "a", source="resume")
-        self.assertEqual(index.live_sessions(self.idx, "dev"), ["b"])
+        self.assertEqual(start(self.idx, "a", source="resume")["handle"], "dev")
+        self.assertEqual(index.writer(self.idx, "dev"), "b")
+        self.assertEqual(index.live_sessions(self.idx, "dev"), ["b", "a"])
+        self.assertEqual(index.require_writer(self.idx, "b"), "dev")
+        with self.assertRaisesRegex(index.Contended, "held by session b"):
+            index.require_writer(self.idx, "a")
+        index.session_ended(self.idx, "b", "other")
+        self.assertEqual(index.require_writer(self.idx, "a"), "dev")
+
+    def test_a_contended_session_is_promoted_when_the_writers_pane_is_gone(self):
+        start(self.idx, "a")
+        index.session_ended(self.idx, "a", "other")
+        start(self.idx, "b", placement=PANE)
+        start(self.idx, "a", source="resume")
+        index.reconcile(self.idx, "s", [])
+        self.assertEqual(index.writer(self.idx, "dev"), "a")
 
     def test_clear_in_a_pane_keeps_the_instance_even_beside_another_orphan(self):
         start(self.idx, "a", placement=PANE)
@@ -96,7 +129,7 @@ class LifecycleTest(unittest.TestCase):
         start(self.idx, "x")
         index.session_ended(self.idx, "x", "other")
         index.session_ended(self.idx, "b", "clear")
-        self.assertEqual(start(self.idx, "c", source="clear")["handle"], "dev.3")
+        self.assertEqual(start(self.idx, "c", source="clear")["handle"], "dev")
 
     def test_clear_keeps_the_instance_when_the_title_is_the_only_role(self):
         start(self.idx, "a", placement=PANE)
@@ -108,11 +141,6 @@ class LifecycleTest(unittest.TestCase):
         index.reconcile(self.idx, "s", [])
         self.assertEqual(self.idx["sessions"]["a"]["end_reason"], "pane-gone")
         self.assertEqual(start(self.idx, "b")["handle"], "dev")
-
-    def test_a_killed_session_is_ended_when_its_pane_runs_another_session(self):
-        start(self.idx, "a", placement=PANE)
-        index.reconcile(self.idx, "s", [{"pane": "p1", "session_id": "z"}])
-        self.assertEqual(self.idx["sessions"]["a"]["end_reason"], "pane-reused")
 
     def test_a_killed_session_is_ended_by_the_next_start_in_its_pane(self):
         start(self.idx, "a", placement=PANE)
@@ -126,6 +154,7 @@ class LifecycleTest(unittest.TestCase):
         index.reconcile(self.idx, "other", [])
         index.reconcile(self.idx, "s", [{"pane": "p1", "session_id": None}])
         index.reconcile(self.idx, "s", [{"pane": "p1", "session_id": "a"}])
+        index.reconcile(self.idx, "s", [{"pane": "p1", "session_id": "an-id-the-surface-still-holds"}])
         self.assertEqual(index.live_sessions(self.idx, "dev"), ["a"])
         self.assertEqual(index.live_sessions(self.idx, "dev.2"), ["b"])
 
@@ -151,7 +180,7 @@ class InvariantTest(unittest.TestCase):
                   ("end", "b"), ("end", "c"), ("start", "d"), ("resume", "b"), ("resume", "a"),
                   ("clear", "d", "e"), ("end", "e"), ("resume", "d"), ("start", "f"), ("start", "g")]
         for step in script:
-            try:
+            if True:
                 if step[0] == "start":
                     start(idx, step[1], placement={"surface": "s", "pane": step[1]})
                 elif step[0] == "resume":
@@ -162,14 +191,21 @@ class InvariantTest(unittest.TestCase):
                     place = idx["sessions"][step[1]]["placement"]
                     index.session_ended(idx, step[1], "clear")
                     start(idx, step[2], source="clear", placement=place)
-            except index.Contended:
-                pass
             yield idx, seen
 
-    def test_i1_an_instance_has_at_most_one_live_session(self):
+    def test_i1_an_instance_has_one_writer_and_it_changes_only_when_the_writer_ends(self):
+        held, contended = {}, 0
         for idx, _ in self.run_events():
             for handle in idx["instances"]:
-                self.assertLessEqual(len(index.live_sessions(idx, handle)), 1)
+                was, now = held.get(handle), index.writer(idx, handle)
+                if was and was != now:
+                    self.assertTrue(idx["sessions"][was]["ended_at"], "%s lost %s" % (was, handle))
+                held[handle] = now
+                for sid in index.live_sessions(idx, handle)[1:]:
+                    contended += 1
+                    with self.assertRaises(index.Contended):
+                        index.require_writer(idx, sid)
+        self.assertGreater(contended, 0)
 
     def test_i2_a_session_belongs_to_one_instance_for_its_whole_life(self):
         for idx, seen in self.run_events():
@@ -227,7 +263,8 @@ class CommandTest(unittest.TestCase):
         res = self.boxstep("whoami", CLAUDE_CODE_SESSION_ID="b")
         self.assertEqual((res.returncode, res.stdout), (0, "dev.2\n"))
         doc = json.loads(self.boxstep("whoami", "--json", CLAUDE_CODE_SESSION_ID="a").stdout)
-        self.assertEqual(doc, {"handle": "dev", "role": "dev", "session_id": "a", "writer": True, "others": ["dev.2"]})
+        self.assertEqual(doc, {"handle": "dev", "role": "dev", "session_id": "a", "writer": True, "writer_session": "a",
+                               "others": ["dev.2"]})
 
     def test_whoami_fails_for_an_unindexed_caller_and_outside_a_session(self):
         self.assertEqual(self.boxstep("whoami", CLAUDE_CODE_SESSION_ID="nope").returncode, 1)
@@ -241,26 +278,28 @@ class CommandTest(unittest.TestCase):
         idx = self.index()
         self.assertEqual((idx["sessions"]["a"]["title"], idx["sessions"]["a"]["instance"]), ("release", "dev"))
 
-    def test_a_new_instance_is_told_of_the_earlier_ones(self):
-        for sid in ("a", "b"):
-            self.hook(hook_event_name="SessionStart", session_id=sid, source="startup", agent_type="dev")
-        for sid in ("a", "b"):
-            self.hook(hook_event_name="SessionEnd", session_id=sid, reason="other")
-        res = self.hook(hook_event_name="SessionStart", session_id="c", source="startup", agent_type="dev")
-        self.assertEqual(res.stdout, "boxstep: this session is dev.3. Earlier instances with no live session: dev, dev.2.\n")
+    def test_a_resumed_session_beside_the_writer_is_contended_in_whoami_and_agents(self):
+        self.hook(hook_event_name="SessionStart", session_id="a", source="startup", agent_type="dev")
+        self.hook(hook_event_name="SessionEnd", session_id="a", reason="other")
+        self.hook(hook_event_name="SessionStart", session_id="b", source="startup", agent_type="dev")
+        self.hook(hook_event_name="SessionStart", session_id="a", source="resume", agent_type="dev")
+        res = self.boxstep("whoami", "--json", CLAUDE_CODE_SESSION_ID="a")
+        self.assertEqual(json.loads(res.stdout), {"handle": "dev", "role": "dev", "session_id": "a",
+                                                  "writer": False, "writer_session": "b", "others": []})
+        self.assertIn("dev is held by session b", res.stderr)
+        self.assertEqual(self.boxstep("whoami", CLAUDE_CODE_SESSION_ID="b").stderr, "")
+        rows = json.loads(self.boxstep("agents", "--json").stdout)["agents"]
+        self.assertEqual([(r["handle"], r["state"], r["session_id"]) for r in rows],
+                         [("dev", "live", "b"), ("dev", "contended", "a")])
 
     def test_the_hook_never_fails_its_session_and_logs_what_went_wrong(self):
         res = self.boxstep("hook", "claude-code", stdin="not json")
         self.assertEqual((res.returncode, res.stdout, res.stderr), (0, "", ""))
-        self.hook(hook_event_name="SessionStart", session_id="a", source="startup", agent_type="dev")
-        self.hook(hook_event_name="SessionEnd", session_id="a", reason="other")
-        self.hook(hook_event_name="SessionStart", session_id="b", source="startup", agent_type="dev")
-        res = self.hook(hook_event_name="SessionStart", session_id="a", source="resume", agent_type="dev")
-        self.assertEqual(res.returncode, 0)
+        self.assertEqual(self.boxstep("hook", "no-such", stdin="{}").returncode, 0)
         with open(os.path.join(self.env["XDG_STATE_HOME"], "boxstep", "hook-errors.log")) as f:
             log = f.read()
-        self.assertIn("Contended", log)
-        self.assertEqual(self.boxstep("hook", "no-such").returncode, 0)
+        self.assertIn("JSONDecodeError", log)
+        self.assertIn("no harness adapter named 'no-such'", log)
 
     def test_agents_lists_every_instance_with_its_state_and_waiting_count(self):
         self.hook(hook_event_name="SessionStart", session_id="a", source="startup", agent_type="dev", session_title="dev")
@@ -279,6 +318,31 @@ class CommandTest(unittest.TestCase):
         got = {r["handle"]: (r["state"], r["waiting"], r["oldest_waiting"], r["pane"]) for r in doc["agents"]}
         self.assertEqual(got, {"dev": ("live", 0, None, None), "ops": ("idle", 0, None, None),
                                "qa": ("orphan", 2, "2026-01-01T00:00:00Z", None)})
+
+    def test_agents_finds_a_live_sessions_pane_by_id_or_by_where_it_started(self):
+        fake = os.path.join(self.tmp.name, "adapters")
+        os.makedirs(os.path.join(fake, "surf"))
+        with open(os.path.join(fake, "surf", "adapter.py"), "w") as f:
+            f.write("""NAME = 'surf'
+def placement(env):
+    return {'surface': NAME, 'pane': env['PANE']} if env.get('PANE') else None
+def panes(env):
+    return [{'pane': 'p1', 'session_id': 'a', 'status': 'idle', 'title': 't1', 'place': 'x', 'dir': 'd'},
+            {'pane': 'p2', 'session_id': 'stale', 'status': 'working', 'title': 't2', 'place': 'y', 'dir': 'd'},
+            {'pane': 'p3', 'session_id': 'z', 'status': 'idle', 'title': 't3', 'place': 'z', 'dir': 'd'}]
+""")
+        os.symlink(os.path.join(os.path.dirname(HERE), "adapters", "claude-code"), os.path.join(fake, "claude-code"))
+        start_in = lambda sid, pane: self.boxstep(
+            "hook", "claude-code", BOXSTEP_ADAPTERS=fake, PANE=pane, stdin=json.dumps(
+                {"hook_event_name": "SessionStart", "session_id": sid, "source": "startup", "agent_type": "dev"}))
+        start_in("a", "p1")
+        start_in("b", "p2")
+        start_in("c", "p9")
+        doc = json.loads(self.boxstep("agents", "--json", BOXSTEP_ADAPTERS=fake).stdout)
+        got = [(r["handle"], r["state"], r["pane"], r["observed"]) for r in doc["agents"]]
+        self.assertEqual(got, [("dev", "live", "p1", "idle"), ("dev.2", "live", "p2", "working"),
+                               ("dev.3", "idle", None, None), (None, "unindexed", "p3", "idle")])
+        self.assertEqual(self.index()["sessions"]["c"]["end_reason"], "pane-gone")
 
     def test_usage_for_anything_else(self):
         self.assertEqual(self.boxstep("agents").returncode, 2)
