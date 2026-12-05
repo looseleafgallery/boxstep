@@ -17,8 +17,8 @@ it, and when, is not decided here; whoever uses it decides that.
 | [`core/CARD.md`](core/CARD.md) | the contract: card fields, sources, an agent's list, answers, and the command line |
 | [`docs/agent-model.md`](docs/agent-model.md) | the model: roles, instances, sessions, threads and answers |
 | [`docs/design-record.md`](docs/design-record.md) | the working record behind it: decisions, measurements, design changes |
-| `adapters/herdr/inbox/` | herdr plugin `signal426.inbox`, which opens the pane as a popup |
-| `adapters/herdr/pick/` | herdr plugin `signal426.pick`, the agent picker, which shows each agent's open count |
+| `adapters/herdr/inbox/` | herdr plugin `boxstep.inbox`, which opens the pane as a popup |
+| `adapters/herdr/pick/` | herdr plugin `boxstep.pick`, the agent picker, which shows each agent's open count |
 | `core/ui.py` | `boxstep ui`, the full-screen view: agents, terminals (with a key for a new one), each with a jump to its pane, and the threads that wait on the operator |
 | `adapters/herdr/ui/` | herdr plugin `boxstep.ui`, which opens `boxstep ui` |
 | `adapters/herdr/adapter.py` | herdr as a surface: where a session is shown, and each agent pane's status |
@@ -42,7 +42,7 @@ herdr and reads Claude Code's session id in a few places; those move out in late
 
 - `~/.local/bin/boxstep`, `~/.local/bin/herdr-inbox-ingest` and `~/.local/bin/herdr-agent-focus.sh`
 - `~/.claude/hooks/herdr-answers-guard.py`
-- the herdr plugins `signal426.inbox`, `signal426.pick` and `boxstep.ui`, when herdr is installed
+- the herdr plugins `boxstep.inbox`, `boxstep.pick` and `boxstep.ui`, when herdr is installed
 
 A link or plugin that points somewhere else is left alone. To take one over from a checkout these
 files used to live in, name it: `./install.sh --replace-from <that checkout>`, as often as needed.
