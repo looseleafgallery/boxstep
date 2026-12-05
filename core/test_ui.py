@@ -81,8 +81,10 @@ class CopyText(unittest.TestCase):
 
     def test_the_one_command_of_an_open_thread_is_copied_whole_at_once(self):
         state = self.opened(card={"context": "Run `%s` in a shell pane." % LONG})
-        self.assertEqual(keys(state, "Y"), ("copy", LONG, "copied: " + LONG))
+        self.assertEqual(keys(state, "Y"), ("copy", LONG, "copied (Y again for the rest): " + LONG))
         self.assertIsNone(state.picking)
+        alone = self.opened(headline="`make it`")
+        self.assertEqual(keys(alone, "Y"), ("copy", "make it", "copied: make it"))  # nothing else to list
         shown = [t for t, _ in ui.screen(state, NOW, 60, 30)]
         self.assertFalse(any(LONG in t for t in shown))  # on screen it is cut: that is why Y exists
 
@@ -101,10 +103,19 @@ class CopyText(unittest.TestCase):
         self.assertEqual((state.picking, state.message), (None, "nothing copied"))
         self.assertIsNotNone(state.detail)  # esc left the picker, not the thread
 
+    def test_a_second_y_straight_after_the_one_command_lists_the_rest(self):
+        state = self.opened(card={"context": "Run `make it` in a shell pane.\nThen look."})
+        self.assertEqual(keys(state, "Y")[1], "make it")
+        self.assertIsNone(keys(state, "Y"))
+        self.assertEqual(state.picking["pieces"], ["make it", "Ship it?", "Run `make it` in a shell pane.", "Then look."])
+        self.assertEqual(keys(state, "G", "ENTER"), ("copy", "Then look.", "copied: Then look."))
+        self.assertEqual(keys(state, "Y", "j", "Y")[1], "make it")  # another key between: Y copies the command again
+        self.assertIsNone(state.picking)
+
     def test_text_that_reads_as_an_answer_is_not_copied(self):
         state = self.opened(card={"context": "then type `go 3`"})
         self.assertIsNone(keys(state, "Y"))
-        self.assertEqual(state.message, "not copied: this reads as an answer to #3; type it yourself")
+        self.assertEqual(state.message, "not copied: this reads as an answer to #3; type it yourself; Y again for the rest")
         state = self.opened(card={"context": "first\n7@2: b, fine\ndrop #4: no"})
         self.assertIsNone(keys(state, "Y", "j", "j", "ENTER"))
         self.assertEqual(state.message, "not copied: this reads as an answer to #7; type it yourself")
@@ -115,7 +126,7 @@ class CopyText(unittest.TestCase):
         for ch in ("\x1b", "\x9b", "\x7f", "\u202e", "\u200b"):
             state = self.opened(card={"context": "run `ls %s-l`" % ch})
             self.assertIsNone(keys(state, "Y"), repr(ch))
-            self.assertEqual(state.message, "not copied: it holds a control character (U+%04X)" % ord(ch))
+            self.assertEqual(state.message, "not copied: it holds a control character (U+%04X); Y again for the rest" % ord(ch))
         state = self.opened(card={"context": "run `caf\u00e9 \"x\" (y)`"})
         self.assertEqual(keys(state, "Y")[1], 'caf\u00e9 "x" (y)')
 

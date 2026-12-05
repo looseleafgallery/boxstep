@@ -330,6 +330,7 @@ class State:
         self.confirm = None   # (the question, {key: what it returns}) while one of those keys is waited for
         self.answering = None  # (row, version) while an answer to a decision is being typed
         self.picking = None   # {"name", "pieces", "at"} while a piece of a thread's text is picked to copy
+        self.again = None     # the thread whose one command Y just copied: the next key, if Y, lists the rest
         self.help = False
         self.message = ""
         self.top, self.room = 0, 10  # where the open thread or screen was last drawn from, and its height
@@ -424,12 +425,19 @@ def _copy_piece(state, text):
     return ("copy", text, "copied: %s" % clean(text))
 
 
-def _pieces(state, row):
-    """Y on an open thread: its one command is copied at once; otherwise its commands and lines
-    are listed to pick from."""
+def _pieces(state, row, again=False):
+    """Y on an open thread: its one command is copied at once, and a second Y straight after
+    lists everything; otherwise its commands and lines are listed to pick from."""
     spans, lines = pieces(row)
-    if len(spans) == 1:
-        return _copy_piece(state, spans[0])
+    if len(spans) == 1 and not again:
+        result = _copy_piece(state, spans[0])
+        if lines:  # said before the text, which the bottom line may cut
+            state.again = thread_key(row)
+            if result:
+                result = result[:2] + ("copied (Y again for the rest): %s" % clean(spans[0]),)
+            else:
+                state.message += "; Y again for the rest"
+        return result
     if not spans and not lines:
         state.message = "%s has no text to copy" % thread_name(row)
         return None
@@ -491,7 +499,7 @@ def _answer(state, row):
     return None
 
 
-def _in_detail(state, key):
+def _in_detail(state, key, again=None):
     detail, row = state.detail, state.opened()
     if key in ("ESC", "h", "LEFT", "BACKSPACE"):
         state.detail = None
@@ -513,7 +521,7 @@ def _in_detail(state, key):
     elif detail["type"] == "thread" and key == "y":
         return _copy(state, row)
     elif detail["type"] == "thread" and key == "Y":
-        return _pieces(state, row)
+        return _pieces(state, row, again == thread_key(row))
     elif detail["type"] == "thread" and key in ("p", "c", "d"):
         return _tell(state, row, key)
     elif detail["type"] == "thread" and key == "a":
@@ -563,13 +571,14 @@ def press(state, key, now):
         state.help = False
         return None
     state.message = ""
+    again, state.again = state.again, None
     if state.picking is not None:
         return _pick(state, key)
     if key == ":":
         state.entry = (":", "")
         return None
     if state.detail is not None and (state.detail["type"] != "thread" or state.opened()):
-        return _in_detail(state, key)
+        return _in_detail(state, key, again)
     state.detail = None
     visible = state.visible(now)
     at = state.index(visible)
