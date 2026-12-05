@@ -55,6 +55,10 @@ architect relayed them; the answers were read from that session's record.
 - **#17.** Question: "reword I2 to 'a session is placed in at most one instance, and once placed
   it never moves'?"
   Answer (05:49:23Z): "go 17".
+- **#19.** Question: "boxstep: block Claude sessions from typing into other panes (herdr agent
+  prompt and send-keys)?"
+  Answer (06:28:37Z): "go 19". The Claude Code guard refuses a tool call that has herdr type into
+  a pane. It stops mistakes and casual forgery, not a script written to a file and run later.
 
 ## The model
 
@@ -274,7 +278,8 @@ Threads and rulings are built; grants are not. What is observed, and what is not
   prompt that begins with a tag, and cuts pasted blocks out.
 - **What can't be told from typing counts as typed:** a short paste, which arrives as bare text;
   a suggested prompt the operator accepts; and keys another program sends to the session's
-  terminal. The last is a matter for whoever sets the rules for sessions.
+  terminal. For the last, the Claude Code guard refuses a tool call that has herdr type into a
+  pane (#19); a program that is not a Claude tool call is not stopped.
 - **Only the instance's writer has a ruling recorded.** An answer typed to a session that does not
   hold its instance is not recorded, and that session is told so.
 - **Only a line wholly in answer form counts,** and only for a number that is open. Of the prompt,
