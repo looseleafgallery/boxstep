@@ -1,6 +1,6 @@
 id = "boxstep.ui"
 name = "boxstep"
-version = "0.3.0"
+version = "0.3.1"
 min_herdr_version = "0.7.4"
 description = "The full-screen view: agents and terminals, with a jump to one, and the threads that wait on you"
 platforms = ["macos", "linux"]
@@ -8,21 +8,28 @@ platforms = ["macos", "linux"]
 [[panes]]
 id = "agents"
 title = "Agents"
-# Fills the window over the active pane (the operator's choice, 2026-12-05).
-placement = "zoomed"
+# A popup the size of the window. A popup is not a pane, so going to a pane from the view
+# leaves herdr's last focused pane as the one the view was opened from.
+placement = "popup"
+width = "100%"
+height = "100%"
 # Runs from this plugin's folder. Enter goes to the agent's pane, n starts an agent, q closes.
 command = ["python3", "boxstep.py", "ui", "--kind", "agents"]
 
 [[panes]]
 id = "threads"
 title = "Threads"
-placement = "zoomed"
+placement = "popup"
+width = "100%"
+height = "100%"
 # Enter opens a thread, y copies its answer, q closes.
 command = ["python3", "boxstep.py", "ui", "--kind", "threads"]
 
 [[panes]]
 id = "terminals"
 title = "Terminals"
-placement = "zoomed"
+placement = "popup"
+width = "100%"
+height = "100%"
 # Enter goes to a terminal, n opens a new one, d closes one, q closes.
 command = ["python3", "boxstep.py", "ui", "--kind", "terminals"]
