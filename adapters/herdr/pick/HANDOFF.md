@@ -1,12 +1,12 @@
 # herdr agent picker handoff
 
-Updated 2026-12-05T07:05Z.
+Updated 2026-12-05T07:44Z.
 
 ## State
 
 - `boxstep ui` (`core/ui.py`, plugin `signal426.ui` in `adapters/herdr/ui/`) shows the same rows
   and goes to a pane. It is meant to take this picker's place once the operator has used it; the
-  picker is unchanged until then. The view has no preview of an agent's screen.
+  picker is unchanged until then. In the view `l` shows the selected agent's recent screen.
 
 - alt+f opens the `signal426.pick` popup: every agent pane by its instance handle (`dev`,
   `dev.2`) when boxstep has indexed its session, else its terminal title, with its waiting count,

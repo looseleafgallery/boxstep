@@ -1,8 +1,8 @@
 id = "signal426.ui"
 name = "boxstep"
-version = "0.1.0"
+version = "0.2.0"
 min_herdr_version = "0.7.4"
-description = "The full-screen view of agents: every instance and pane, and a jump to one"
+description = "The full-screen view: agents, with a jump to one, and the threads that wait on you"
 platforms = ["macos", "linux"]
 
 [[panes]]
@@ -12,3 +12,10 @@ title = "Agents"
 placement = "zoomed"
 # Runs from this plugin's folder. Enter goes to the agent's pane, q closes.
 command = ["python3", "boxstep.py", "ui", "--kind", "agents"]
+
+[[panes]]
+id = "threads"
+title = "Threads"
+placement = "zoomed"
+# Enter opens a thread, y copies its answer, q closes.
+command = ["python3", "boxstep.py", "ui", "--kind", "threads"]

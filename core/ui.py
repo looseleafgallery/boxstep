@@ -1,31 +1,42 @@
 """boxstep ui: one full-screen view of boxstep's kinds, a list at a time.
 
-  :agents    every instance and every agent pane; enter goes to its pane
+  :agents    every instance and every agent pane; enter goes to its pane, l shows its screen
+  :threads   what waits on the operator, ranked; enter opens a thread, y copies its answer,
+             p asks its agent for a printout, c asks it to explain again, d drops it
 
-Keys: j/k or the arrows move, g/G jump to the ends, enter goes to the pane, / filters,
-: switches kind, r reloads, ? shows the keys, esc goes back, q quits.
+Keys: j/k or the arrows move, g/G jump to the ends, / filters, : switches kind, r reloads,
+? shows the keys, esc goes back, q quits.
 
-This file draws and reads keys. It is given two functions by its caller: `load()` returns what
-`boxstep agents --json` prints, and `focus(row)` shows a row's pane and returns None or why it
-couldn't. It names no surface and no harness, and writes nothing.
-Text from the store and the surface is data: it is cleaned before display and never executed.
+This file draws and reads keys. Its caller gives it five functions: `load(kind)` returns the
+kind's rows, `focus(row)` shows a row's pane, `read(row)` returns the recent screen of a row's
+pane, `copy(text)` puts text on the clipboard, and `tell(row, verb)` sends printout, discuss or
+drop about a thread to its agent and returns what to say. It names no surface and no harness,
+and writes nothing itself. Text from the store and the surface is data: it is cleaned before display and never
+executed.
 
 Standard library only.
 """
 import curses
 import re
+import textwrap
 import time
 from datetime import datetime, timezone
 
-KINDS = ("agents",)
-LATER = {"threads": "the :threads view isn't built yet"}
-RELOAD_S = 2  # the surface is asked again this often; stands in for subscribing to its changes
+KINDS = ("agents", "threads")
+RELOAD_S = 2  # everything is read again this often; stands in for subscribing to changes
 KEYS = [
-    ("j / k, arrows", "move"),
+    ("j / k, arrows", "move, or scroll an open thread or screen"),
     ("g / G", "first / last"),
-    ("enter", "go to the agent's pane"),
+    ("space / b", "a page down / up, in an open thread or screen"),
+    ("enter", ":agents go to the agent's pane.  :threads open the thread; again, go to its agent's pane"),
+    ("l", ":agents the agent's recent screen.  :threads open the thread"),
+    ("y", ":threads copy the answer to type in the agent's session"),
+    ("p", ":threads ask the thread's agent to write what you need to decide it; it appears under context"),
+    ("c", ":threads ask the thread's agent to explain it again in its session"),
+    ("d", ":threads drop the thread, after a y to confirm"),
+    ("v", "in an open thread: show or fold its earlier versions"),
     ("/", "filter this list; enter keeps it, esc clears it"),
-    (":", "switch kind: agents"),
+    (":", "switch kind: agents, threads"),
     ("r", "reload now"),
     ("?", "these keys"),
     ("esc", "back: close this, clear the filter, then quit"),
@@ -79,6 +90,149 @@ def agent_cells(row, now):
     ]
 
 
+# ── :threads ─────────────────────────────────────────────────────────────────
+
+THREAD_HEAD = ["THREAD", "KIND", "STATE", "AGE", "V", "HEADLINE"]
+# A card's fields the open thread shows in a place of their own, or not at all.
+PLACED = ("id", "kind", "question", "action", "options", "created_at", "status", "agent", "answer_with", "waits_on")
+
+
+def thread_key(row):
+    return (row.get("handle"), row.get("number"))
+
+
+def thread_name(row):
+    return "%s#%s" % (clean(row.get("handle")) or "?", clean(row.get("number")) or "?")
+
+
+def thread_state(row):
+    """waiting, ruled <choice>, blocked: <what it waits on>, done, or dropped by <whom>."""
+    thread = row.get("thread") or {}
+    if row.get("group") == "closed":
+        return "done" if thread.get("state") == "done" else "dropped by %s" % (clean(thread.get("dropped_by")) or "?")
+    if row.get("group") == "ruled":
+        return "ruled %s" % clean(((row.get("thread") or {}).get("ruling") or {}).get("choice"))
+    if row.get("group") == "blocked":
+        return "blocked: %s" % (clean(row.get("blocked_by")) or "?")
+    return "waiting"
+
+
+def thread_cells(row, now):
+    version = row.get("version") or 1
+    when = row.get("closed_at") if row.get("group") == "closed" else row.get("created_at")
+    return [thread_name(row), clean(row.get("kind")) or "decision", thread_state(row),
+            age(when, now) or "-", str(version) if version > 1 else "-",
+            clean(row.get("headline")) or "-"]
+
+
+def answer_text(row):
+    """(the text to type in the agent's session, None), or (None, why there is none). Only the
+    thread's number and kind are used: nothing a card says is copied."""
+    number = str(row.get("number") or "")
+    if not number.isdigit():
+        return None, "this thread has no usable number"
+    if row.get("group") == "closed":
+        return None, "%s is closed" % thread_name(row)
+    if row.get("group") == "ruled":
+        return None, "%s is already ruled; a change after a ruling is a new item" % thread_name(row)
+    return ("go %s" % number) if row.get("kind") == "go" else ("%s: " % number), None
+
+
+def _wrap(text, width, indent=""):
+    """Text as cleaned lines no wider than `width`; its own line breaks are kept."""
+    out = []
+    for part in str("" if text is None else text).splitlines() or [""]:
+        part = clean(part)
+        out += textwrap.wrap(part, max(width - len(indent), 10), break_long_words=True) or [""]
+    return [indent + line for line in out]
+
+
+def _card_lines(card, width):
+    """A card's headline, options and other fields."""
+    lines = [(t, "head") for t in _wrap(card.get("question") or card.get("action") or "(no headline)", width)]
+    options = card.get("options")
+    if isinstance(options, list) and options:
+        lines.append(("", ""))
+        for option in options:
+            if isinstance(option, dict):
+                key, label = clean(option.get("key")), option.get("label")
+                first, *rest = _wrap(label, width, "      ") if label else ["      "]
+                lines.append(("  %-3s %s" % (key, first.strip()), ""))
+                lines += [(t, "") for t in rest]
+    for name, value in card.items():
+        if name in PLACED or name.startswith("_") or value in (None, "", [], {}):
+            continue
+        lines.append(("", ""))
+        lines.append((clean(name), "dim"))
+        lines += [(t, "") for t in _wrap(value if isinstance(value, str) else repr(value), width, "  ")]
+    return lines
+
+
+def thread_lines(row, now, width, unfold=False):
+    """An open thread as [(text, style)]: what to decide first, then what was said about it."""
+    thread = row.get("thread") or {}
+    versions = thread.get("versions") or [{}]
+    lines = [("%s   %s   %s   asked %s ago%s%s" % (
+        thread_name(row), clean(row.get("kind")) or "decision", thread_state(row), age(row.get("created_at"), now) or "?",
+        "   closed %s ago" % (age(row.get("closed_at"), now) or "?") if row.get("group") == "closed" else "",
+        "   version %d" % len(versions) if len(versions) > 1 else ""), "dim"), ("", "")]
+    lines += _card_lines(versions[-1].get("card") or {}, width)
+    if thread.get("asked_at"):
+        lines += [("", ""), ("printout asked %s ago; it appears under context when the agent writes it" % (
+            age(thread["asked_at"], now) or "?"), "dim")]
+    answer, why = answer_text(row)
+    lines += [("", ""), ("answer", "dim")]
+    if answer:
+        how = "go %s or no %s" % (row.get("number"), row.get("number")) if row.get("kind") == "go" else "%s: and your choice" % row.get("number")
+        lines.append(("  type %s in %s's session; y copies it" % (how, clean(row.get("handle")) or "its agent"), ""))
+    else:
+        lines.append(("  " + why, ""))
+    ruling = thread.get("ruling")
+    if ruling:
+        lines += [("", ""), ("ruling", "dim")]
+        lines += [(t, "") for t in _wrap("%s, %s ago, on version %s; typed: %s" % (
+            clean(ruling.get("choice")), age(ruling.get("at"), now) or "?", clean(ruling.get("version")), clean(ruling.get("said"))), width, "  ")]
+        if ruling.get("note"):
+            lines += [(t, "") for t in _wrap(ruling["note"], width, "  ")]
+    if row.get("blocked_by") or row.get("blocks"):
+        lines += [("", ""), ("waits", "dim")]
+        if row.get("blocked_by"):
+            lines.append(("  blocked by %s" % clean(row["blocked_by"]), ""))
+        if row.get("blocks"):
+            lines.append(("  blocks %s" % ", ".join(clean(b) for b in row["blocks"]), ""))
+    if thread.get("outcome"):
+        lines += [("", ""), ("outcome", "dim")] + [(t, "") for t in _wrap(thread["outcome"], width, "  ")]
+    if thread.get("state") == "dropped":
+        lines += [("", ""), ("dropped by %s" % (clean(thread.get("dropped_by")) or "?"), "dim")]
+        lines += [(t, "") for t in _wrap(thread.get("drop_reason") or "no reason was given", width, "  ")]
+    entries = [e for e in thread.get("context") or [] if isinstance(e, dict)]
+    if entries:
+        lines += [("", ""), ("context, newest first", "dim")]
+        for entry in reversed(entries):
+            lines.append(("  %s ago" % (age(entry.get("at"), now) or "?"), "dim"))
+            lines += [(t, "") for t in _wrap(entry.get("text"), width, "    ")]
+    if len(versions) > 1:
+        lines += [("", ""), ("earlier versions%s" % ("" if unfold else " (v shows them)"), "dim")]
+        for version in reversed(versions[:-1]):
+            card = version.get("card") or {}
+            head = "  version %s, %s ago" % (clean(version.get("n")), age(version.get("created_at"), now) or "?")
+            if unfold:
+                lines.append((head, "dim"))
+                lines += [("    " + t, s if s != "head" else "") for t, s in _card_lines(card, width - 4)]
+            else:
+                lines.append(("%s: %s" % (head, clean(card.get("question") or card.get("action")))[:max(width, 0)], ""))
+    return lines
+
+
+# ── lists ────────────────────────────────────────────────────────────────────
+
+# kind: (header, a row's key, a row's cells, the columns that narrow first)
+LISTS = {
+    "agents": (AGENT_HEAD, agent_key, agent_cells, (6, 7)),
+    "threads": (THREAD_HEAD, thread_key, thread_cells, (5, 2)),
+}
+
+
 def matches(cells, text):
     """True when every word of the filter is somewhere in the row."""
     hay = " ".join(cells).casefold()
@@ -113,52 +267,153 @@ def table(head, body, width, give=(6, 7)):
 class State:
     def __init__(self, kind="agents"):
         self.kind = kind
-        self.rows = []        # the kind's rows, as loaded
+        self.data = {k: [] for k in KINDS}       # each kind's rows, as loaded
+        self.chosen = {k: None for k in KINDS}   # each kind's selected row, by key
         self.surface = None
         self.filter = ""
-        self.selected = None  # the key of the selected row
         self.entry = None     # (":" or "/", text typed so far) while a line is being typed
+        self.detail = None    # an open thread or screen: {"type", "scroll", ...}
+        self.confirm = None   # (the question, what y returns) while a y is waited for
         self.help = False
         self.message = ""
+        self.top, self.room = 0, 10  # where the open thread or screen was last drawn from, and its height
+
+    @property
+    def rows(self):
+        return self.data[self.kind]
+
+    @property
+    def selected(self):
+        return self.chosen[self.kind]
+
+    @selected.setter
+    def selected(self, key):
+        self.chosen[self.kind] = key
+
+    def key(self, row):
+        return LISTS[self.kind][1](row)
 
     def visible(self, now):
         """[(row, cells)] the filter lets through."""
-        shown = [(row, agent_cells(row, now)) for row in self.rows]
-        return [(row, cells) for row, cells in shown if matches(cells, self.filter)]
+        cells = LISTS[self.kind][2]
+        shown = [(row, cells(row, now)) for row in self.rows]
+        return [(row, c) for row, c in shown if matches(c, self.filter)]
 
     def index(self, visible):
-        keys = [agent_key(row) for row, _ in visible]
+        keys = [self.key(row) for row, _ in visible]
         return keys.index(self.selected) if self.selected in keys else 0
 
+    def opened(self):
+        """The row of the open thread, or None."""
+        if not self.detail or self.detail["type"] != "thread":
+            return None
+        return next((row for row in self.data["threads"] if thread_key(row) == self.detail["key"]), None)
+
     def loaded(self, data, now):
-        """Takes a fresh load. The selection stays on the same row while that row exists, else
-        on the row now at its place."""
+        """Takes a fresh load of the current kind. The selection stays on the same row while that
+        row exists, else on the row now at its place. An open thread that is no longer on the
+        list closes, and the view says so."""
         before = self.index(self.visible(now))
-        self.rows = list((data or {}).get("agents") or [])
+        self.data[self.kind] = list((data or {}).get(self.kind) or [])
         self.surface = (data or {}).get("surface")
         visible = self.visible(now)
-        keys = [agent_key(row) for row, _ in visible]
+        keys = [self.key(row) for row, _ in visible]
         if self.selected not in keys:
             self.selected = keys[min(before, len(keys) - 1)] if keys else None
+        if self.detail and self.detail["type"] == "thread" and self.kind == "threads" and not self.opened():
+            self.message = "%s#%s is closed or gone" % tuple(clean(part) for part in self.detail["key"])
+            self.detail = None
 
 
 def switch(state, name):
-    """`:name`. Returns "quit" for :q."""
+    """`:name`. Returns "quit" for :q, "reload" when the kind changed."""
     name = name.strip().lstrip(":").casefold()
     if name in ("q", "quit"):
         return "quit"
     found = [k for k in KINDS if name and k.startswith(name)]
     if found:
-        state.kind, state.message = found[0], ""
-    elif name:
-        later = [k for k in LATER if k.startswith(name)]
-        state.message = LATER[later[0]] if later else "no kind called %s; there is: %s" % (clean(name), ", ".join(KINDS))
+        changed = state.kind != found[0]
+        state.kind, state.message, state.filter = found[0], "", state.filter if not changed else ""
+        return "reload" if changed else None
+    if name:
+        state.message = "no kind called %s; there is: %s" % (clean(name), ", ".join(KINDS))
+    return None
+
+
+def _go(state, row):
+    """Enter on a row: to its pane, or why not."""
+    if not row.get("pane"):
+        name = clean(row.get("handle") or row.get("title")) or "it"
+        state.message = ("%s isn't shown in a pane boxstep can find" % name if row.get("state") in ("live", "contended")
+                         else "%s has no pane to go to (%s)" % (name, clean(row.get("agent_state") or row.get("state")) or "not shown"))
+        return None
+    return ("focus", row)
+
+
+def _copy(state, row):
+    text, why = answer_text(row)
+    if why:
+        state.message = why
+        return None
+    who = clean(row.get("handle")) or "its agent"
+    said = "type it in %s's session" % who if row.get("kind") == "go" else "add your choice and type it in %s's session" % who
+    return ("copy", text, 'copied "%s": %s' % (text, said))
+
+
+END = 10 ** 9  # a scroll past any text: drawing brings it back to the last page
+
+
+def _tell(state, row, key):
+    """p, c or d on a thread: what to send, or why nothing is sent. d asks for a y first."""
+    verb, name = {"p": "printout", "c": "discuss", "d": "drop"}[key], thread_name(row)
+    if row.get("group") == "closed":
+        state.message = "nothing sent: %s is closed" % name
+    elif not row.get("pane"):
+        state.message = "nothing sent: no session that holds %s is shown in a pane (%s)" % (
+            clean(row.get("handle")) or "it", clean(row.get("agent_state")) or "not shown")
+    elif verb == "drop":
+        state.confirm = ("drop %s? It closes without a ruling. y to confirm, any other key cancels" % name, ("tell", row, verb))
+    else:
+        return ("tell", row, verb)
+    return None
+
+
+def _in_detail(state, key):
+    detail, row = state.detail, state.opened()
+    if key in ("ESC", "h", "LEFT", "BACKSPACE"):
+        state.detail = None
+    elif key == "q":
+        return "quit"
+    elif key == "?":
+        state.help = True
+    elif key in ("j", "DOWN", "k", "UP", " ", "f", "PGDN", "b", "PGUP", "g"):
+        page = max(state.room - 1, 1)
+        move = {"j": 1, "DOWN": 1, "k": -1, "UP": -1, " ": page, "f": page, "PGDN": page, "b": -page, "PGUP": -page}
+        at = state.top if detail["scroll"] is None else detail["scroll"]
+        detail["scroll"] = 0 if key == "g" else max(at + move[key], 0)  # drawing stops it at the end
+    elif key == "G":
+        detail["scroll"] = END
+    elif key == "r":
+        return ("read", detail["row"]) if detail["type"] == "screen" else "reload"
+    elif key == "ENTER":
+        return _go(state, row if detail["type"] == "thread" else detail["row"])
+    elif detail["type"] == "thread" and key == "y":
+        return _copy(state, row)
+    elif detail["type"] == "thread" and key in ("p", "c", "d"):
+        return _tell(state, row, key)
+    elif detail["type"] == "thread" and key == "v":
+        detail["unfold"] = not detail["unfold"]
     return None
 
 
 def press(state, key, now):
-    """One key. `key` is a character, or a name: UP, DOWN, ENTER, ESC, BACKSPACE.
-    Returns None, "quit", "reload" or ("focus", row)."""
+    """One key. `key` is a character, or a name: UP, DOWN, LEFT, PGUP, PGDN, ENTER, ESC, BACKSPACE.
+    Returns None, "quit", "reload", ("focus", row), ("read", row), ("copy", text, what to say) or
+    ("tell", row, verb)."""
+    if state.confirm is not None:
+        (_, result), state.confirm = state.confirm, None
+        state.message = "" if key == "y" else "cancelled: nothing sent"
+        return result if key == "y" else None
     if state.entry is not None:
         mark, text = state.entry
         if key == "ESC":
@@ -168,6 +423,7 @@ def press(state, key, now):
         elif key == "ENTER":
             state.entry = None
             if mark == ":":
+                state.detail = None
                 return switch(state, text)
         elif key == "BACKSPACE":
             state.entry = (mark, text[:-1]) if text else None
@@ -182,8 +438,15 @@ def press(state, key, now):
         state.help = False
         return None
     state.message = ""
+    if key == ":":
+        state.entry = (":", "")
+        return None
+    if state.detail is not None and (state.detail["type"] != "thread" or state.opened()):
+        return _in_detail(state, key)
+    state.detail = None
     visible = state.visible(now)
     at = state.index(visible)
+    row = visible[at][0] if visible else None
     if key in ("q",):
         return "quit"
     if key == "ESC":
@@ -194,71 +457,132 @@ def press(state, key, now):
         return "quit"
     if key == "?":
         state.help = True
-    elif key == ":":
-        state.entry = (":", "")
     elif key == "/":
         state.entry = ("/", state.filter)
     elif key == "r":
         return "reload"
     elif key in ("j", "DOWN", "k", "UP", "g", "G") and visible:
         at = {"j": at + 1, "DOWN": at + 1, "k": at - 1, "UP": at - 1, "g": 0, "G": len(visible) - 1}[key]
-        state.selected = agent_key(visible[max(0, min(at, len(visible) - 1))][0])
-    elif key == "ENTER" and visible:
-        row = visible[at][0]
+        state.selected = state.key(visible[max(0, min(at, len(visible) - 1))][0])
+    elif row is None:
+        pass
+    elif state.kind == "threads" and key in ("ENTER", "l"):
+        state.detail = {"type": "thread", "key": thread_key(row), "scroll": 0, "unfold": False}
+    elif state.kind == "threads" and key == "y":
+        return _copy(state, row)
+    elif state.kind == "threads" and key in ("p", "c", "d"):
+        return _tell(state, row, key)
+    elif key == "ENTER":
+        return _go(state, row)
+    elif state.kind == "agents" and key == "l":
         if not row.get("pane"):
-            name = clean(row.get("handle") or row.get("title")) or "it"
-            state.message = ("%s isn't shown in a pane boxstep can find" % name if row.get("state") in ("live", "contended")
-                             else "%s has no pane to go to (%s)" % (name, clean(row.get("state"))))
+            state.message = "%s has no pane to read (%s)" % (clean(row.get("handle") or row.get("title")) or "it", clean(row.get("state")))
             return None
-        return ("focus", row)
+        return ("read", row)
     return None
 
 
 def keep(state, now):
     """After the filter changes: the selection stays if its row is still shown, else the first."""
-    keys = [agent_key(row) for row, _ in state.visible(now)]
+    keys = [state.key(row) for row, _ in state.visible(now)]
     if state.selected not in keys:
         state.selected = keys[0] if keys else None
 
 
+def show_screen(state, row, text):
+    """Opens what a row's pane last showed, at its end."""
+    state.detail = {"type": "screen", "row": row, "scroll": None,
+                    "lines": [clean(line.rstrip()) for line in str(text or "").splitlines()] or ["(nothing on its screen)"]}
+
+
 # ── drawing ──────────────────────────────────────────────────────────────────
+
+FOOT = {
+    "agents": "enter go to pane   l its screen   / filter   : kind   ? keys   q quit",
+    "threads": "enter open   y copy answer   p printout   c discuss   d drop   / filter   : kind   ? keys   q quit",
+    "thread": "y copy answer   p printout   c discuss   d drop   enter go to pane   v versions   esc back",
+    "screen": "enter go to pane   r read again   j/k scroll   esc back",
+}
+
+
+def _foot(state, usual, width, height, lines):
+    """Pads to the screen's height and puts the bottom line on: what is being typed, the message,
+    or the keys."""
+    while len(lines) < height - 1:
+        lines.append(("", ""))
+    if state.confirm is not None:
+        foot = state.confirm[0]
+    elif state.entry is not None:
+        foot = state.entry[0] + state.entry[1]
+    else:
+        foot = clean(state.message) or usual
+    plain = state.confirm is not None or state.entry is not None or state.message
+    lines = lines[:max(height - 1, 0)] + [(foot[:width], "" if plain else "dim")]
+    return lines[:height]
+
+
+def _detail_screen(state, now, width, height):
+    detail = state.detail
+    if detail["type"] == "thread":
+        row = state.opened()
+        title = ":threads  %s" % thread_name(row)
+        body = thread_lines(row, now, width, detail["unfold"])
+    else:
+        row = detail["row"]
+        title = ":agents  %s  its recent screen" % (clean(row.get("handle") or row.get("title")) or "?")
+        body = [(line[:max(width, 0)], "") for line in detail["lines"]]
+    state.room = room = max(height - 2, 1)
+    last = max(len(body) - room, 0)
+    state.top = top = last if detail["scroll"] is None else min(detail["scroll"], last)
+    detail["scroll"] = top
+    where = "   %d-%d of %d" % (top + 1, min(top + room, len(body)), len(body)) if last else ""
+    lines = [((title + where)[:width], "head")] + [(text[:max(width, 0)], style) for text, style in body[top:top + room]]
+    return _foot(state, FOOT[detail["type"]], width, height, lines)
+
 
 def screen(state, now, width, height):
     """The whole screen as [(text, style)], style one of "", "head", "selected", "dim"."""
+    if state.help:
+        lines = [((":%s  keys" % state.kind)[:width], "head"), ("", "")] + [(("  %-16s %s" % pair)[:width], "") for pair in KEYS]
+        return lines[:height]
+    if state.detail is not None and (state.detail["type"] != "thread" or state.opened()):
+        return _detail_screen(state, now, width, height)
     visible = state.visible(now)
-    count = "%d" % len(visible) if not state.filter else "%d of %d" % (len(visible), len(state.rows))
+    if state.filter:
+        count = "%d of %d" % (len(visible), len(state.rows))
+    elif state.kind == "threads":
+        groups = [row.get("group") for row in state.rows]
+        held, closed = groups.count("ruled") + groups.count("blocked"), groups.count("closed")
+        count = "%d waiting on you" % groups.count("waiting") + (", %d ruled or blocked" % held if held else "") + (
+            ", %d closed in the last 24 h" % closed if closed else "")
+    else:
+        count = "%d" % len(visible)
     title = ":%s  %s" % (state.kind, count)
     if state.filter:
         title += "  /%s" % clean(state.filter)
     lines = [(title[:width], "head")]
-    if state.help:
-        lines += [("", "")] + [("  %-16s %s" % pair, "") for pair in KEYS]
-        return lines[:height]
-    head, body = table(AGENT_HEAD, [cells for _, cells in visible], width)
+    head, _, _, give = LISTS[state.kind]
+    head, body = table(head, [cells for _, cells in visible], width, give)
     lines.append((head, "dim"))
     room = max(height - 3, 0)
     at = state.index(visible)
     top = max(0, min(at - room + 1, len(body) - room)) if at >= room else 0
     for i, text in list(enumerate(body))[top:top + room]:
-        lines.append((text, "selected" if i == at else ""))
+        quiet = state.kind == "threads" and visible[i][0].get("group") != "waiting"
+        lines.append((text, "selected" if i == at else "dim" if quiet else ""))
     if not body:
-        lines.append(("  nothing matches the filter" if state.rows else "  no agents", "dim"))
-    while len(lines) < height - 1:
-        lines.append(("", ""))
-    if state.entry is not None:
-        foot = state.entry[0] + state.entry[1]
-    else:
-        foot = clean(state.message) or (
-            "enter go to pane   / filter   : kind   ? keys   q quit" + ("" if state.surface else "   (no surface: panes unknown)"))
-    lines = lines[:max(height - 1, 0)] + [(foot[:width], "" if state.entry is not None or state.message else "dim")]
-    return lines[:height]
+        nothing = {"agents": "no agents", "threads": "nothing waits on you"}[state.kind]
+        lines.append(("  nothing matches the filter" if state.rows else "  " + nothing, "dim"))
+    usual = ("" if state.surface else "no surface: panes unknown   ") + FOOT[state.kind]
+    return _foot(state, usual, width, height, lines)
 
 
-NAMES = {curses.KEY_UP: "UP", curses.KEY_DOWN: "DOWN", curses.KEY_ENTER: "ENTER", 10: "ENTER", 13: "ENTER",
+NAMES = {curses.KEY_UP: "UP", curses.KEY_DOWN: "DOWN", curses.KEY_LEFT: "LEFT", curses.KEY_NPAGE: "PGDN",
+         curses.KEY_PPAGE: "PGUP", curses.KEY_ENTER: "ENTER", 10: "ENTER", 13: "ENTER",
          27: "ESC", curses.KEY_BACKSPACE: "BACKSPACE", 127: "BACKSPACE", 8: "BACKSPACE"}
 
 
-def run(stdscr, load, focus, kind="agents", paint_once=False):
+def run(stdscr, load, focus, read, copy, tell, kind="agents", paint_once=False):
     curses.curs_set(0)
     try:
         curses.use_default_colors()
@@ -271,7 +595,7 @@ def run(stdscr, load, focus, kind="agents", paint_once=False):
 
     def reload():
         try:
-            state.loaded(load(), time.time())
+            state.loaded(load(state.kind), time.time())
         except Exception as exc:  # the view stays up and says what failed
             state.message = "could not load: %s" % clean(exc)
 
@@ -305,14 +629,26 @@ def run(stdscr, load, focus, kind="agents", paint_once=False):
             return 0
         if result == "reload":
             reload()
-        elif result:
+        elif result and result[0] == "focus":
             why = focus(result[1])
             if not why:
                 return 0
             state.message = why
+        elif result and result[0] == "read":
+            text, why = read(result[1])
+            if why:
+                state.message = why
+            else:
+                show_screen(state, result[1], text)
+        elif result and result[0] == "copy":
+            state.message = copy(result[1]) or result[2]
+        elif result and result[0] == "tell":
+            said = tell(result[1], result[2])
+            reload()
+            state.message = said
 
 
-def main(load, focus, kind="agents", paint_once=False):
+def main(load, focus, read, copy, tell, kind="agents", paint_once=False):
     if kind not in KINDS:
-        raise ValueError(LATER.get(kind) or "no kind called %s; there is: %s" % (kind, ", ".join(KINDS)))
-    return curses.wrapper(run, load, focus, kind, paint_once)
+        raise ValueError("no kind called %s; there is: %s" % (kind, ", ".join(KINDS)))
+    return curses.wrapper(run, load, focus, read, copy, tell, kind, paint_once)

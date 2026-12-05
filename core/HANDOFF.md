@@ -1,6 +1,6 @@
 # Inbox handoff
 
-Updated 2026-12-05T07:53Z.
+Updated 2026-12-05T08:05Z.
 
 ## State
 
@@ -15,9 +15,16 @@ Updated 2026-12-05T07:53Z.
   (`pane_commands`) and the harness adapter's `attached_session`.
 
 - The view: `core/ui.py` is `boxstep ui`. Keys and rows are plain functions (`press`, `screen`,
-  `State`) tested without a terminal; `run` is the curses loop. It is handed `load` and `focus`
-  by `cmd_ui` in `core/boxstep.py` and names no surface. Only `:agents` exists. Not seen: the
-  view opened by herdr as a popup or zoomed, and enter going to a pane from inside one.
+  `State`) tested without a terminal; `run` is the curses loop. It is handed `load(kind)`,
+  `focus`, `read` and `copy` by `cmd_ui` in `core/boxstep.py` and names no surface. Kinds:
+  `:agents` and `:threads`, whose rows are `agent_rows` and `thread_rows`. An open thread or an
+  agent's screen is `State.detail`. `y` copies the answer to type. `p`, `c`, `d` go through
+  `tell` in `core/boxstep.py`, which sends fixed wording (`TELL`) through the surface adapter's
+  `deliver` to the pane of the live session holding the instance; a delivered printout is a
+  `ContextRequested` event. Closed threads of the last 24 hours are a fourth, dimmed group.
+  Not built: ruling from the view. Not measured: that a delivered line reaches the session's
+  prompt hook as typed text. Not seen: the view
+  opened by herdr, enter going to a pane from inside one, `l` and `y` pressed by a person.
 - Rulings: `core/answers.py` is the answer grammar; `observe` in `core/boxstep.py` records
   `ThreadRuled` and the operator's drops from the prompt hook. Not seen with a live prompt yet.
 - An agent's list is now its instance's threads (`core/threads.py`, `core/CARD.md`). The three
