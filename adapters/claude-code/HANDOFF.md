@@ -87,7 +87,8 @@ draft there can be taken as written by the inbox pane.
 - Anything that is not a Claude Code tool call, including the inbox pane, MCP
   servers and other programs.
 
-- For typing: `herdr api`, `herdr agent start`, a script file that runs herdr, and a command
+- For typing: `herdr api`; `herdr agent start ... -- <agent args>`, which can give a new session
+  an opening prompt, and that session may continue an instance with open items; a script file that runs herdr, and a command
   assembled at run time.
 
 It is a guard against mistakes and casual forgery, not a sandbox.
