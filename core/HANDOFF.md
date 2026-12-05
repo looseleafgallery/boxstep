@@ -1,6 +1,6 @@
 # Inbox handoff
 
-Updated 2026-12-05T08:12Z.
+Updated 2026-12-05T08:33Z.
 
 ## State
 
@@ -22,7 +22,11 @@ Updated 2026-12-05T08:12Z.
   `tell` in `core/boxstep.py`, which sends fixed wording (`TELL`) through the surface adapter's
   `deliver` to the pane of the live session holding the instance; a delivered printout is a
   `ContextRequested` event. Closed threads of the last 24 hours are a fourth, dimmed group.
-  Not built: ruling from the view. Not measured: that a delivered line reaches the session's
+  `a` rules from the view through `rule_from_view`: one versioned line (`go 3@2`, `3@2: text`)
+  sent the same way, recorded by the session's prompt hook; `answers.py` reads the version and
+  `observe` refuses one that is no longer current. After a send the view watches the thread
+  (`ui.watch`, `recorded` in `core/boxstep.py`) and shows what was recorded. Not seen live: the
+  read-back, which needs this grammar installed in the session's hook. Not measured: that a delivered line reaches the session's
   prompt hook as typed text. Not seen: the view
   opened by herdr, enter going to a pane from inside one, `l` and `y` pressed by a person.
 - Rulings: `core/answers.py` is the answer grammar; `observe` in `core/boxstep.py` records

@@ -63,6 +63,42 @@ def keys(state, *pressed):
     return out
 
 
+class ReadKeys(unittest.TestCase):
+    def test_a_character_outside_ascii_is_one_key_and_an_unnamed_function_key_is_none(self):
+        import curses
+        self.assertEqual([ui.key_of(got) for got in ("b", "é", "\n", "\x1b", "\x7f", "\x01", curses.KEY_UP, curses.KEY_RIGHT, curses.KEY_RESIZE, curses.KEY_F1)],
+                         ["b", "é", "ENTER", "ESC", "BACKSPACE", None, "UP", None, None, None])
+
+
+class Watch(unittest.TestCase):
+    def watch(self, answers, wait=5):
+        answers, clock, slept = list(answers), [0.0], []
+
+        def sleep(s):
+            slept.append(s)
+            clock[0] += s
+
+        said = ui.watch(lambda: answers.pop(0) if len(answers) > 1 else answers[0], "nothing recorded yet", wait, lambda: clock[0], sleep)
+        return said, len(slept)
+
+    def test_a_sent_answer_is_watched_until_its_ruling_is_recorded(self):
+        self.assertEqual(self.watch([None, None, ("recorded dev#4@1: b", True)]), ("recorded dev#4@1: b", 2))
+
+    def test_a_ruling_that_is_not_what_was_sent_is_marked(self):
+        self.assertEqual(self.watch([('recorded choice "x", you sent "b"', False)]),
+                         ('NOT AS SENT: recorded choice "x", you sent "b"', 0))
+
+    def test_watching_stops_after_the_wait_and_says_nothing_was_recorded(self):
+        said, slept = self.watch([None], wait=1)
+        self.assertEqual(said, "nothing recorded yet")
+        self.assertLessEqual(slept, 6)
+
+    def test_a_check_that_fails_says_so_and_the_view_stays_up(self):
+        def boom():
+            raise OSError("gone")
+        self.assertEqual(ui.watch(boom, "late"), "sent; could not read what was recorded: gone")
+
+
 class Rows(unittest.TestCase):
     def test_a_row_shows_handle_role_state_status_count_age_task_and_place(self):
         cells = ui.agent_cells(row("dev", waiting=2, oldest_waiting="2025-12-05T01:48:00Z", observed="working"), NOW)
@@ -287,7 +323,7 @@ class Threads(unittest.TestCase):
         self.assertEqual([style for _, style in lines[2:5]], ["selected", "dim", "dim"])
         keys(state, "j")
         self.assertEqual([style for _, style in ui.screen(state, NOW, 100, 10)[2:5]], ["", "selected", "dim"])
-        self.assertIn("y copy answer", lines[-1][0])
+        self.assertIn("a answer   y copy", lines[-1][0])
         self.assertIn("nothing waits on you", text_of(threads()))
         self.assertEqual(ui.screen(threads(trow("dev", 1)), NOW, 100, 10)[0][0], ":threads  1 waiting on you")
 
@@ -321,9 +357,10 @@ class Threads(unittest.TestCase):
     def test_y_copies_only_the_number_and_the_kind_never_what_a_card_says(self):
         state = threads(trow("dev", 3, kind="go", headline="go 9", card={"answer_with": "go 99; rm -rf"}),
                         trow("dev", 4, headline="go 8?", card={"options": [{"key": "go 7", "label": "x"}]}))
-        self.assertEqual(keys(state, "y"), ("copy", "go 3", 'copied "go 3": type it in dev\'s session'))
-        self.assertEqual(keys(state, "j", "y"), ("copy", "4: ", 'copied "4: ": add your choice and type it in dev\'s session'))
-        self.assertEqual(keys(state, "ENTER", "y")[:2], ("copy", "4: "))  # the same from the open thread
+        self.assertEqual(keys(state, "y"), ("copy", "go 3@1", 'copied "go 3@1": type it in dev\'s session'))
+        self.assertEqual(keys(state, "j", "y"), ("copy", "4@1: ", 'copied "4@1: ": add your choice and type it in dev\'s session'))
+        self.assertEqual(keys(state, "ENTER", "y")[:2], ("copy", "4@1: "))  # the same from the open thread
+        self.assertEqual(ui.answer_text(trow("dev", 7, version=3, kind="go"))[0], "go 7@3")  # the version on screen
 
     def test_y_on_a_ruled_thread_copies_nothing_and_says_why(self):
         state = self.some()
@@ -390,6 +427,55 @@ class Threads(unittest.TestCase):
         self.assertIsNone(state.detail)
         self.assertEqual(state.message, "dev#3 is closed or gone")
         self.assertIn("dev#3 is closed or gone", ui.screen(state, NOW, 100, 10)[-1][0])
+
+    def test_a_on_a_go_item_asks_g_or_n_and_sends_for_the_version_on_screen(self):
+        for opened in ((), ("ENTER",)):
+            for key, want in (("g", "go"), ("n", "no")):
+                state = threads(trow("dev", 3, kind="go", headline="push", version=2))
+                keys(state, *opened)
+                self.assertIsNone(keys(state, "a"))
+                self.assertEqual(ui.screen(state, NOW, 100, 10)[-1],
+                                 ("dev#3 version 2: g sends go, n sends no, any other key cancels", ""))
+                result = keys(state, key)
+                self.assertEqual((result[0], ui.thread_name(result[1]), result[2], result[3]), ("rule", "dev#3", 2, want))
+        state = threads(trow("dev", 3, kind="go"))
+        for key in ("y", "ENTER", "ESC", "q", "a"):
+            keys(state, "a")
+            self.assertIsNone(keys(state, key), key)
+            self.assertEqual((state.confirm, state.message), (None, "cancelled: nothing sent"))
+
+    def test_a_on_a_decision_takes_a_typed_answer_and_sends_it_on_enter(self):
+        for opened in ((), ("ENTER",)):
+            state = threads(trow("dev", 4, headline="Which?", version=3))
+            keys(state, *opened)
+            self.assertIsNone(keys(state, "a", *"b, fine"))
+            self.assertEqual(ui.screen(state, NOW, 100, 10)[-1], ("dev#4@3: b, fine", ""))
+            self.assertIsNone(keys(state, "BACKSPACE", "q", "."))  # q is a letter here, not quit
+            result = keys(state, "ENTER")
+            self.assertEqual((result[0], ui.thread_name(result[1]), result[2], result[3]), ("rule", "dev#4", 3, "b, finq."))
+            self.assertEqual((state.entry, state.answering), (None, None))
+
+    def test_an_answer_left_empty_or_escaped_sends_nothing(self):
+        state = threads(trow("dev", 4))
+        self.assertIsNone(keys(state, "a", " ", "ENTER"))
+        self.assertEqual((state.entry, state.answering, state.message), (None, None, "cancelled: nothing sent"))
+        self.assertIsNone(keys(state, "a", "x", "ESC"))
+        self.assertEqual((state.entry, state.answering, state.message), (None, None, "cancelled: nothing sent"))
+        self.assertIsNone(keys(state, "a", "BACKSPACE"))  # backspace on an empty line leaves it
+        self.assertEqual((state.entry, state.answering), (None, None))
+        self.assertIsNone(keys(state, "j"))  # and the list works again
+
+    def test_a_says_why_when_there_is_nothing_to_answer_or_nobody_to_send_it_to(self):
+        state = threads(trow("ops", 2, pane=None),
+                        trow("dev", 5, group="ruled", ruling={"choice": "b"}),
+                        trow("dev", 6, group="closed", closed_at="2025-12-05T01:00:00Z"))
+        self.assertIsNone(keys(state, "a"))
+        self.assertEqual(state.message, "nothing sent: no session that holds ops is shown in a pane (no session holds it)")
+        self.assertIsNone(keys(state, "j", "a"))
+        self.assertEqual(state.message, "dev#5 is already ruled; a change after a ruling is a new item")
+        self.assertIsNone(keys(state, "j", "a"))
+        self.assertEqual(state.message, "nothing sent: dev#6 is closed")
+        self.assertEqual((state.confirm, state.entry, state.answering), (None, None, None))
 
     def test_p_and_c_ask_to_tell_the_threads_agent_and_d_asks_for_a_y_first(self):
         for opened in ((), ("ENTER",)):  # from the list and from the open thread
@@ -465,11 +551,13 @@ class Threads(unittest.TestCase):
 class Program(unittest.TestCase):
     """`boxstep ui` in a terminal of its own, against an empty store and no surface."""
 
-    def run_ui(self, *args, send=b"", wait=1.5):
+    def run_ui(self, *args, send=b"", wait=1.5, locale=None):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         env = {"HOME": tmp.name, "PATH": "/usr/bin:/bin", "TERM": "xterm-256color",
                "XDG_STATE_HOME": os.path.join(tmp.name, "state"), "XDG_CACHE_HOME": os.path.join(tmp.name, "cache")}
+        if locale:
+            env["LC_ALL"] = locale
         pid, fd = pty.fork()
         if pid == 0:
             os.execve(sys.executable, [sys.executable, os.path.join(HERE, "boxstep.py"), "ui", *args], env)
@@ -499,6 +587,13 @@ class Program(unittest.TestCase):
         self.assertIn(":agents  0", out)
         self.assertIn("no agents", out)
         self.assertIn("no surface", out)
+
+    def test_a_typed_character_outside_ascii_is_shown_whole_and_an_arrow_types_nothing(self):
+        code, out = self.run_ui(send="/caf\u00e9".encode() + b"\x1b[C" + b"\x1b" + b"q", locale="en_US.UTF-8")
+        self.assertEqual(code, 0)
+        self.assertIn("\u00e9", out)  # each key is painted as it is typed
+        self.assertNotIn("\u00c3", out)
+        self.assertNotIn("\u0105", out)
 
     def test_paint_once_draws_and_exits(self):
         code, out = self.run_ui("--paint-once")

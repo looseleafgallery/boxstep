@@ -380,6 +380,123 @@ class Commands(unittest.TestCase):
         self.assertEqual(sorted(self.all_threads()), ["dev", "dev.2"])
         self.assertEqual(self.events("dev.2"), [])  # a copy starts with no threads
 
+    # ── answers that name a version ──
+
+    def test_i5_a_versioned_answer_rules_only_the_version_it_names(self):
+        self.three_threads()
+        self.assertEqual(self.say("s1", "go 2@1"), "")
+        self.assertEqual((self.thread(2)["ruling"]["version"], self.thread(2)["ruling"]["said"]), (1, "go 2@1"))
+        self.boxstep("propose", "--thread", "1", stdin='{"question": "Ship it today?"}', session="s1")
+        before = self.events("dev")
+        self.assertEqual(self.say("s1", "1@1: yes"), "boxstep: nothing recorded: #1 is at version 2 now; you saw version 1.\n")
+        self.assertEqual(self.say("s1", "go 1@3"), "boxstep: nothing recorded: #1 is at version 2 now; you saw version 3.\n")
+        self.assertEqual(self.say("s1", "drop 1@1: stale"), "boxstep: nothing recorded: #1 is at version 2 now; you saw version 1.\n")
+        self.assertEqual(self.events("dev"), before)
+        self.assertEqual(self.say("s1", "1@2: yes"), "")
+        self.assertEqual((self.thread(1)["ruling"]["version"], self.thread(1)["ruling"]["choice"]), (2, "yes"))
+        self.assertEqual(self.say("s1", "go 3"), "")  # an answer that names no version keeps its meaning
+        self.assertEqual(self.thread(3)["ruling"]["version"], 1)
+        self.assertRegex(self.say("s1", "no 3@1"), r"^boxstep: #3 was already ruled")  # ruled comes first
+
+    def test_prose_holding_a_versioned_answer_is_told_the_versioned_form(self):
+        self.three_threads()
+        before = self.events("dev")
+        self.assertEqual(self.say("s1", "ok, go 2@1"),
+                         "boxstep: #2 looks answered in prose; nothing recorded. Type go 2@1 on its own line.\n")
+        self.assertEqual(self.say("s1", "go 2@1?"),
+                         "boxstep: #2 looks answered in prose; nothing recorded. Type go 2@1 on its own line.\n")
+        self.assertEqual(self.events("dev"), before)
+
+    # ── ruling from the view ──
+
+    def rule(self, handle, number, version, answer):
+        return self.py("boxstep.rule_from_view(mods, {'handle': %r, 'number': %r}, %r, %r)" % (handle, str(number), version, answer))
+
+    def test_a_ruling_from_the_view_is_one_versioned_line_that_the_sessions_hook_records(self):
+        self.held_in_a_pane()
+        self.boxstep("propose", stdin='{"question": "Which?", "options": [{"key": "a"}, {"key": "b"}]}', session="s1")  # 4
+        before = self.events("dev")
+        self.assertEqual(self.rule("dev", 2, 1, "go"), "sent to dev: go 2@1")
+        self.assertEqual(self.rule("dev", 4, 1, "  b,  fine. "), "sent to dev: 4@1: b, fine.")
+        self.assertEqual(self.rule("dev", 1, 1, "wait for the audit"), "sent to dev: 1@1: wait for the audit")
+        self.assertEqual(self.sent(), ["p1|go 2@1", "p1|4@1: b, fine.", "p1|1@1: wait for the audit"])
+        self.assertEqual(self.events("dev"), before)  # sending records nothing: the session's hook does
+        for line in self.sent():
+            self.assertEqual(self.say("s1", line[3:]), "")
+        two, four, one = self.thread(2)["ruling"], self.thread(4)["ruling"], self.thread(1)["ruling"]
+        self.assertEqual((two["choice"], two["version"], two["said"]), ("go", 1, "go 2@1"))
+        self.assertEqual((four["choice"], four["note"], four["said"]), ("b", "fine.", "4@1: b, fine."))
+        self.assertEqual((one["choice"], one["note"]), ("wait for the audit", None))
+
+    def recorded(self, number, version, answer):
+        return self.py("boxstep.recorded({'handle': 'dev', 'number': %r}, %r, %r)" % (str(number), version, answer))
+
+    def test_the_view_reads_back_what_the_hook_recorded_for_its_answer(self):
+        self.held_in_a_pane()
+        self.boxstep("propose", stdin='{"question": "Which?", "options": [{"key": "a"}, {"key": "b"}]}', session="s1")  # 4
+        self.boxstep("propose", stdin='{"question": "Which?", "options": [{"key": "a"}, {"key": "b"}]}', session="s1")  # 5
+        self.assertIsNone(self.recorded(4, 1, "b, fine."))
+        said, check, late = self.py("(lambda r: [r[0], r[1] is not None, r[2]])(boxstep.rule_and_watch(mods, {'handle': 'dev', 'number': '2'}, 1, 'go'))")
+        self.assertEqual((said, check, late), ("sent to dev: go 2@1", True, "sent, nothing recorded yet: check dev's pane"))
+        self.assertEqual(self.py("(lambda r: [r[0], r[1] is not None, r[2]])(boxstep.rule_and_watch(mods, {'handle': 'dev', 'number': '2'}, 7, 'go'))")[1:],
+                         [False, None])
+        self.say("s1", "go 2@1")
+        self.assertEqual(self.recorded(2, 1, "go"), ["recorded dev#2@1: go", True])
+        self.say("s1", "4@1: b, fine")  # the surface dropped the full stop
+        self.assertEqual(self.recorded(4, 1, "b, fine."), ['recorded dev#4@1: b, note "fine" (you typed "fine.")', True])
+        self.say("s1", "5@1: a")  # not what was sent
+        self.assertEqual(self.recorded(5, 1, "b"), ['dev#5@1: recorded choice "a" at version 1, you sent "b"', False])
+        self.say("s1", "1@1: wait for the audit")
+        self.assertEqual(self.recorded(1, 1, "wait for the audit"), ["recorded dev#1@1: wait for the audit", True])
+        self.boxstep("drop", "3", session="s1", stdin="")
+        self.assertEqual(self.recorded(3, 1, "go"), ["sent, but dev#3 was closed with no ruling", False])
+
+    def test_nothing_is_sent_for_a_version_that_is_no_longer_current(self):
+        self.held_in_a_pane()
+        self.boxstep("propose", "--thread", "1", stdin='{"question": "Ship it today?"}', session="s1")
+        self.assertEqual(self.rule("dev", 1, 1, "yes"), "nothing sent: dev#1 is at version 2 now; you saw version 1. Read it again")
+        self.assertEqual(self.sent(), [])
+        self.assertEqual(self.rule("dev", 1, 2, "yes"), "sent to dev: 1@2: yes")
+
+    def test_nothing_is_sent_for_an_answer_the_thread_cannot_take(self):
+        self.held_in_a_pane()
+        self.say("s1", "go 3")
+        self.boxstep("drop", "1", stdin="", session="s1")
+        for args, want in (
+                (("dev", 2, 1, "sure"), "nothing sent: #2 is a go item: answer go 2 or no 2"),
+                (("dev", 3, 1, "no"), 'nothing sent: dev#3 is already ruled "go"'),
+                (("dev", 1, 1, "yes"), "nothing sent: dev#1 is closed"),
+                (("dev", 9, 1, "yes"), "nothing sent: dev#9 is closed"),
+                (("dev", 2, "1", "go"), "nothing sent: this row names no thread"),
+                (("../x", 2, 1, "go"), "nothing sent: this row names no thread")):
+            self.assertEqual(self.rule(*args), want, args)
+        self.boxstep("propose", stdin='{"question": "Which?"}', session="s1")  # 4
+        self.assertEqual(self.rule("dev", 4, 1, "   "), "nothing sent: #4: there is no answer after the colon")
+        self.assertEqual(self.rule("dev", 4, 1, "a, 2: go on"),
+                         "nothing sent: that would read as more than one answer; say it without `,` or `;` before a number and colon")
+        self.assertEqual(self.sent(), [])
+        self.assertEqual(self.rule("dev", 4, 1, "one line\nnot two"), "sent to dev: 4@1: one line not two")
+
+    def test_an_answer_holding_a_control_or_format_character_is_not_sent(self):
+        self.held_in_a_pane()
+        self.boxstep("propose", stdin='{"question": "Which?", "options": [{"key": "a"}, {"key": "b"}]}', session="s1")  # 4
+        for ch in ("\x7f", "\x9b", "\u202e", "\u200b", "\x1b"):
+            self.assertEqual(self.rule("dev", 4, 1, "b, fi%sne" % ch),
+                             "nothing sent: the answer holds a control character (U+%04X); type it without" % ord(ch), repr(ch))
+        self.assertEqual(self.sent(), [])
+        self.assertEqual(self.rule("dev", 4, 1, 'b, "quoted" (paren) \u00e9'), 'sent to dev: 4@1: b, "quoted" (paren) \u00e9')
+        self.assertEqual(self.sent(), ['p1|4@1: b, "quoted" (paren) \u00e9'])
+
+    def test_a_ruling_is_not_sent_to_a_session_that_does_not_hold_its_instance(self):
+        self.held_in_a_pane()
+        self.boxstep("hook", "claude-code", stdin=json.dumps({"hook_event_name": "SessionEnd", "session_id": "s1", "reason": "other"}))
+        self.start("s2")
+        self.env.update(PANE="p1")
+        self.start("s1", source="resume")
+        self.env.pop("PANE")
+        self.assertEqual(self.rule("dev", 2, 1, "go"), "nothing sent: no session that holds dev is shown in a pane")
+        self.assertEqual(self.sent(), [])
+
     # ── what the view sends to a session ──
 
     def surf(self, deliver="(open(env['HOME'] + '/sent', 'a').write(pane + '|' + text + chr(10)), None)[1]"):
@@ -455,7 +572,7 @@ def deliver(env, pane, text):
             text = wording % (("7", "7") if verb == "printout" else "7")
             self.assertTrue(text.startswith("%s #7: " % verb), text)
             self.assertNotRegex(text.split(":", 1)[1], r"(?i)\b(go|no|drop)\s+#?\d")  # nothing after the colon looks like an answer
-            found = [(n, v) for n, v, _ in answers.line_answers(text)]
+            found = [(n, v) for n, v, _, _ in answers.line_answers(text)]
             self.assertEqual(found, {"printout": [], "discuss": [("7", "discuss")], "drop": [("7", "drop")]}[verb], text)
             if prose:
                 self.assertEqual(prose(text), [], text)

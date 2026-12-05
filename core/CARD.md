@@ -165,7 +165,7 @@ log per instance, `threads/<handle>/events.jsonl`. Nothing but `boxstep` reads o
 | `boxstep blocked <n> --by <ref>` | Thread `n` waits on `ref`: another thread's number, or `<handle>#<m>`. Its card gets `waits_on`. `--clear` ends that. |
 | `boxstep list --json` | `{"handle", "next", "open"}`: the calling instance's open threads as cards, and its next number. |
 | `boxstep show <n>` | Everything about thread `n`: its versions, state, context, ruling, outcome. |
-| `boxstep ui [--kind agents\|threads]` | The full-screen view. `:agents` lists the rows of `agents --json`; enter goes to the selected row's pane and closes the view, `l` shows what that pane last showed. `:threads` lists every open thread: first those that wait on the operator, ranked by how many open threads each holds up and then oldest first; then, dimmed, those ruled with no outcome yet, those that wait on something else, and those closed in the last 24 hours, newest first. Enter opens a thread (its card, how to answer, ruling, what it waits on and holds up, context newest first, earlier versions folded until `v`); enter again goes to the pane of the session that holds its instance. `y` copies the answer to type there: `go 3` for a go item, `3: ` for a decision, built from the thread's number and kind and nothing the card says. `p`, `c` and `d` send one line to the session that holds the thread's instance, through the surface adapter, as if typed there (see "What the view sends"); `d` asks for a `y` first. `/` filters, `:` switches kind, `?` shows the keys, esc goes back, `q` quits. `--paint-once` draws once and exits, for timing. |
+| `boxstep ui [--kind agents\|threads]` | The full-screen view. `:agents` lists the rows of `agents --json`; enter goes to the selected row's pane and closes the view, `l` shows what that pane last showed. `:threads` lists every open thread: first those that wait on the operator, ranked by how many open threads each holds up and then oldest first; then, dimmed, those ruled with no outcome yet, those that wait on something else, and those closed in the last 24 hours, newest first. Enter opens a thread (its card, how to answer, ruling, what it waits on and holds up, context newest first, earlier versions folded until `v`); enter again goes to the pane of the session that holds its instance. `a` answers a waiting thread from the view: `g` or `n` on a go item, or a typed line on a decision, sent to that session as `go 3@2`, `no 3@2` or `3@2: <the line>` for the version on screen and recorded there by its prompt hook; nothing is sent when the thread has been revised, ruled or closed since, when the answer is one it can't take, or when it would read as more than one answer. `y` copies the answer to type there: `go 3@2` for a go item, `3@2: ` for a decision, built from the thread's number, version and kind and nothing the card says. `p`, `c` and `d` send one line to the session that holds the thread's instance, through the surface adapter, as if typed there (see "What the view sends"); `d` asks for a `y` first. `/` filters, `:` switches kind, `?` shows the keys, esc goes back, `q` quits. `--paint-once` draws once and exits, for timing. |
 | `boxstep threads --json` | `{"instances": [{"handle", "role", "next", "threads"}]}`: every thread of every instance. |
 | `boxstep hook <adapter>` | A harness adapter's hook entry, with the hook's input on stdin. Always exits 0; errors go to `hook-errors.log` in the store. Prints one line when it makes a new instance while earlier ones of the role have no live session. |
 
@@ -184,7 +184,14 @@ acting session's id or null. `ThreadBlocked` names what it waits on as `on`.
 | `c` | `discuss #3: explain it again from scratch, as if I had not seen it.` | Nothing. |
 | `d` | `drop #3: dropped from the view.` | `ThreadDropped`, `by` `operator`, by the session's prompt hook when the line arrives; the reason is kept as `drop_reason`. |
 
-The wording is fixed and only the number changes: nothing a card says is sent. A line goes only
+An answer holding a control or format character (a pasted escape, a zero-width or
+direction mark) is not sent. An answer sent with `a` passes through the surface, which was seen dropping a trailing full
+stop (2026-12-05, twice): `said` and `note` record what arrived, not what was typed. The number,
+version and choice are what bind a ruling. After sending, the view watches the thread for up to
+5 seconds and says what was recorded (`recorded dev#3@2: b, note "fine"`), marks a recorded
+choice that is not the one sent (`NOT AS SENT: ...`), or says `sent, nothing recorded yet`.
+
+For `p`, `c` and `d` the wording is fixed and only the number changes: nothing a card says is sent. A line goes only
 to the pane of the live session that holds the instance, looked up again when it is sent, and
 never for a closed thread. A session that reads `printout #n` adds what the operator needs with
 `boxstep context n`.
@@ -205,6 +212,7 @@ verbs in any case, `#` optional, several joined by `,` or `;`:
 | `3: text` | `ThreadRuled`, `choice` the text. |
 | `drop #3: reason` | `ThreadDropped`, `by` `operator`. |
 | `discuss #3: text` | Nothing. |
+| `go 3@2`, `3@2: text`, `drop #3@2: reason` | The same, only while version 2 is thread 3's current version. Otherwise nothing, and the hook prints `boxstep: nothing recorded: #3 is at version 3 now; you saw version 2.` |
 
 A thread's `ruling` is `{at, version, choice, note, said, session}`: `version` is the version
 current when it was typed, `said` the answering line as typed. `choice` is `go`, `no`, an option's

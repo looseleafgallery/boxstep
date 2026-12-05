@@ -33,6 +33,7 @@ import subprocess
 import sys
 import time
 import traceback
+import unicodedata
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 sys.path.insert(0, HERE)
@@ -330,7 +331,9 @@ def cmd_hook(name):
 def observe(idx, sid, text):
     """Records what the operator's words rule on, for the threads of the session they were typed
     in: a ruling for `go 3`, `no 3` or `3: ...`, a drop for `drop #3`, nothing for `discuss #3`.
-    Only the instance's writer can have a ruling recorded (I1); nothing else of the text is kept."""
+    An answer that names a version (`go 3@2`) is recorded only while that is the thread's current
+    version. Only the instance's writer can have a ruling recorded (I1); nothing else of the text
+    is kept."""
     session = idx["sessions"].get(sid) or {}
     handle = session.get("instance")
     if not handle or not threads.HANDLE.fullmatch(handle):
@@ -347,13 +350,18 @@ def observe(idx, sid, text):
     if holder != sid:
         if found:
             print("boxstep: nothing recorded for %s. This session doesn't hold %s; session %s does." % (
-                ", ".join("#" + n for n, _, _, _ in found), handle, holder))
+                ", ".join("#" + f[0] for f in found), handle, holder))
         return
-    for number, verb in prose:
-        print("boxstep: #%s looks answered in prose; nothing recorded. Type %s %s on its own line." % (number, verb, number))
+    for number, verb, version in prose:
+        print("boxstep: #%s looks answered in prose; nothing recorded. Type %s %s%s on its own line." % (
+            number, verb, number, "@%d" % version if version else ""))
     now, events = index.now_iso(), []
-    for number, verb, said, line in found:
-        if verb == "drop":
+    for number, verb, said, line, version in found:
+        at = threads.current(state["threads"][number])["n"]
+        if version is not None and version != at and state["threads"][number]["state"] == "proposed":
+            # the answer was to a wording that has since changed
+            print("boxstep: nothing recorded: #%s is at version %d now; you saw version %d." % (number, at, version))
+        elif verb == "drop":
             events.append(threads.drop(state, number, now, "operator", said, sid))
         elif state["threads"][number]["state"] != "proposed":
             # the first ruling stands, and the session is told, so nobody thinks it changed
@@ -448,7 +456,7 @@ def _settled(idx, ev):
     """True when an event would change nothing, so the lock isn't needed."""
     session = idx["sessions"].get(ev["session_id"])
     if ev["event"] == "OperatorSaid":
-        return not session or not (any(verb != "discuss" for _, verb, _, _ in answers.answered(ev.get("text")))
+        return not session or not (any(f[1] != "discuss" for f in answers.answered(ev.get("text")))
                                    or answers.in_prose(ev.get("text")))
     if ev["event"] == "SessionEnded":
         return not session or bool(session.get("ended_at"))
@@ -522,6 +530,95 @@ TELL = {
 }
 
 
+def send(mods, handle, text):
+    """Types one line into the pane of the live session that holds an instance, through the
+    surface adapter that shows it. The holder is looked up now. Returns None, or why not."""
+    holder = next((r for r in agent_rows(mods)["agents"]
+                   if r.get("handle") == handle and r.get("state") == "live" and r.get("pane")), None)
+    if not holder:
+        return "no session that holds %s is shown in a pane" % handle
+    mod = next((m for m in mods if getattr(m, "NAME", None) == holder.get("surface") and hasattr(m, "deliver")), None)
+    if not mod:
+        return "nothing here can type into a pane on %s" % (holder.get("surface") or "an unknown surface")
+    return mod.deliver(os.environ, holder["pane"], text)
+
+
+def rule_from_view(mods, row, version, answer):
+    """Sends the operator's answer to a thread, bound to the version they were shown, to the
+    session that holds its instance: `go 3@2`, `no 3@2` or `3@2: <their words>`. The thread is
+    read again first: nothing is sent when it is closed, already ruled, or at another version,
+    or when the answer is one the thread can't take, holds a control or format character, or
+    would read as more than one answer. The session's prompt hook records the ruling when the line arrives. Returns what to say."""
+    handle, number = row.get("handle") or "", str(row.get("number") or "")
+    if not number.isdigit() or not threads.HANDLE.fullmatch(handle) or not isinstance(version, int):
+        return "nothing sent: this row names no thread"
+    name = "%s#%s" % (handle, number)
+    thread = state_of(handle)["threads"].get(number)
+    if not thread or not threads.is_open(thread):
+        return "nothing sent: %s is closed" % name
+    if thread["state"] != "proposed":
+        return "nothing sent: %s is already ruled %s" % (name, json.dumps((thread["ruling"] or {}).get("choice")))
+    at = threads.current(thread)["n"]
+    if at != version:
+        return "nothing sent: %s is at version %d now; you saw version %d. Read it again" % (name, at, version)
+    answer = " ".join(str(answer or "").split())
+    odd = next((ch for ch in answer if unicodedata.category(ch).startswith("C")), None)
+    if odd:  # the line is typed into a pane, where such a character can act as a key
+        return "nothing sent: the answer holds a control character (U+%04X); type it without" % ord(odd)
+    verb = answer if answer in ("go", "no") else "answer"
+    try:
+        threads.choice_of(thread, verb, answer)
+    except threads.Refused as e:
+        return "nothing sent: %s" % e
+    if verb == "answer" and threads.current(thread)["card"].get("kind") == "go":
+        return "nothing sent: %s is a go item: answer go or no" % name
+    line = "%s %s@%d" % (verb, number, version) if verb != "answer" else "%s@%d: %s" % (number, version, answer)
+    if answers.line_answers(line) != [(number, verb, "" if verb != "answer" else answer, version)]:
+        return "nothing sent: that would read as more than one answer; say it without `,` or `;` before a number and colon"
+    why = send(mods, handle, line)
+    return "nothing sent: %s" % why if why else "sent to %s: %s" % (handle, line)
+
+
+def recorded(row, version, answer):
+    """What a thread's log holds for an answer the view sent: None while the thread still waits,
+    else (what to say, whether it is what was sent). What was sent passes through the surface,
+    so the choice recorded is compared with the one the answer meant; the note is shown as it
+    was recorded."""
+    handle, number = row.get("handle") or "", str(row.get("number") or "")
+    name = "%s#%s@%s" % (handle, number, version)
+    thread = state_of(handle)["threads"].get(number)
+    if not thread or thread["state"] == "proposed":
+        return None
+    ruling = thread.get("ruling")
+    if not ruling:
+        return "sent, but %s#%s was closed with no ruling" % (handle, number), False
+    answer = " ".join(str(answer or "").split())
+    try:
+        meant, note = threads.choice_of(thread, answer if answer in ("go", "no") else "answer", answer)
+    except threads.Refused:
+        meant, note = answer, None
+    if ruling.get("version") != version or ruling.get("choice") != meant:
+        return "%s: recorded choice %s at version %s, you sent %s" % (
+            name, json.dumps(ruling.get("choice"), ensure_ascii=False), ruling.get("version"),
+            json.dumps(meant, ensure_ascii=False)), False
+    said = "recorded %s: %s" % (name, ruling["choice"])
+    if ruling.get("note"):
+        said += ", note %s" % json.dumps(ruling["note"], ensure_ascii=False)
+    if (ruling.get("note") or None) != note:
+        said += " (you typed %s)" % json.dumps(note, ensure_ascii=False)
+    return said, True
+
+
+def rule_and_watch(mods, row, version, answer):
+    """rule_from_view for the view: (what to say, check, what to say if nothing is recorded in
+    time). `check` is `recorded` for this answer, or None when nothing was sent."""
+    said = rule_from_view(mods, row, version, answer)
+    if not said.startswith("sent to "):
+        return said, None, None
+    return (said, lambda: recorded(row, version, answer),
+            "sent, nothing recorded yet: check %s's pane" % (row.get("handle") or "the agent"))
+
+
 def tell(mods, row, verb):
     """Sends `verb` about a thread to the session that holds its instance, through the surface
     adapter that shows it. The thread and the holder are read again here, so nothing goes to a
@@ -534,14 +631,7 @@ def tell(mods, row, verb):
     thread = state_of(handle)["threads"].get(number)
     if not thread or not threads.is_open(thread):
         return "nothing sent: %s is closed" % name
-    holder = next((r for r in agent_rows(mods)["agents"]
-                   if r.get("handle") == handle and r.get("state") == "live" and r.get("pane")), None)
-    if not holder:
-        return "nothing sent: no session that holds %s is shown in a pane" % handle
-    mod = next((m for m in mods if getattr(m, "NAME", None) == holder.get("surface") and hasattr(m, "deliver")), None)
-    if not mod:
-        return "nothing sent: nothing here can type into a pane on %s" % (holder.get("surface") or "an unknown surface")
-    why = mod.deliver(os.environ, holder["pane"], TELL[verb] % ((number, number) if verb == "printout" else number))
+    why = send(mods, handle, TELL[verb] % ((number, number) if verb == "printout" else number))
     if why:
         return "nothing sent: %s" % why
     if verb == "printout":
@@ -575,7 +665,8 @@ def cmd_ui(kind, paint_once):
 
     try:
         return ui.main(lambda kind: thread_rows(mods) if kind == "threads" else agent_rows(mods), focus, read, copy_text,
-                       lambda row, verb: tell(mods, row, verb), kind, paint_once)
+                       lambda row, verb: tell(mods, row, verb),
+                       lambda row, version, answer: rule_and_watch(mods, row, version, answer), kind, paint_once)
     except ValueError as e:
         print("boxstep: %s" % e, file=sys.stderr)
         return 2

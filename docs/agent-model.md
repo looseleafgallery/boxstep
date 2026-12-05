@@ -1,6 +1,6 @@
 # Agent model
 
-Written 2026-12-01T23:09Z, updated 2026-12-05T08:12Z. The index of instances and sessions, threads and
+Written 2026-12-01T23:09Z, updated 2026-12-05T08:33Z. The index of instances and sessions, threads and
 rulings are built ("What is built"); grants and the views are not.
 
 ## Decisions
@@ -172,7 +172,16 @@ Steps 1 and 2 of four: the index, threads, and rulings observed from what the op
   never for a closed thread. A delivered printout is a `ContextRequested` event by the
   operator, the one thing the view itself writes; the drop is recorded by the session's prompt
   hook when the line arrives. Threads closed in the last 24 hours are listed last, dimmed, and
-  open with their ruling and outcome or drop reason. Not built: ruling from the view (#20).
+  open with their ruling and outcome or drop reason. Ruling from the view (#20): `a` on a waiting thread sends one line to the
+  holder's session, `go 3@2`, `no 3@2` or `3@2: <what the operator typed>`, naming the version
+  on screen. The thread is read again before sending. The session's prompt hook records it, and
+  records a versioned answer only while that version is current; an answer with no version
+  means what it always did. A line delivered this way reaches the hook exactly as typing does
+  (measured 2026-12-05), so nothing on the machine tells the view's line from one a session
+  forged; the guard on sessions typing into panes (#19) is what stands between. The surface
+  was seen dropping a trailing full stop from a delivered line, so a note may arrive altered;
+  the view reads the thread back after sending and shows what was recorded, and marks a
+  recorded choice that differs from the one sent.
 - Not built: a grant (#20: none, unless a gap appears).
 
 The lifecycle tests are in `core/test_index.py`: a fresh start with zero, one and two orphans; two
@@ -184,6 +193,17 @@ sessions starting together with one orphan; a resume; a resume after a takeover;
 
 Where the build departs from the architect's brief of 2026-12-05, and why.
 
+- **Answering from the view starts with one key, `a`, not with the option keys** (2026-12-05).
+  The plan had a thread's option keys rule directly, with `g` and `n` on a go item. Those keys
+  are the view's own (b, c, d, g, j, k, l, p, q, r, v, y), so `a` opens answering: `g` or `n`
+  on a go item, a typed line on a decision. The typed line also carries a note or a free answer.
+- **A note sent from the view records what arrived, and the view reads it back** (2026-12-05).
+  Observed: two delivered lines arrived without their final full stop. One was typed in the
+  view by the operator, who is unsure the stop was typed; the same text sent again arrived
+  whole, as did `b, ok?` and `b, x. y`. The other, `drop #42: dropped from the view.`, was a
+  shell argument and is unexplained. The view shows what was recorded after every send; that
+  is the standing check. An answer holding a control or format character is refused before
+  sending, since a pane can take one as a key.
 - **`boxstep hook` takes the adapter's name** (`boxstep hook claude-code`). The brief had no
   argument. `core/` may not name a harness, so the caller does.
 - **A session the index has never seen is indexed at its next SessionStart or prompt,** by the
