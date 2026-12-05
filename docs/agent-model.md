@@ -1,6 +1,6 @@
 # Agent model
 
-Written 2026-12-01T23:09Z, updated 2026-12-05T07:59Z. The index of instances and sessions, threads and
+Written 2026-12-01T23:09Z, updated 2026-12-05T08:06Z. The index of instances and sessions, threads and
 rulings are built ("What is built"); grants and the views are not.
 
 ## Decisions
@@ -157,11 +157,22 @@ Steps 1 and 2 of four: the index, threads, and rulings observed from what the op
   the operator; `discuss` records nothing. A ruled thread is `decided` and stays on the list
   until its session closes it.
 - `core/ui.py`, `boxstep ui`: the full-screen view, step 3. Built so far: `:agents`, every row
-  `boxstep agents --json` gives, with a filter, and enter goes to the row's pane through the
-  surface adapter (`focus`). It reads through core's functions and writes nothing. The surface is
-  asked again every 2 seconds, which stands in for subscribing to its changes. Opening to first
-  paint took 59 ms with 4 instances and 50 threads (2026-12-05, 20 runs, herdr asked for its
-  panes). Not built: `:threads`, and ruling from the view (#20).
+  `boxstep agents --json` gives, with a filter; enter goes to the row's pane through the surface
+  adapter (`focus`) and `l` shows what the pane last showed (`read`). `:threads`, every open
+  thread: what waits on the operator first, ranked by how many open threads each holds up, then
+  oldest; then those ruled with no outcome, and those blocked. A thread opens with its card, how
+  to answer it, its ruling, what it waits on and holds up, its context newest first and its
+  earlier versions. `y` copies the answer to type, made from the thread's number and kind only.
+  The view reads through core's functions and writes nothing. Everything is read again every 2
+  seconds, which stands in for watching the store and subscribing to the surface. Opening to
+  first paint took 60 ms for either kind with 4 instances and 50 threads (2026-12-05, 20 runs,
+  herdr asked for its panes). `p`, `c` and `d` send a fixed line with the thread's number
+  (`printout #3: ...`, `discuss #3: ...`, `drop #3: ...`) to the session that holds the
+  instance, through the surface adapter (`deliver`), only to a live holder shown in a pane and
+  never for a closed thread. A delivered printout is a `ContextRequested` event by the
+  operator, the one thing the view itself writes; the drop is recorded by the session's prompt
+  hook when the line arrives. Threads closed in the last 24 hours are listed last, dimmed, and
+  open with their ruling and outcome or drop reason. Not built: ruling from the view (#20).
 - Not built: a grant (#20: none, unless a gap appears).
 
 The lifecycle tests are in `core/test_index.py`: a fresh start with zero, one and two orphans; two
