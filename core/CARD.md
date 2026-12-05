@@ -143,6 +143,7 @@ but `boxstep` reads or writes it.
 |---|---|
 | `boxstep whoami` | Prints the handle of the instance the calling session belongs to. Exits 1 when the caller is not an indexed session, is not placed in an instance yet, or was started from inside another session. `--json` gives `handle`, `role`, `session_id`, `writer`, `writer_session` and `others`, the role's other instances. A contended caller gets `writer: false` and a line on stderr naming the session that holds the instance. |
 | `boxstep agents --json` | `{"agents": [...], "surface": <name or null>}`: one row per instance, one more for each contended session of it, one per pending session, then one per agent pane the index doesn't know. |
+| `boxstep item-hash <handle> <n> [--version <v>]` | Prints the SHA-256 of item `n`'s headline on that handle's list, as recorded when the number was first used; it stays after the item closes. Exits 1 when the list never held that number. Only version 1 exists today. Anything that checks an answer against an item's text asks this, and doesn't read `cards.json`. |
 | `boxstep hook <adapter>` | A harness adapter's hook entry, with the hook's input on stdin. Always exits 0; errors go to `hook-errors.log` in the store. Prints one line when it makes a new instance while earlier ones of the role have no live session. |
 
 A row of `agents`:

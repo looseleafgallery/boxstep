@@ -5,6 +5,8 @@ Usage:
   boxstep whoami [--json]     the instance the calling session belongs to
   boxstep agents --json       every instance and every agent pane, one row each
   boxstep hook ADAPTER        a harness adapter's hook entry: its hook input on stdin
+  boxstep item-hash HANDLE N [--version V]
+                              the hash of item N's headline on HANDLE's list
 
 The caller is resolved from the harness session id in the environment, so a session never names
 itself. Adapters live in adapters/<name>/adapter.py; this file names none of them.
@@ -263,6 +265,20 @@ def cmd_agents():
     return 0
 
 
+def cmd_item_hash(handle, number, version):
+    """The hash a recorded ruling is checked against. An item has one version until threads exist."""
+    if not ingest.SOURCE.fullmatch(ingest.AGENT_PREFIX + handle) or not ingest.NUMBER.fullmatch(number):
+        print("boxstep: item-hash takes a handle and an item number", file=sys.stderr)
+        return 2
+    found = ingest.read_item_hashes(ingest.cache_for(ingest.AGENT_PREFIX + handle)).get(number)
+    if version != "1" or not isinstance(found, str):
+        print("boxstep: %s has no item #%s%s" % (handle, number, "" if version == "1" else " version " + version),
+              file=sys.stderr)
+        return 1
+    print(found)
+    return 0
+
+
 def main(argv):
     if argv[:1] == ["hook"] and len(argv) == 2:
         # A hook must never fail the session it runs in: errors go to a log.
@@ -280,6 +296,8 @@ def main(argv):
         return cmd_whoami("--json" in argv)
     if argv == ["agents", "--json"]:
         return cmd_agents()
+    if argv[:1] == ["item-hash"] and (len(argv) == 3 or (len(argv) == 5 and argv[3] == "--version")):
+        return cmd_item_hash(argv[1], argv[2], argv[4] if len(argv) == 5 else "1")
     print(__doc__.strip(), file=sys.stderr)
     return 2
 
