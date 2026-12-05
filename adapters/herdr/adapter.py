@@ -191,6 +191,45 @@ def open_terminal(env):
         return None, "herdr could not open a terminal: %s" % exc
 
 
+NOT_READY = "agent_not_ready"  # it started, and waits on a question of its own before its first prompt
+
+
+def _runs(binary, pane, executable):
+    """True when `executable` is what runs in the pane: it started, however slowly."""
+    try:
+        procs = _call(binary, "pane", "process-info", "--pane", pane)["process_info"]["foreground_processes"]
+        return any(os.path.basename(p["argv"][0]) == executable for p in procs)
+    except (OSError, ValueError, KeyError, TypeError, IndexError, subprocess.SubprocessError):
+        return False
+
+
+def start_agent(env, executable, args, cwd, name):
+    """A new agent in a workspace of its own, shown: `executable` with `args`, started in `cwd`
+    and labelled `name`. Returns (its pane, None), or (None, why it couldn't); a workspace made
+    for an agent that did not start is closed again."""
+    binary = _binary(env)
+    if not binary:
+        return None, "herdr can't be found"
+    pane = None
+    try:
+        out = subprocess.run([binary, "workspace", "create", "--cwd", cwd, "--label", name, "--focus"],
+                             capture_output=True, text=True, timeout=5)
+        if out.returncode:
+            return None, "herdr could not open a place for %s: %s" % (name, (out.stderr or out.stdout).strip()[:120] or "exit %d" % out.returncode)
+        pane = json.loads(out.stdout)["result"]["root_pane"]["pane_id"]
+        out = subprocess.run([binary, "agent", "start", name, "--kind", executable, "--pane", pane, "--timeout", "20000", "--", *args],
+                             capture_output=True, text=True, timeout=30)
+        if out.returncode and NOT_READY not in out.stderr + out.stdout and not _runs(binary, pane, executable):
+            why = "herdr could not start %s: %s" % (name, (out.stderr or out.stdout).strip()[:120] or "exit %d" % out.returncode)
+            close(env, pane)
+            return None, why
+        return pane, None
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as exc:
+        if pane:
+            close(env, pane)
+        return None, "herdr could not start %s: %s" % (name, exc)
+
+
 def pane_ids(env):
     """Every pane herdr has, agent or not, or None when herdr can't be asked."""
     found = pane_sessions(env)

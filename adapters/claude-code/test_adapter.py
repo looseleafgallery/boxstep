@@ -182,3 +182,17 @@ class SessionLinkTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RolesTest(unittest.TestCase):
+    def test_roles_are_the_agent_files_whose_names_are_safe_to_type_at_a_shell(self):
+        home = tempfile.mkdtemp()
+        os.makedirs(os.path.join(home, ".claude", "agents"))
+        for name in ("dev.md", "pod-qa.md", "notes.txt", "x; rm -rf.md", "$(id).md", ".md"):
+            open(os.path.join(home, ".claude", "agents", name), "w").close()
+        self.assertEqual(adapter.roles({"HOME": home}), ["dev", "pod-qa"])
+        self.assertEqual(adapter.roles({"HOME": "/nonexistent", "CLAUDE_CONFIG_DIR": os.path.join(home, ".claude")}), ["dev", "pod-qa"])
+        self.assertEqual(adapter.roles({"HOME": tempfile.mkdtemp()}), [])
+
+    def test_launch_names_the_role_and_the_session(self):
+        self.assertEqual(adapter.launch("dev", "dev-app"), ("claude", ["--agent", "dev", "--name", "dev-app"]))

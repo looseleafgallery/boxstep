@@ -267,7 +267,6 @@ class Keys(unittest.TestCase):
         self.assertEqual(keys(self.terminals(self.terminal()), "n"), ("new",))
         self.assertEqual(keys(self.terminals(), "n"), ("new",))  # with nothing listed too
         self.assertIn("no terminals; n opens one", " ".join(t for t, _ in ui.screen(self.terminals(), NOW, 80, 8)))
-        self.assertIsNone(keys(self.three(), "n"))
         self.assertIsNone(keys(threads(trow("dev", 3)), "n"))
         state = self.terminals(self.terminal())
         keys(state, "/", "n")
@@ -805,6 +804,92 @@ class Threads(unittest.TestCase):
         self.assertEqual(keys(state, "q"), "quit")
 
 
+class StartAgent(unittest.TestCase):
+    def picking(self, *roles):
+        state = loaded(row("dev", pane="w1:p2"))
+        self.assertEqual(keys(state, "n"), ("roles",))
+        ui.start_with(state, list(roles))
+        return state
+
+    def test_n_in_agents_asks_for_the_roles_and_lists_them(self):
+        self.assertEqual(keys(loaded(), "n"), ("roles",))  # with no agent listed too
+        self.assertIn("no agents; n starts one", text_of(loaded()))
+        state = self.picking("architect", "dev", "scratch")
+        shown = ui.screen(state, NOW, 80, 10)
+        self.assertEqual(shown[0][0], ":agents  start an agent in which role?   1 of 3")
+        self.assertEqual([(t.strip(), s) for t, s in shown[2:5]], [("architect", "selected"), ("dev", ""), ("scratch", "")])
+        keys(state, "j", "j", "j", "k")
+        self.assertEqual(state.starting["at"], 1)
+
+    def test_no_roles_says_so(self):
+        state = loaded()
+        ui.start_with(state, [])
+        self.assertIsNone(state.starting)
+        self.assertEqual(state.message, "nothing here has a role to start an agent in")
+
+    def test_enter_asks_for_the_folder_which_begins_as_home_and_enter_starts_it(self):
+        state = self.picking("architect", "dev")
+        self.assertIsNone(keys(state, "j", "ENTER"))
+        self.assertEqual(ui.screen(state, NOW, 80, 10)[-1][0], "start dev in (enter starts it, esc cancels): ~")
+        self.assertEqual(keys(state, "ENTER"), ("start", "dev", "~"))
+        self.assertIsNone(state.starting)
+        self.assertIsNone(state.entry)
+
+    def test_another_folder_can_be_typed(self):
+        state = self.picking("dev")
+        self.assertEqual(keys(state, "ENTER", "BACKSPACE", *"~/code/app", "ENTER"), ("start", "dev", "~/code/app"))
+
+    def test_esc_or_an_empty_folder_starts_nothing(self):
+        for pressed in (("ESC",), ("x",), ("ENTER", "ESC"), ("ENTER", "BACKSPACE", "ENTER"), ("ENTER", "BACKSPACE", "BACKSPACE")):
+            state = self.picking("dev")
+            self.assertIsNone(keys(state, *pressed), pressed)
+            self.assertIsNone(state.starting, pressed)
+            self.assertIsNone(state.entry, pressed)
+            self.assertEqual(state.message, "cancelled: nothing started", pressed)
+
+    def test_a_role_is_cleaned_before_it_is_drawn(self):
+        state = self.picking("de\x1bv")
+        self.assertNotIn("\x1b", "".join(t for t, _ in ui.screen(state, NOW, 80, 10)))
+
+
+class StartAgentCore(unittest.TestCase):
+    """boxstep.start_agent, with a harness and a surface that only record what they were asked."""
+
+    def setUp(self):
+        import types
+        import boxstep
+        self.boxstep, self.asked = boxstep, []
+        self.home = os.path.realpath(tempfile.mkdtemp())
+        os.mkdir(os.path.join(self.home, "my app"))
+        old = os.environ.get("HOME")
+        os.environ["HOME"] = self.home
+        self.addCleanup(lambda: os.environ.__setitem__("HOME", old) if old is not None else os.environ.pop("HOME"))
+        self.harness = types.SimpleNamespace(roles=lambda env: ["dev", "scratch"],
+                                             launch=lambda role, name: ("agentx", ["--role", role, "--name", name]))
+        self.surface = types.SimpleNamespace(
+            start_agent=lambda env, executable, args, cwd, name: (self.asked.append((executable, args, cwd, name)), ("w7:p1", None))[1])
+
+    def test_at_home_it_is_named_for_its_role(self):
+        self.assertEqual(self.boxstep.harness_roles([self.surface, self.harness]), ["dev", "scratch"])
+        self.assertIsNone(self.boxstep.start_agent([self.surface, self.harness], "dev", "~"))
+        self.assertEqual(self.asked, [("agentx", ["--role", "dev", "--name", "dev"], self.home, "dev")])
+
+    def test_elsewhere_it_is_named_for_its_role_and_folder(self):
+        self.assertIsNone(self.boxstep.start_agent([self.surface, self.harness], "dev", "~/my app"))
+        self.assertEqual(self.asked, [("agentx", ["--role", "dev", "--name", "dev-my-app"], os.path.join(self.home, "my app"), "dev-my-app")])
+
+    def test_nothing_is_started_for_no_folder_an_unknown_role_or_no_surface(self):
+        mods = [self.surface, self.harness]
+        self.assertEqual(self.boxstep.start_agent(mods, "dev", "~/nowhere"), "nothing started: ~/nowhere is not a folder")
+        self.assertEqual(self.boxstep.start_agent(mods, "dev; rm", "~"), "no harness here has a role called dev; rm")
+        self.assertEqual(self.boxstep.start_agent([self.harness], "dev", "~"), "nothing here can start an agent")
+        self.assertEqual(self.asked, [])
+
+    def test_what_the_surface_says_is_passed_on(self):
+        self.surface.start_agent = lambda *a: (None, "herdr could not start dev: no")
+        self.assertEqual(self.boxstep.start_agent([self.surface, self.harness], "dev", "~"), "herdr could not start dev: no")
+
+
 class Program(unittest.TestCase):
     """`boxstep ui` in a terminal of its own, against an empty store and no surface."""
 
@@ -860,6 +945,32 @@ class Program(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("no terminals; n opens one", out)
         self.assertIn("herdr can't be found", out)
+
+    def test_n_a_role_and_enter_start_an_agent_at_home_through_the_surface_and_the_view_closes(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        home = os.path.realpath(tmp.name)
+        os.makedirs(os.path.join(home, ".claude", "agents"))
+        for name in ("architect.md", "dev.md"):
+            open(os.path.join(home, ".claude", "agents", name), "w").close()
+        herdr = os.path.join(home, "herdr")
+        with open(herdr, "w") as f:
+            f.write("""#!/bin/sh
+case "$1 $2" in
+"workspace create") echo "$@" >> "$(dirname "$0")/args"; echo '{"result": {"root_pane": {"pane_id": "w7:p1"}}}' ;;
+"agent start") echo "$@" >> "$(dirname "$0")/args"; echo '{"error":{"code":"agent_not_ready"}}'; exit 1 ;;
+esac
+""")
+        os.chmod(herdr, 0o755)
+        env = {"HOME": home, "PATH": "/usr/bin:/bin", "TERM": "xterm-256color", "HERDR_BIN_PATH": herdr,
+               "XDG_STATE_HOME": os.path.join(home, "state"), "XDG_CACHE_HOME": os.path.join(home, "cache")}
+        code, out = self.run_ui(send=b"nj\r\r", env=env)
+        self.assertEqual(code, 0)
+        self.assertIn("start an agent in which role?", out)
+        with open(os.path.join(home, "args")) as f:
+            self.assertEqual(f.read().splitlines(), [
+                "workspace create --cwd %s --label dev --focus" % home,
+                "agent start dev --kind claude --pane w7:p1 --timeout 20000 -- --agent dev --name dev"])
 
     def test_d_and_y_take_an_instance_with_no_session_off_the_list_and_it_stays_off(self):
         tmp = tempfile.TemporaryDirectory()

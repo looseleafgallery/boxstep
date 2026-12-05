@@ -1,7 +1,7 @@
 """boxstep ui: one full-screen view of boxstep's kinds, a list at a time.
 
   :agents    every instance and every agent pane; enter goes to its pane, l shows its screen,
-             d closes its pane, or takes a row with no session off the list
+             d closes its pane, or takes a row with no session off the list, n starts an agent
   :terminals every pane with no agent in it; enter goes to it, l shows its screen, n opens a
              new one, d closes it
   :threads   what waits on the operator, ranked; enter opens a thread, y copies its answer,
@@ -11,7 +11,8 @@
 Keys: j/k or the arrows move, g/G jump to the ends, / filters, : switches kind, r reloads,
 ? shows the keys, esc goes back, q quits.
 
-This file draws and reads keys. Its caller gives it nine functions: `new()` opens a terminal,
+This file draws and reads keys. Its caller gives it eleven functions: `roles()` lists the roles an
+agent can be started in and `start(role, folder)` starts one, `new()` opens a terminal,
 `close(row)` closes a row's pane and `hide(row)` takes a row with no session off the list, each
 returning None or why it couldn't, `load(kind)` returns the
 kind's rows, `focus(row)` shows a row's pane, `read(row)` returns the recent screen of a row's
@@ -42,7 +43,7 @@ KEYS = [
     ("G, space / b", "last; a page down / up, in an open thread or screen"),
     ("enter", ":agents :terminals go to the pane.  :threads open the thread; again, go to its agent's pane"),
     ("l", ":agents :terminals the pane's recent screen.  :threads open the thread"),
-    ("n", ":terminals open a new terminal, in a place of its own, and go to it"),
+    ("n", ":agents start an agent: its role, then its folder.  :terminals open a new terminal"),
     ("g", ":threads on a go item in the list: send go at once.  elsewhere: first"),
     ("a", ":threads answer the thread: g or n on a go item, or type your answer to a decision; it is sent"),
     ("", "  to the agent's session for the version on screen, and recorded there"),
@@ -348,6 +349,7 @@ class State:
         self.confirm = None   # (the question, {key: what it returns}) while one of those keys is waited for
         self.answering = None  # (row, version) while an answer to a decision is being typed
         self.picking = None   # {"name", "pieces", "at"} while a piece of a thread's text is picked to copy
+        self.starting = None  # {"roles", "at", "role"} while a new agent's role, then its folder, is chosen
         self.again = None     # the thread whose one command Y just copied: the next key, if Y, lists the rest
         self.help = False
         self.message = ""
@@ -486,6 +488,33 @@ def _pick(state, key):
     return None
 
 
+def start_with(state, roles):
+    """n in :agents, once the roles are known: lists them to pick from."""
+    if not roles:
+        state.message = "nothing here has a role to start an agent in"
+    else:
+        state.starting = {"roles": list(roles), "at": 0, "role": None}
+
+
+def _start(state, key):
+    """A key while a new agent's role is picked: enter asks for its folder, on a line that
+    begins as home."""
+    starting = state.starting
+    if key in ("j", "DOWN", "k", "UP", "g", "G"):
+        at = {"j": starting["at"] + 1, "DOWN": starting["at"] + 1, "k": starting["at"] - 1, "UP": starting["at"] - 1,
+              "g": 0, "G": len(starting["roles"]) - 1}[key]
+        starting["at"] = max(0, min(at, len(starting["roles"]) - 1))
+    elif key == "ENTER":
+        starting["role"] = starting["roles"][starting["at"]]
+        state.entry = ("@", "~")
+    elif key == "q":
+        state.starting = None
+        return "quit"
+    else:
+        state.starting, state.message = None, "cancelled: nothing started"
+    return None
+
+
 END = 10 ** 9  # a scroll past any text: drawing brings it back to the last page
 
 
@@ -595,7 +624,7 @@ def _in_detail(state, key, again=None):
 
 def press(state, key, now):
     """One key. `key` is a character, or a name: UP, DOWN, LEFT, PGUP, PGDN, ENTER, ESC, BACKSPACE.
-    Returns None, "quit", "reload", ("new",), ("close", row), ("hide", row), ("focus", row), ("read", row), ("copy", text, what to say),
+    Returns None, "quit", "reload", ("new",), ("roles",), ("start", role, folder), ("close", row), ("hide", row), ("focus", row), ("read", row), ("copy", text, what to say),
     ("tell", row, verb) or ("rule", row, version, answer)."""
     if state.confirm is not None:
         (_, results, *cancelled), state.confirm = state.confirm, None
@@ -618,12 +647,20 @@ def press(state, key, now):
                     state.message = "cancelled: nothing sent"
                     return None
                 return ("rule", row, version, text.strip())
+            if mark == "@":
+                role, state.starting = state.starting["role"], None
+                if not text.strip():
+                    state.message = "cancelled: nothing started"
+                    return None
+                return ("start", role, text.strip())
         elif key == "BACKSPACE":
             state.entry = (mark, text[:-1]) if text else None
         elif len(key) == 1 and key.isprintable():
             state.entry = (mark, text + key)
         if state.entry is None and mark == "=" and state.answering is not None:
             state.answering, state.message = None, "cancelled: nothing sent"
+        if state.entry is None and mark == "@" and state.starting is not None:
+            state.starting, state.message = None, "cancelled: nothing started"
         if state.entry and state.entry[0] == "/":
             state.filter = state.entry[1]  # the list narrows as it is typed
         if mark == "/":
@@ -637,6 +674,8 @@ def press(state, key, now):
     shifted, state.shifted = state.shifted, False
     if state.picking is not None:
         return _pick(state, key)
+    if state.starting is not None:
+        return _start(state, key)
     if key == ":":
         state.entry = (":", "")
         return None
@@ -666,6 +705,8 @@ def press(state, key, now):
         return "reload"
     elif state.kind == "terminals" and key == "n":
         return ("new",)
+    elif state.kind == "agents" and key == "n":
+        return ("roles",)
     elif state.kind == "threads" and key == "g" and row is not None:
         return _go_now(state, row, shifted)
     elif key in ("j", "DOWN", "k", "UP", "g", "G") and visible:
@@ -712,11 +753,12 @@ def show_screen(state, row, text):
 # ── drawing ──────────────────────────────────────────────────────────────────
 
 FOOT = {
-    "agents": "enter go to pane   l its screen   d close or remove   / filter   : kind   ? keys   q quit",
+    "agents": "enter go to pane   n new agent   l its screen   d close or remove   / filter   : kind   ? keys   q quit",
     "terminals": "enter go to it   n new terminal   l its screen   d close   / filter   : kind   ? keys   q quit",
     "threads": "enter open   g go   a answer   y copy   p printout   c discuss   d drop   f its agent only   / filter   : kind   ? keys   q quit",
     "thread": "a answer   y/Y copy   p printout   c discuss   d drop   enter go to pane   v versions   esc back",
     "pick": "enter copy it   j/k move   esc back",
+    "start": "enter choose its folder   j/k move   esc back",
     "screen": "enter go to pane   r read again   j/k scroll   esc back",
 }
 
@@ -731,6 +773,8 @@ def _foot(state, usual, width, height, lines):
     elif state.entry is not None and state.entry[0] == "=":
         row, version = state.answering
         foot = "%s@%d: %s" % (thread_name(row), version, state.entry[1])
+    elif state.entry is not None and state.entry[0] == "@":
+        foot = "start %s in (enter starts it, esc cancels): %s" % (clean(state.starting["role"]), state.entry[1])
     elif state.entry is not None:
         foot = state.entry[0] + state.entry[1]
     else:
@@ -749,6 +793,17 @@ def _pick_screen(state, width, height):
     for i, text in list(enumerate(picking["pieces"]))[top:top + room]:
         lines.append((("  " + clean(text))[:max(width, 0)], "selected" if i == at else ""))
     return _foot(state, FOOT["pick"], width, height, lines)
+
+
+def _start_screen(state, width, height):
+    starting = state.starting
+    room = max(height - 3, 0)
+    at = starting["at"]
+    top = max(0, at - room + 1) if at >= room else 0
+    lines = [((":agents  start an agent in which role?   %d of %d" % (at + 1, len(starting["roles"])))[:width], "head"), ("", "")]
+    for i, role in list(enumerate(starting["roles"]))[top:top + room]:
+        lines.append((("  " + clean(role))[:max(width, 0)], "selected" if i == at else ""))
+    return _foot(state, FOOT["start"], width, height, lines)
 
 
 def _detail_screen(state, now, width, height):
@@ -777,6 +832,8 @@ def screen(state, now, width, height):
         return lines[:height]
     if state.picking is not None:
         return _pick_screen(state, width, height)
+    if state.starting is not None:
+        return _start_screen(state, width, height)
     if state.detail is not None and (state.detail["type"] != "thread" or state.opened()):
         return _detail_screen(state, now, width, height)
     visible = state.visible(now)
@@ -805,7 +862,7 @@ def screen(state, now, width, height):
         quiet = state.kind == "threads" and visible[i][0].get("group") != "waiting"
         lines.append((text, "selected" if i == at else "dim" if quiet else ""))
     if not body:
-        nothing = {"agents": "no agents", "threads": "nothing waits on you", "terminals": "no terminals; n opens one"}[state.kind]
+        nothing = {"agents": "no agents; n starts one", "threads": "nothing waits on you", "terminals": "no terminals; n opens one"}[state.kind]
         if state.kind == "threads" and state.only and not state.filter:
             nothing = "nothing from %s; f shows every agent" % clean(state.only)
         lines.append(("  nothing matches the filter" if state.filter and state.rows else "  " + nothing, "dim"))
@@ -845,7 +902,8 @@ def watch(check, late, wait=WATCH_S, clock=time.time, sleep=time.sleep):
         sleep(0.2)
 
 
-def run(stdscr, load, focus, read, copy, tell, rule, kind="agents", paint_once=False, new=None, close=None, hide=None):
+def run(stdscr, load, focus, read, copy, tell, rule, kind="agents", paint_once=False, new=None, close=None, hide=None,
+        roles=None, start=None):
     curses.curs_set(0)
     try:
         curses.use_default_colors()
@@ -880,7 +938,7 @@ def run(stdscr, load, focus, read, copy, tell, rule, kind="agents", paint_once=F
         try:
             got = stdscr.get_wch()
         except curses.error:  # the timer
-            if state.entry is None and not state.help and state.picking is None:
+            if state.entry is None and not state.help and state.picking is None and state.starting is None:
                 reload()
             continue
         key = key_of(got)
@@ -893,6 +951,15 @@ def run(stdscr, load, focus, read, copy, tell, rule, kind="agents", paint_once=F
             reload()
         elif result and result[0] == "new":
             why = new() if new else "nothing here can open a terminal"
+            if not why:
+                return 0
+            state.message = why
+        elif result and result[0] == "roles":
+            start_with(state, roles() if roles else [])
+        elif result and result[0] == "start":
+            state.message = "starting %s" % clean(result[1])
+            paint()
+            why = start(result[1], result[2]) if start else "nothing here can start an agent"
             if not why:
                 return 0
             state.message = why
@@ -933,8 +1000,9 @@ def run(stdscr, load, focus, read, copy, tell, rule, kind="agents", paint_once=F
             state.message = said
 
 
-def main(load, focus, read, copy, tell, rule, kind="agents", paint_once=False, new=None, close=None, hide=None):
+def main(load, focus, read, copy, tell, rule, kind="agents", paint_once=False, new=None, close=None, hide=None,
+         roles=None, start=None):
     if kind not in KINDS:
         raise ValueError("no kind called %s; there is: %s" % (kind, ", ".join(KINDS)))
     locale.setlocale(locale.LC_ALL, "")  # so the terminal's characters are read whole
-    return curses.wrapper(run, load, focus, read, copy, tell, rule, kind, paint_once, new, close, hide)
+    return curses.wrapper(run, load, focus, read, copy, tell, rule, kind, paint_once, new, close, hide, roles, start)

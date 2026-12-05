@@ -642,6 +642,34 @@ def tell(mods, row, verb):
     return "sent to %s: %s #%s" % (handle, verb, number)
 
 
+def harness_roles(mods):
+    """Every role a harness here can start a session in, in order, each once."""
+    found = []
+    for mod in mods:
+        if hasattr(mod, "launch"):
+            found += [r for r in getattr(mod, "roles", lambda env: [])(os.environ) or [] if r not in found]
+    return found
+
+
+def start_agent(mods, role, folder):
+    """Starts a session in `role` in `folder`, in a place of its own on the surface, and shows it.
+    It is named for its role, and for the folder too when that isn't home. Returns None, or why
+    it couldn't. The session enters the index by its own hooks, like any other."""
+    harness = next((m for m in mods if hasattr(m, "launch") and role in (getattr(m, "roles", lambda env: [])(os.environ) or [])), None)
+    surface = next((m for m in mods if hasattr(m, "start_agent")), None)
+    if not harness:
+        return "no harness here has a role called %s" % role
+    if not surface:
+        return "nothing here can start an agent"
+    home = os.path.realpath(os.path.expanduser("~"))
+    path = os.path.realpath(os.path.expanduser(folder))
+    if not os.path.isdir(path):
+        return "nothing started: %s is not a folder" % folder
+    name = role if path == home else "%s-%s" % (role, re.sub(r"[^A-Za-z0-9_.-]+", "-", os.path.basename(path)).strip("-") or "root")
+    executable, args = harness.launch(role, name)
+    return surface.start_agent(os.environ, executable, args, path, name)[1]
+
+
 def cmd_ui(kind, paint_once):
     """The full-screen view. It reads through agent_rows (agents and terminals) and thread_rows, and goes to a pane or
     reads its screen through the surface adapter that showed it."""
@@ -684,7 +712,8 @@ def cmd_ui(kind, paint_once):
     try:
         return ui.main(lambda kind: thread_rows(mods) if kind == "threads" else agent_rows(mods), focus, read, copy_text,
                        lambda row, verb: tell(mods, row, verb),
-                       lambda row, version, answer: rule_and_watch(mods, row, version, answer), kind, paint_once, new, close, hide)
+                       lambda row, version, answer: rule_and_watch(mods, row, version, answer), kind, paint_once, new, close, hide,
+                       lambda: harness_roles(mods), lambda role, folder: start_agent(mods, role, folder))
     except ValueError as e:
         print("boxstep: %s" % e, file=sys.stderr)
         return 2

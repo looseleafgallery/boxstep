@@ -1,6 +1,6 @@
 # Inbox handoff
 
-Updated 2026-12-05T20:37Z.
+Updated 2026-12-05T22:46Z.
 
 ## State
 
@@ -70,6 +70,15 @@ Updated 2026-12-05T20:37Z.
   `item_hashes`, described in `CARD.md`. Something outside this repo reads them straight from
   `cards.json` today, to check an answer given by number against the item's text. Any redesign of
   the store must keep them, or an equivalent that check can read.
+- Starting an agent from the view (2026-12-05T22:46Z): `n` in `:agents` asks the harness adapters for their
+  roles (`roles`), lists them, then asks for a folder on a line that begins as `~`. `start_agent`
+  in `boxstep.py` names the session for its role, or `<role>-<folder>` away from home, takes the
+  command from the harness adapter (`launch`) and has the surface adapter start it in a place of
+  its own (`start_agent`). Nothing is written to the index: the session enters it by its own
+  hooks. An agent that stops at a question of its own before its first prompt, such as whether
+  to trust the folder, counts as started and the view goes to it. Seen against herdr 0.9.5 by
+  hand: `agent start` typed the command with its arguments. Not seen: the keys pressed in the
+  view inside herdr, and a start that reaches a ready prompt.
 - Terminals in the view (2026-12-05T18:41Z): `agent_rows` also returns `terminals`, the surface's
   panes with no agent (`terminals` in a surface adapter). `:agents` lists them after the agents;
   enter and `l` work on them, and `n` opens a new one (`open_terminal`). It is for running with
