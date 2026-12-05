@@ -176,7 +176,8 @@ def _place_fresh(idx, sid, now):
 
 def session_started(idx, ev, now=None):
     """SessionStarted. `ev`: session_id, source, role, title, harness, transcript_path, placement,
-    pid, ancestors (the pids above pid). Returns {handle, session_id, created, earlier}; handle
+    pid, pid_started (when that process began, as the harness adapter words it), ancestors (the
+    pids above pid). Returns {handle, session_id, created, earlier}; handle
     is None for a session that is pending or a child. Returns None when a session with no role
     has nothing to join."""
     now = now or now_iso()
@@ -185,7 +186,7 @@ def session_started(idx, ev, now=None):
     if known:
         if known.get("ended_at"):
             _live(idx, known)
-        for key in ("title", "transcript_path", "pid"):
+        for key in ("title", "transcript_path", "pid", "pid_started"):
             if ev.get(key):
                 known[key] = ev[key]
         if place:
@@ -197,7 +198,7 @@ def session_started(idx, ev, now=None):
     session = {
         "instance": None, "role": role or None, "harness": ev.get("harness"), "title": ev.get("title"),
         "transcript_path": ev.get("transcript_path"), "source": source,
-        "started_at": now, "placement": place, "pid": pid,
+        "started_at": now, "placement": place, "pid": pid, "pid_started": ev.get("pid_started"),
     }
     result = {"handle": None, "session_id": sid, "created": False, "earlier": []}
 
@@ -293,18 +294,43 @@ def session_ended(idx, sid, reason, now=None):
         _end(session, reason or "other", now or now_iso())
 
 
-def reconcile(idx, surface, pane_ids, now=None):
-    """SessionEnded for each live session whose pane the surface no longer has. `pane_ids` is
-    every pane the surface has, agent or not; None means it didn't answer.
+def reconcile(idx, surface, pane_ids, now=None, alive=None, reported=None):
+    """Brings live sessions in line with what the surface shows. `pane_ids` is every pane the
+    surface has, agent or not; None means it didn't answer. `alive(session)` says whether the
+    session's own process is still running; `reported` is {pane: session id} as the surface
+    itself reports it.
 
-    The session id a surface reports for a pane is not evidence: a harness can move a session to
-    a new id in the same pane without the surface hearing of it."""
+    A session's life is its process, not its pane. A session whose pane is gone ends
+    (`pane-gone`) only when its process is not running; one that is still running stays live and
+    keeps its instance, with no placement. An unplaced session whose process is gone ends
+    (`process-gone`).
+
+    Where a session is shown comes from the surface's own report. A session with no placement
+    takes the pane the surface reports for its id, and a pane the surface reports for another
+    live session is not this one's placement. A report naming a session that has ended is not
+    evidence: a harness can move a session to a new id in the same pane without the surface
+    hearing of it."""
     if pane_ids is None:
         return
-    listed = set(pane_ids)
+    now = now or now_iso()
+    alive = alive or (lambda session: False)
+    listed, reported = set(pane_ids), {p: s for p, s in (reported or {}).items() if s}
+    shown = {sid: pane for pane, sid in reported.items()}
     for sid, session in idx["sessions"].items():
-        place = session.get("placement") or {}
-        if session.get("ended_at") or place.get("surface") != surface:
+        if session.get("ended_at"):
             continue
-        if place.get("pane") not in listed:
-            _end(session, "pane-gone", now or now_iso())
+        place = session.get("placement") or {}
+        if place and place.get("surface") != surface:
+            continue
+        holder = idx["sessions"].get(reported.get(place.get("pane"))) if place else None
+        taken = bool(holder) and holder is not session and not holder.get("ended_at")
+        if place and (place.get("pane") not in listed or taken):
+            if place["pane"] not in listed and not alive(session):
+                _end(session, "pane-gone", now)
+                continue
+            session["placement"] = place = None
+        if not place:
+            if sid in shown and shown[sid] in listed:
+                session["placement"] = {"surface": surface, "pane": shown[sid]}
+            elif session.get("pid") is not None and not alive(session):
+                _end(session, "process-gone", now)

@@ -295,17 +295,24 @@ def cmd_hook(name):
     if all(_settled(idx, ev) for ev in events):
         return 0
     place, surface = first(mods, "placement", os.environ)
+    # The process is read at each start a harness reports, and at a prompt only for a session
+    # that has none recorded or was ended: a resumed session runs in a new process.
     proc = None
-    if any(ev["event"] == "SessionStarted" and not idx["sessions"].get(ev["session_id"], {}).get("pid")
+    if any(ev["event"] == "SessionStarted" and (ev.get("source") != "prompt" or not (
+            idx["sessions"].get(ev["session_id"]) or {}).get("pid") or idx["sessions"][ev["session_id"]].get("ended_at"))
            for ev in events):
-        proc = getattr(mod, "process", lambda env: None)(os.environ)
+        proc = dict(getattr(mod, "process", lambda env: None)(os.environ) or {})
+    if (proc or {}).pop("spare", False):
+        place = None  # its environment is that of whatever started the spare process
     with index.changing() as idx:
         import_lists(idx)  # before any start is placed: the continue rule looks at open threads
         for ev in events:
             if ev["event"] == "SessionStarted":
                 if ev["session_id"] not in idx["sessions"] and surface:
-                    index.reconcile(idx, surface.NAME, surface.pane_ids(os.environ))
+                    reconcile(idx, mods, surface)
                 told(index.session_started(idx, dict(ev, placement=place, **(proc or {}))))
+                if place is None and surface and not (idx["sessions"].get(ev["session_id"]) or {}).get("placement"):
+                    reconcile(idx, mods, surface)  # the surface may say where it is shown
             elif ev["event"] == "SessionRenamed":
                 index.session_renamed(idx, ev["session_id"], ev.get("title"))
             elif ev["event"] == "SessionEnded":
@@ -370,6 +377,43 @@ def observe(idx, sid, text):
     if events:
         threads.append(handle, events)
         derive(handle)
+
+
+def surface_panes(surface, mods, idx):
+    """{pane: the session shown in it, or None}, or None when the surface can't say.
+
+    A pane's session is the one the surface reports. Where it reports none, the command the pane
+    holds can show it: a harness's client attached to a session names the start of that
+    session's id. That joins only when it is the start of exactly one session id in the index."""
+    if not hasattr(surface, "pane_sessions"):
+        ids = surface.pane_ids(os.environ)
+        return None if ids is None else dict.fromkeys(ids)
+    seen = surface.pane_sessions(os.environ)
+    silent = [pane for pane, sid in (seen or {}).items() if not sid]
+    readers = [m.attached_session for m in mods if hasattr(m, "attached_session")]
+    if not silent or not readers or not hasattr(surface, "pane_commands"):
+        return seen
+    for pane, argv in surface.pane_commands(os.environ, silent).items():
+        for read in readers:
+            start = read(argv)
+            matches = [sid for sid in idx["sessions"] if sid.startswith(start)] if start else []
+            if len(matches) == 1:
+                seen[pane] = matches[0]
+                break
+    return seen
+
+
+def reconcile(idx, mods, surface, seen=False):
+    """index.reconcile with what the surface shows and whether each session's process runs."""
+    seen = surface_panes(surface, mods, idx) if seen is False else seen
+    if seen is None:
+        return
+
+    def alive(session):
+        mod = next((m for m in mods if getattr(m, "NAME", None) == session.get("harness") and hasattr(m, "running")), None)
+        return bool(mod and mod.running(session.get("pid"), session.get("pid_started")))
+
+    index.reconcile(idx, surface.NAME, list(seen), alive=alive, reported=seen)
 
 
 def told(result):
@@ -643,13 +687,13 @@ def agent_rows(mods):
             if panes is not None:
                 break
     idx = imported()
-    pane_ids = surface.pane_ids(os.environ) if panes is not None else None
-    if pane_ids is not None:
+    seen = surface_panes(surface, mods, idx) if panes is not None else None
+    if seen is not None:
         before = json.dumps(idx, sort_keys=True)
-        index.reconcile(idx, surface.NAME, pane_ids)
+        reconcile(idx, mods, surface, seen)
         if json.dumps(idx, sort_keys=True) != before:
             with index.changing() as idx:
-                index.reconcile(idx, surface.NAME, pane_ids)
+                reconcile(idx, mods, surface, seen)
     by_session = {p["session_id"]: p for p in panes or [] if p.get("session_id")}
     by_pane = {p["pane"]: p for p in panes or []}
     rows, shown = [], set()

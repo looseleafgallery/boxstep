@@ -352,7 +352,8 @@ def _go(state, row):
     """Enter on a row: to its pane, or why not."""
     if not row.get("pane"):
         name = clean(row.get("handle") or row.get("title")) or "it"
-        state.message = "%s has no pane to go to (%s)" % (name, clean(row.get("agent_state") or row.get("state")) or "not shown")
+        state.message = ("%s isn't shown in a pane boxstep can find" % name if row.get("state") in ("live", "contended")
+                         else "%s has no pane to go to (%s)" % (name, clean(row.get("agent_state") or row.get("state")) or "not shown"))
         return None
     return ("focus", row)
 
