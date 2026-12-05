@@ -132,7 +132,8 @@ def replay(events):
                 raise ValueError("thread #%s begins twice in one log: a number is never reused" % n)
             state["threads"][n] = thread = {
                 "number": n, "state": "proposed", "versions": [], "blocked_by": None, "ruling": None,
-                "outcome": None, "context": [], "closed_at": None, "dropped_by": None}
+                "outcome": None, "context": [], "closed_at": None, "dropped_by": None, "drop_reason": None,
+                "asked_at": None}
             _version(state, thread, ev)
             state["high_water"] = max(state["high_water"], int(n))
             if ev.get("closed_at"):  # it closed before the import; nothing says who decided what
@@ -143,6 +144,9 @@ def replay(events):
             _version(state, thread, ev)
         elif kind == "ContextAdded":
             thread["context"].append({"at": at, "text": ev.get("text")})
+            thread["asked_at"] = None  # what was asked for has arrived
+        elif kind == "ContextRequested":
+            thread["asked_at"] = at
         elif kind == "ThreadBlocked":
             thread["blocked_by"] = ev.get("on")
         elif kind == "ThreadUnblocked":
@@ -153,7 +157,7 @@ def replay(events):
         elif kind == "OutcomeRecorded":
             thread.update(state="done", outcome=ev.get("text"), closed_at=at)
         elif kind == "ThreadDropped":
-            thread.update(state="dropped", dropped_by=ev.get("by"), closed_at=at)
+            thread.update(state="dropped", dropped_by=ev.get("by"), drop_reason=ev.get("reason"), closed_at=at)
     return state
 
 
@@ -282,6 +286,12 @@ def add_context(state, number, text, now, session=None):
         raise Refused("context needs text")
     return {"event": "ContextAdded", "thread": thread["number"], "at": now, "by": "agent", "session": session,
             "text": text.strip()}
+
+
+def request_context(state, number, now):
+    """The operator asked the thread's session for more context to decide it with."""
+    thread = _open_thread(state, number)
+    return {"event": "ContextRequested", "thread": thread["number"], "at": now, "by": "operator", "session": None}
 
 
 def record_outcome(state, number, text, now, session=None):

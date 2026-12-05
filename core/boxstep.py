@@ -4,7 +4,7 @@
 Usage:
   boxstep whoami [--json]     the instance the calling session belongs to
   boxstep agents --json       every instance and every agent pane, one row each
-  boxstep ui [--kind agents]  the full-screen view: a list of a kind; enter goes to an agent's pane
+  boxstep ui [--kind KIND]    the full-screen view of a kind: agents, or the threads that wait on the operator
   boxstep hook ADAPTER        a harness adapter's hook entry: its hook input on stdin
   boxstep item-hash HANDLE N [--version V]
                               the hash of thread N's headline in HANDLE's instance
@@ -27,7 +27,11 @@ import glob
 import importlib.util
 import json
 import os
+import re
+import shutil
+import subprocess
 import sys
+import time
 import traceback
 
 HERE = os.path.dirname(os.path.realpath(__file__))
@@ -441,23 +445,135 @@ def cmd_agents():
     return 0
 
 
+def copy_text(text):
+    """Puts text on the clipboard. Returns None, or why it couldn't."""
+    for cmd in (["pbcopy"], ["wl-copy"], ["xclip", "-selection", "clipboard"]):
+        if shutil.which(cmd[0]) is None or (cmd[0] == "wl-copy" and not os.environ.get("WAYLAND_DISPLAY")):
+            continue
+        try:
+            res = subprocess.run(cmd, input=text, text=True, capture_output=True, timeout=5)
+        except (OSError, subprocess.SubprocessError) as e:
+            return "copy failed: %s" % e
+        return None if res.returncode == 0 else "copy failed: %s" % ((res.stderr or res.stdout).strip()[:120] or cmd[0])
+    return "no clipboard tool: install pbcopy, wl-copy or xclip"
+
+
+# What the view sends to a session: fixed wording and the thread's number, never what a card
+# says. Of these only `drop` is an answer (core/answers.py), so only it is recorded on arrival.
+TELL = {
+    "printout": "printout #%s: write what I need to decide it as context on the thread (boxstep context %s), then say so in one line.",
+    "discuss": "discuss #%s: explain it again from scratch, as if I had not seen it.",
+    "drop": "drop #%s: dropped from the view.",
+}
+
+
+def tell(mods, row, verb):
+    """Sends `verb` about a thread to the session that holds its instance, through the surface
+    adapter that shows it. The thread and the holder are read again here, so nothing goes to a
+    closed thread or to a session that doesn't hold the instance. A printout that was delivered
+    is recorded as ContextRequested. Returns what to tell the operator."""
+    handle, number = row.get("handle") or "", str(row.get("number") or "")
+    if verb not in TELL or not number.isdigit() or not threads.HANDLE.fullmatch(handle):
+        return "nothing sent: this row names no thread"
+    name = "%s#%s" % (handle, number)
+    thread = state_of(handle)["threads"].get(number)
+    if not thread or not threads.is_open(thread):
+        return "nothing sent: %s is closed" % name
+    holder = next((r for r in agent_rows(mods)["agents"]
+                   if r.get("handle") == handle and r.get("state") == "live" and r.get("pane")), None)
+    if not holder:
+        return "nothing sent: no session that holds %s is shown in a pane" % handle
+    mod = next((m for m in mods if getattr(m, "NAME", None) == holder.get("surface") and hasattr(m, "deliver")), None)
+    if not mod:
+        return "nothing sent: nothing here can type into a pane on %s" % (holder.get("surface") or "an unknown surface")
+    why = mod.deliver(os.environ, holder["pane"], TELL[verb] % ((number, number) if verb == "printout" else number))
+    if why:
+        return "nothing sent: %s" % why
+    if verb == "printout":
+        with index.changing():
+            state = state_of(handle)
+            if threads.is_open(state["threads"][number]):
+                threads.append(handle, [threads.request_context(state, number, index.now_iso())])
+    return "sent to %s: %s #%s" % (handle, verb, number)
+
+
 def cmd_ui(kind, paint_once):
-    """The full-screen view. It reads through agent_rows and goes to a pane through the surface
-    adapter that showed it."""
+    """The full-screen view. It reads through agent_rows and thread_rows, and goes to a pane or
+    reads its screen through the surface adapter that showed it."""
     import ui
     mods = adapters()
 
+    def surface(row, can):
+        return next((m for m in mods if getattr(m, "NAME", None) == row.get("surface") and hasattr(m, can)), None)
+
     def focus(row):
-        mod = next((m for m in mods if getattr(m, "NAME", None) == row.get("surface") and hasattr(m, "focus")), None)
+        mod = surface(row, "focus")
         if not mod:
             return "nothing here can go to a pane on %s" % (row.get("surface") or "an unknown surface")
         return mod.focus(os.environ, row["pane"])
 
+    def read(row):
+        mod = surface(row, "read")
+        if not mod:
+            return None, "nothing here can read a pane on %s" % (row.get("surface") or "an unknown surface")
+        return mod.read(os.environ, row["pane"], 200)
+
     try:
-        return ui.main(lambda: agent_rows(mods), focus, kind, paint_once)
+        return ui.main(lambda kind: thread_rows(mods) if kind == "threads" else agent_rows(mods), focus, read, copy_text,
+                       lambda row, verb: tell(mods, row, verb), kind, paint_once)
     except ValueError as e:
         print("boxstep: %s" % e, file=sys.stderr)
         return 2
+
+
+# What a thread waits on: another thread's number, or `<handle>#<m>` (`outward #4` is read too).
+REF = re.compile(r"\s*(?:(%s)(?:\s*#|\s+))?#?(\d+)\s*" % threads.HANDLE.pattern)
+
+
+def thread_rows(mods, now=None):
+    """Every open thread of every instance, and those closed in the last 24 hours, one row each:
+    first those that wait on the operator, ranked by how many open threads each one holds up and
+    then oldest first; then those ruled with no outcome yet; then those that wait on something
+    else; then the closed, newest first. Each row carries the pane of the session that holds its
+    instance, when one is shown."""
+    now = now or time.time()
+    agents = agent_rows(mods)
+    held = {row["handle"]: row for row in agents["agents"] if row.get("handle") and row.get("state") == "live"}
+    idx = index.read()
+    found = []
+    for handle in sorted(idx["instances"]):
+        for thread in state_of(handle)["threads"].values():
+            closed = None if threads.is_open(thread) else threads._seconds(thread["closed_at"])
+            if threads.is_open(thread) or (closed is not None and closed >= now - threads.CLOSED_SHOWN_S):
+                found.append((handle, thread))
+    blocks = {}
+    for handle, thread in found:
+        if not threads.is_open(thread):
+            continue
+        ref = thread["blocked_by"] or threads.current(thread)["card"].get("waits_on")
+        m = REF.fullmatch(ref) if isinstance(ref, str) else None
+        if m:
+            blocks.setdefault((m.group(1) or handle, m.group(2)), []).append("%s#%s" % (handle, thread["number"]))
+    rows = []
+    for handle, thread in found:
+        card, agent = threads.current(thread)["card"], held.get(handle) or {}
+        group = ("closed" if not threads.is_open(thread) else "ruled" if thread["state"] == "decided"
+                 else "blocked" if threads.is_blocked(thread) else "waiting")
+        kind = "go" if card.get("kind") == "go" else "decision"
+        rows.append({
+            "handle": handle, "role": idx["instances"][handle].get("role"), "number": thread["number"], "group": group,
+            "kind": kind, "headline": card.get("action") if kind == "go" and card.get("action") else card.get("question") or card.get("action"),
+            "created_at": thread["versions"][0].get("created_at"), "version": len(thread["versions"]),
+            "closed_at": thread["closed_at"],
+            "blocked_by": thread["blocked_by"] or card.get("waits_on"),
+            "blocks": blocks.get((handle, thread["number"]), []), "thread": thread,
+            "surface": agent.get("surface"), "pane": agent.get("pane"),
+            "agent_state": agent.get("state") or "no session holds it"})
+    order = {"waiting": 0, "ruled": 1, "blocked": 2, "closed": 3}
+    rows.sort(key=lambda r: (order[r["group"]], -len(r["blocks"]) if r["group"] == "waiting" else 0,
+                             -(threads._seconds(r["closed_at"]) or 0) if r["group"] == "closed" else 0,
+                             r["created_at"] or "", r["handle"], int(r["number"])))
+    return {"threads": rows, "surface": agents.get("surface")}
 
 
 def agent_rows(mods):

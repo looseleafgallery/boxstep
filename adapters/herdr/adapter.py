@@ -56,6 +56,38 @@ def focus(env, pane):
     return None
 
 
+def deliver(env, pane, text):
+    """Submits text to the agent in a pane, as if typed there. Returns None, or why it couldn't."""
+    binary = _binary(env)
+    if not binary:
+        return "herdr can't be found"
+    try:
+        out = subprocess.run([binary, "agent", "prompt", pane, text], capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.SubprocessError) as exc:
+        return "herdr could not reach %s: %s" % (pane, exc)
+    if out.returncode:
+        said = (out.stderr or out.stdout).strip()
+        if "agent_blocked" in said:
+            return "the agent in %s is waiting on a prompt of its own: answer that first" % pane
+        return "herdr could not reach %s: %s" % (pane, said[:120] or "exit %d" % out.returncode)
+    return None
+
+
+def read(env, pane, lines=200):
+    """The last `lines` lines a pane showed, as (text, None), or (None, why it couldn't be read)."""
+    binary = _binary(env)
+    if not binary:
+        return None, "herdr can't be found"
+    try:
+        out = subprocess.run([binary, "agent", "read", pane, "--source", "recent", "--lines", str(int(lines)), "--format", "text"],
+                             capture_output=True, text=True, timeout=5)
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        return None, "herdr could not read %s: %s" % (pane, exc)
+    if out.returncode:
+        return None, "herdr could not read %s: %s" % (pane, (out.stderr or out.stdout).strip()[:120] or "exit %d" % out.returncode)
+    return out.stdout, None
+
+
 def pane_ids(env):
     """Every pane herdr has, agent or not, or None when herdr can't be asked."""
     binary = _binary(env)
