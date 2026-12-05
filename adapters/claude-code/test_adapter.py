@@ -1,6 +1,6 @@
 """Tests for the Claude Code harness adapter. Run: python3 -m unittest adapters/claude-code/test_adapter.py
 
-The inputs have the keys Claude Code 2.1.337 was measured to send (docs/agent-model.md).
+The inputs have the keys Claude Code 2.1.337 was measured to send (docs/design-record.md).
 """
 import importlib.util
 import json

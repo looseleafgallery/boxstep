@@ -18,10 +18,10 @@ words, read from that session's record: "go 9, go 10, go 11".
 | I6 | A handle is not given to another instance while its instance has open threads. | `core/test_index.py`, `test_i6_…` |
 
 "Live" in I1 means the instance's one writer (the operator's ruling #12, 2026-12-05, in
-`docs/agent-model.md`). A session that comes back while another holds its instance stays in that
+`docs/design-record.md`). A session that comes back while another holds its instance stays in that
 instance and may read, not write, until the writer ends.
 
-I2 was reworded on the operator's ruling of 2026-12-05 ("go 17", in `docs/agent-model.md`); it
+I2 was reworded on the operator's ruling of 2026-12-05 ("go 17", in `docs/design-record.md`); it
 read "a session belongs to exactly one instance for its whole life". A
 forked session can't be placed until its own record names its parent, so it is in no instance
 during its first turn; a session run from inside another is in none at all.

@@ -1,6 +1,6 @@
 # boxstep handoff
 
-Updated 2026-12-05T22:53Z.
+Updated 2026-12-05T22:54Z.
 
 ## State
 
@@ -14,7 +14,7 @@ Updated 2026-12-05T22:53Z.
   3. The old homes delete their copies.
 - **The index of instances and sessions is built** (2026-12-05), step 1 of four toward threads
   and views: `boxstep whoami`, `boxstep agents --json`, `boxstep hook claude-code`, `boxstep item-hash`. What it is and
-  where it departs from its brief: `docs/agent-model.md`.
+  where it departs from its brief: `docs/design-record.md`.
 - **Threads are built** (2026-12-05), step 2: each instance's items are threads in its own log,
   with `boxstep propose`, `context`, `outcome`, `drop`, `blocked`, `list`, `show`, `threads`.
   `herdr-inbox-ingest --agent` now reads and writes the caller's instance. The first command after
@@ -36,6 +36,8 @@ Updated 2026-12-05T22:53Z.
   - 2026-12-05T22:53Z: the view's herdr plugin is `boxstep.ui`, not `signal426.ui`. herdr reads the
     id from the manifest, so a pull renames it with no install step; a key bound to the old id
     opens nothing until it names the new one.
+  - 2026-12-05T22:54Z: `docs/agent-model.md` is rewritten for a reader new to boxstep; what it held
+    before (decisions, measurements, design changes) is `docs/design-record.md`, word for word.
   - Starting an agent from the view (2026-12-05T22:46Z): `n` in `:agents` lists the harness's roles, then
     asks for a folder on a line that begins as home, and starts a session there in a place of
     its own. Detail: `core/HANDOFF.md`.
