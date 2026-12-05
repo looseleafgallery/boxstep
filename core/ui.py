@@ -85,18 +85,18 @@ def matches(cells, text):
     return all(word in hay for word in text.casefold().split())
 
 
-def table(head, body, width):
+def table(head, body, width, give=(6, 7)):
     """The header and each row as one line no wider than `width`. Columns are as wide as their
-    widest cell; the widest columns give way when the line doesn't fit."""
+    widest cell. When the line doesn't fit, the columns named in `give` narrow first, in that
+    order, and then whichever is widest."""
     widths = [max(len(r[i]) for r in [head] + body) for i in range(len(head))]
     over = sum(widths) + 2 * (len(widths) - 1) - width
-    while over > 0:
-        widest = max(widths)
-        if widest <= 6:
-            break
-        # one character at a time, from the later of two equally wide columns, so the name
-        # column keeps its width longest
-        widths[len(widths) - 1 - widths[::-1].index(widest)] -= 1
+    for i in give:
+        cut = min(max(over, 0), max(widths[i] - 10, 0)) if i < len(widths) else 0
+        widths[i if cut else 0] -= cut
+        over -= cut
+    while over > 0 and max(widths) > 6:
+        widths[widths.index(max(widths))] -= 1
         over -= 1
 
     def line(cells):
