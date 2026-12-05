@@ -8,7 +8,7 @@ Updated 2026-12-05T07:44Z.
   and goes to a pane. It is meant to take this picker's place once the operator has used it; the
   picker is unchanged until then. In the view `l` shows the selected agent's recent screen.
 
-- alt+f opens the `signal426.pick` popup: every agent pane by its instance handle (`dev`,
+- alt+f opens the `boxstep.pick` popup: every agent pane by its instance handle (`dev`,
   `dev.2`) when boxstep has indexed its session, else its terminal title, with its waiting count,
   status, workspace, tab and folder.
   fzf filters, the preview shows the agent's recent screen, enter focuses it, esc closes.

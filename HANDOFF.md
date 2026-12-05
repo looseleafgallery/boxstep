@@ -1,6 +1,6 @@
 # boxstep handoff
 
-Updated 2026-12-05T22:54Z.
+Updated 2026-12-05T23:18Z.
 
 ## State
 
@@ -33,6 +33,8 @@ Updated 2026-12-05T22:54Z.
     Not live until `install.sh` is re-run, and it has no key yet.
   - Terminals in the view (2026-12-05T20:37Z): `:terminals` lists the surface's panes with no agent, and `n`
     there opens a new terminal in a place of its own. Detail: `core/HANDOFF.md`.
+  - 2026-12-05T23:18Z: the inbox and picker plugins are `boxstep.inbox` and `boxstep.pick`, so every plugin
+    here is named for the repo.
   - 2026-12-05T22:53Z: the view's herdr plugin is `boxstep.ui`, not `signal426.ui`. herdr reads the
     id from the manifest, so a pull renames it with no install step; a key bound to the old id
     opens nothing until it names the new one.
