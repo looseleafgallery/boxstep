@@ -233,6 +233,59 @@ class LifecycleTest(unittest.TestCase):
         self.assertEqual(self.idx["sessions"]["a"]["end_reason"], "pane-gone")
         self.assertEqual(start(self.idx, "b")["handle"], "dev")
 
+    # A session's life is its process, not its pane (a background session's pane was closed and
+    # the session shown again in another, 2026-12-05).
+
+    def test_i1_a_running_session_whose_pane_is_gone_stays_live_and_keeps_its_instance_unplaced(self):
+        start(self.idx, "a", placement=PANE, pid=10)
+        index.reconcile(self.idx, "s", ["p9"], alive=lambda s: s["pid"] == 10)
+        session = self.idx["sessions"]["a"]
+        self.assertEqual((session["ended_at"], session["placement"]), (None, None))
+        self.assertEqual(index.writer(self.idx, "dev"), "a")
+        self.assertEqual(start(self.idx, "b")["handle"], "dev.2")  # dev is not idle
+
+    def test_a_session_whose_pane_and_process_are_gone_ends(self):
+        start(self.idx, "a", placement=PANE, pid=10)
+        index.reconcile(self.idx, "s", ["p9"], alive=lambda s: False)
+        self.assertEqual(self.idx["sessions"]["a"]["end_reason"], "pane-gone")
+
+    def test_an_unplaced_session_ends_when_its_process_is_gone_and_not_before(self):
+        start(self.idx, "a", pid=10)
+        start(self.idx, "nopid", role="architect")
+        index.reconcile(self.idx, "s", ["p9"], alive=lambda s: True)
+        self.assertIsNone(self.idx["sessions"]["a"]["ended_at"])
+        index.reconcile(self.idx, "s", ["p9"], alive=lambda s: False)
+        self.assertEqual(self.idx["sessions"]["a"]["end_reason"], "process-gone")
+        self.assertIsNone(self.idx["sessions"]["nopid"]["ended_at"])  # no process recorded: nothing to judge by
+
+    def test_a_session_with_a_pane_is_not_judged_by_its_process(self):
+        start(self.idx, "a", placement=PANE, pid=10)
+        index.reconcile(self.idx, "s", ["p1"], alive=lambda s: False)
+        self.assertIsNone(self.idx["sessions"]["a"]["ended_at"])
+
+    def test_an_unplaced_session_takes_the_pane_the_surface_reports_for_it(self):
+        start(self.idx, "a", placement=PANE, pid=10)
+        index.reconcile(self.idx, "s", ["p9"], alive=lambda s: True, reported={"p9": None})
+        self.assertIsNone(self.idx["sessions"]["a"]["placement"])
+        index.reconcile(self.idx, "s", ["p9"], alive=lambda s: True, reported={"p9": "a"})
+        self.assertEqual(self.idx["sessions"]["a"]["placement"], {"surface": "s", "pane": "p9"})
+
+    def test_when_two_sessions_claim_one_pane_the_surfaces_report_wins(self):
+        start(self.idx, "a", placement=PANE, pid=10)
+        start(self.idx, "b", placement=PANE, pid=11)
+        index.reconcile(self.idx, "s", ["p1"], alive=lambda s: True, reported={"p1": "b"})
+        self.assertIsNone(self.idx["sessions"]["a"]["placement"])
+        self.assertEqual(self.idx["sessions"]["b"]["placement"], PANE)
+        self.assertEqual([self.idx["sessions"][s]["ended_at"] for s in "ab"], [None, None])
+
+    def test_a_report_that_names_an_ended_session_moves_nothing(self):
+        # a harness moved a to b in the same pane and the surface still names a
+        start(self.idx, "a", placement=PANE, pid=10)
+        index.session_ended(self.idx, "a", "forked")
+        start(self.idx, "b", placement=PANE, pid=11)
+        index.reconcile(self.idx, "s", ["p1"], alive=lambda s: True, reported={"p1": "a"})
+        self.assertEqual(self.idx["sessions"]["b"]["placement"], PANE)
+
     def test_a_start_in_a_pane_ends_nothing_there(self):
         start(self.idx, "a", placement=PANE)
         self.assertEqual(start(self.idx, "b", placement=PANE)["handle"], "dev.2")
@@ -455,6 +508,45 @@ def panes(env):
                                ("dev.3", "live", None, None), (None, "unindexed", "p3", "idle")])
         self.assertEqual(self.index()["sessions"]["d"]["instance"], "dev.3")
         self.assertEqual(self.index()["sessions"]["c"]["end_reason"], "pane-gone")
+
+    def test_a_pane_is_joined_to_its_session_through_the_attach_client_it_holds(self):
+        fake = os.path.join(self.tmp.name, "adapters")
+        os.makedirs(os.path.join(fake, "surf"))
+        with open(os.path.join(fake, "surf", "adapter.py"), "w") as f:
+            f.write("""NAME = 'surf'
+PANES = {'p5': ['claude', 'attach', 'aaaa1111'], 'p6': ['claude', 'attach', 'bbbb2222'], 'p7': ['vim', 'notes'],
+         'p8': ['claude', 'attach', 'cccc3333'], 'p9': ['claude', 'attach', 'dddd4444']}
+def placement(env):
+    return None
+def pane_sessions(env):
+    return dict.fromkeys(PANES)
+def pane_ids(env):
+    return list(PANES)
+def pane_commands(env, panes):
+    return {p: PANES[p] for p in panes}
+def panes(env):
+    return [{'pane': p, 'session_id': None, 'status': 'idle', 'title': p, 'place': 'x', 'dir': 'd'} for p in PANES]
+""")
+        os.symlink(os.path.join(os.path.dirname(HERE), "adapters", "claude-code"), os.path.join(fake, "claude-code"))
+        start = lambda sid, role: self.boxstep("hook", "claude-code", BOXSTEP_ADAPTERS=fake, stdin=json.dumps(
+            {"hook_event_name": "SessionStart", "session_id": sid, "source": "startup", "agent_type": role}))
+        start("aaaa1111-0000", "one")
+        start("bbbb2222-0001", "two")
+        start("bbbb2222-0002", "three")
+        start("cccc3333-0000", "four")
+        self.boxstep("hook", "claude-code", BOXSTEP_ADAPTERS=fake, stdin=json.dumps(
+            {"hook_event_name": "SessionEnd", "session_id": "cccc3333-0000", "reason": "other"}))
+        doc = json.loads(self.boxstep("agents", "--json", BOXSTEP_ADAPTERS=fake).stdout)
+        got = {(r["handle"], r["state"], r["pane"]) for r in doc["agents"]}
+        self.assertEqual(got, {
+            ("one", "live", "p5"),                                # the one session its prefix names
+            ("two", "live", None), ("three", "live", None),       # a prefix two sessions share joins neither
+            ("four", "idle", None),                               # an attach to an ended session moves nothing
+            (None, "unindexed", "p6"), (None, "unindexed", "p7"), (None, "unindexed", "p8"),
+            (None, "unindexed", "p9"),                            # a prefix no session has
+        })
+        self.assertEqual(self.index()["sessions"]["aaaa1111-0000"]["placement"], {"surface": "surf", "pane": "p5"})
+        self.assertIsNone(self.index()["sessions"]["cccc3333-0000"]["placement"])
 
     def test_item_hash_prints_what_the_list_recorded_for_a_number_open_or_closed(self):
         ingest = os.path.join(HERE, "ingest.py")

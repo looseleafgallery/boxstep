@@ -75,13 +75,50 @@ def is_harness(comm):
     return os.path.basename(comm.split(" ")[0]) == "claude"
 
 
+def _ps(pid):
+    """(when the process began, its command) as `ps` words them, or None when it isn't running."""
+    try:
+        out = subprocess.run(["ps", "-o", "lstart=,comm=", "-p", str(pid)], capture_output=True, text=True, timeout=2).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    parts = out.split()
+    if len(parts) < 6:
+        return None
+    return " ".join(parts[:5]), " ".join(parts[5:])
+
+
+def running(pid, started=None, ps=_ps):
+    """True while `pid` is a Claude Code process, and the same one that began at `started` when
+    that is known: a pid the system gave to something else is not the session."""
+    found = ps(pid) if pid is not None else None
+    return bool(found and is_harness(found[1]) and (not started or found[0] == started))
+
+
+def attached_session(argv):
+    """The start of the session id a command line shows: `claude attach 652eb981`. None for any
+    other command, and for an attach by name, which names no id."""
+    if len(argv) >= 3 and os.path.basename(argv[0]) == "claude" and argv[1] == "attach" \
+            and re.fullmatch(r"[0-9a-f][0-9a-f-]{5,35}", argv[2]):
+        return argv[2]
+    return None
+
+
+def is_spare(comm, parent_comm):
+    """True for a session running in a process Claude Code started ahead of time, in the
+    background: `claude bg-spare`, under `claude bg-pty-host`. Its environment is that of
+    whatever started the spare, not of where the session is shown."""
+    return "bg-spare" in comm.split(" ")[1:] or "bg-pty-host" in parent_comm.split(" ")[1:]
+
+
 def process(env, is_harness=is_harness):
     """The calling session's process and the Claude Code processes above it, nearest first, or
-    None. Other ancestors are left out, so a pid the system gave to something else is no parent."""
+    None. Other ancestors are left out, so a pid the system gave to something else is no parent.
+    `pid_started` is when the process began; `spare` is True when its environment can't say where
+    the session is shown."""
     pid = env.get("CLAUDE_PID")
     if not (pid or "").isdigit():
         return None
-    ancestors, at = [], pid
+    ancestors, at, comms = [], pid, []
     for _ in range(30):
         try:
             out = subprocess.run(["ps", "-o", "ppid=,comm=", "-p", at], capture_output=True, text=True, timeout=2).stdout.split(None, 1)
@@ -89,12 +126,16 @@ def process(env, is_harness=is_harness):
             break
         if not out or not out[0].isdigit():
             break
-        if at != pid and is_harness(out[1].strip() if len(out) > 1 else ""):
+        comm = out[1].strip() if len(out) > 1 else ""
+        comms.append(comm)
+        if at != pid and is_harness(comm):
             ancestors.append(int(at))
         if int(out[0]) <= 1:
             break
         at = out[0]
-    return {"pid": int(pid), "ancestors": ancestors}
+    began = _ps(pid)
+    return {"pid": int(pid), "ancestors": ancestors, "pid_started": began[0] if began else None,
+            "spare": is_spare(comms[0] if comms else "", comms[1] if len(comms) > 1 else "")}
 
 
 def session_moved(transcript_path, to_session):

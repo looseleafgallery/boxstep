@@ -1,6 +1,6 @@
 # Claude Code adapter handoff
 
-Updated 2026-12-05T06:33Z. Moved here with the script.
+Updated 2026-12-05T07:26Z. Moved here with the script.
 
 ## adapter.py: the index hook
 
@@ -9,6 +9,11 @@ boxstep's index, and a prompt into `OperatorSaid`. `boxstep hook claude-code` is
 `reason`, `session_title`, `agent_type`, `transcript_path` and `prompt`. The prompt is passed to
 boxstep, which keeps only a line that answers one of the session's items (`core/CARD.md`,
 "Rulings") and writes the rest nowhere.
+`process()` also gives when the process began and whether it is a spare (`claude bg-spare`, or
+under `claude bg-pty-host`), whose environment says nothing of where the session is shown;
+`running(pid, started)` says whether a session's process is still that process. Seen 2026-12-05:
+a background session, pid unchanged for 7 hours, shown first in one herdr pane and then, through
+`claude attach <id>`, in another, with `HERDR_PANE_ID` in its environment naming the first.
 `typed()` decides what of a prompt is the operator's own. Measured on 2.1.337, 2026-12-05, with a
 hook that logged `prompt`: typed text arrives bare; a one-line paste arrives bare too; a
 42-line paste arrives as `\n\n<pasted_content id="eab9">\n…\n</pasted_content id="eab9">\n`; a
