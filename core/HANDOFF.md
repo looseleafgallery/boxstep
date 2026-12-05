@@ -1,6 +1,6 @@
 # Inbox handoff
 
-Updated 2026-12-05T07:44Z.
+Updated 2026-12-05T07:51Z.
 
 ## State
 
@@ -8,8 +8,12 @@ Updated 2026-12-05T07:44Z.
   `State`) tested without a terminal; `run` is the curses loop. It is handed `load(kind)`,
   `focus`, `read` and `copy` by `cmd_ui` in `core/boxstep.py` and names no surface. Kinds:
   `:agents` and `:threads`, whose rows are `agent_rows` and `thread_rows`. An open thread or an
-  agent's screen is `State.detail`. The view is read-only: `y` copies the answer to type. Not
-  built: asking for a printout, drop and discuss, ruling from the view. Not seen: the view
+  agent's screen is `State.detail`. `y` copies the answer to type. `p`, `c`, `d` go through
+  `tell` in `core/boxstep.py`, which sends fixed wording (`TELL`) through the surface adapter's
+  `deliver` to the pane of the live session holding the instance; a delivered printout is a
+  `ContextRequested` event. Closed threads of the last 24 hours are a fourth, dimmed group.
+  Not built: ruling from the view. Not measured: that a delivered line reaches the session's
+  prompt hook as typed text. Not seen: the view
   opened by herdr, enter going to a pane from inside one, `l` and `y` pressed by a person.
 - Rulings: `core/answers.py` is the answer grammar; `observe` in `core/boxstep.py` records
   `ThreadRuled` and the operator's drops from the prompt hook. Not seen with a live prompt yet.

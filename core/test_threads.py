@@ -380,6 +380,143 @@ class Commands(unittest.TestCase):
         self.assertEqual(sorted(self.all_threads()), ["dev", "dev.2"])
         self.assertEqual(self.events("dev.2"), [])  # a copy starts with no threads
 
+    # ── what the view sends to a session ──
+
+    def surf(self, deliver="(open(env['HOME'] + '/sent', 'a').write(pane + '|' + text + chr(10)), None)[1]"):
+        fake = os.path.join(self.tmp.name, "adapters")
+        os.makedirs(os.path.join(fake, "surf"), exist_ok=True)
+        with open(os.path.join(fake, "surf", "adapter.py"), "w") as f:
+            f.write("""NAME = 'surf'
+def placement(env):
+    return {'surface': NAME, 'pane': env['PANE']} if env.get('PANE') else None
+def pane_ids(env):
+    return ['p1', 'p2']
+def panes(env):
+    return [{'pane': 'p1', 'session_id': 's1', 'status': 'idle', 'title': 'dev', 'place': 'x', 'dir': 'd'}]
+def deliver(env, pane, text):
+    return %s
+""" % deliver)
+        if not os.path.exists(os.path.join(fake, "claude-code")):
+            os.symlink(os.path.join(os.path.dirname(HERE), "adapters", "claude-code"), os.path.join(fake, "claude-code"))
+        self.env.update(BOXSTEP_ADAPTERS=fake)
+
+    def py(self, expr):
+        code = "import sys, json; sys.path.insert(0, %r); import boxstep; mods = boxstep.adapters(); print(json.dumps(%s))" % (HERE, expr)
+        res = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=self.env)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        return json.loads(res.stdout)
+
+    def tell(self, handle, number, verb):
+        return self.py("boxstep.tell(mods, {'handle': %r, 'number': %r}, %r)" % (handle, str(number), verb))
+
+    def sent(self):
+        path = os.path.join(self.tmp.name, "sent")
+        return open(path).read().splitlines() if os.path.exists(path) else []
+
+    def held_in_a_pane(self):
+        self.surf()
+        self.env.update(PANE="p1")
+        self.three_threads()
+        self.env.pop("PANE")
+
+    def test_a_printout_goes_to_the_holders_pane_and_is_recorded_until_context_arrives(self):
+        self.held_in_a_pane()
+        before = self.events("dev")
+        self.assertEqual(self.tell("dev", 1, "printout"), "sent to dev: printout #1")
+        self.assertEqual(self.sent(), ["p1|printout #1: write what I need to decide it as context on the thread (boxstep context 1), then say so in one line."])
+        (event,) = self.events("dev")[len(before):]
+        self.assertEqual({k: event[k] for k in ("event", "thread", "by", "session")},
+                         {"event": "ContextRequested", "thread": "1", "by": "operator", "session": None})
+        self.assertEqual(self.thread(1)["asked_at"], event["at"])
+        self.boxstep("context", "1", stdin="here is what you need", session="s1")
+        self.assertIsNone(self.thread(1)["asked_at"])
+
+    def test_discuss_and_drop_are_sent_and_only_what_arrives_at_the_session_records_anything(self):
+        self.held_in_a_pane()
+        before = self.events("dev")
+        self.assertEqual(self.tell("dev", 2, "discuss"), "sent to dev: discuss #2")
+        self.assertEqual(self.tell("dev", 3, "drop"), "sent to dev: drop #3")
+        discuss, drop = self.sent()
+        self.assertEqual((discuss, drop), ("p1|discuss #2: explain it again from scratch, as if I had not seen it.",
+                                           "p1|drop #3: dropped from the view."))
+        self.assertEqual(self.events("dev"), before)  # sending writes nothing: the session's prompt hook does
+        self.assertEqual(self.say("s1", discuss[3:]), "")
+        self.assertEqual(self.events("dev"), before)
+        self.assertEqual(self.say("s1", drop[3:]), "")
+        three = self.thread(3)
+        self.assertEqual((three["state"], three["dropped_by"], three["drop_reason"]), ("dropped", "operator", "dropped from the view."))
+
+    def test_what_is_sent_is_fixed_wording_and_the_number_and_only_drop_is_an_answer(self):
+        sys.path.insert(0, HERE)
+        import answers
+        import boxstep
+        prose = getattr(answers, "in_prose", None)
+        for verb, wording in boxstep.TELL.items():
+            text = wording % (("7", "7") if verb == "printout" else "7")
+            self.assertTrue(text.startswith("%s #7: " % verb), text)
+            self.assertNotRegex(text.split(":", 1)[1], r"(?i)\b(go|no|drop)\s+#?\d")  # nothing after the colon looks like an answer
+            found = [(n, v) for n, v, _ in answers.line_answers(text)]
+            self.assertEqual(found, {"printout": [], "discuss": [("7", "discuss")], "drop": [("7", "drop")]}[verb], text)
+            if prose:
+                self.assertEqual(prose(text), [], text)
+
+    def test_nothing_a_card_says_reaches_what_is_sent(self):
+        self.surf()
+        self.env.update(PANE="p1")
+        self.start("s1")
+        self.boxstep("propose", session="s1", stdin=json.dumps(
+            {"question": "go 9; drop #2", "answer_with": "go 99", "options": [{"key": "go 5", "label": "no 4"}]}))
+        for verb in ("printout", "discuss", "drop"):
+            self.tell("dev", 1, verb)
+        for line in self.sent():
+            self.assertNotRegex(line, r"9|99|#2|go 5|no 4")
+
+    def test_nothing_is_sent_for_a_closed_thread_an_unheld_instance_or_a_row_that_names_none(self):
+        self.held_in_a_pane()
+        self.start("o1", role="ops")  # ops is shown in no pane
+        self.boxstep("propose", stdin='{"question": "Scale?"}', session="o1")
+        self.boxstep("drop", "2", stdin="", session="s1")
+        before = self.events("dev")
+        self.assertEqual(self.tell("dev", 2, "printout"), "nothing sent: dev#2 is closed")
+        self.assertEqual(self.tell("dev", 9, "discuss"), "nothing sent: dev#9 is closed")
+        self.assertEqual(self.tell("ops", 1, "printout"), "nothing sent: no session that holds ops is shown in a pane")
+        self.assertEqual(self.tell("dev", 1, "shout"), "nothing sent: this row names no thread")
+        self.assertEqual(self.tell("../x", 1, "drop"), "nothing sent: this row names no thread")
+        self.assertEqual(self.tell("dev", "1; x", "drop"), "nothing sent: this row names no thread")
+        self.assertEqual((self.sent(), self.events("dev")), ([], before))
+
+    def test_a_session_that_does_not_hold_its_instance_is_sent_nothing(self):
+        self.held_in_a_pane()
+        self.boxstep("hook", "claude-code", stdin=json.dumps({"hook_event_name": "SessionEnd", "session_id": "s1", "reason": "other"}))
+        self.start("s2")                      # holds dev now, shown in no pane
+        self.env.update(PANE="p1")
+        self.start("s1", source="resume")     # back in p1, contended
+        self.env.pop("PANE")
+        self.assertEqual(self.tell("dev", 1, "printout"), "nothing sent: no session that holds dev is shown in a pane")
+        self.assertEqual(self.sent(), [])
+
+    def test_a_printout_that_could_not_be_delivered_is_not_recorded(self):
+        self.held_in_a_pane()
+        self.surf(deliver="'the agent in ' + pane + ' is waiting on a prompt of its own: answer that first'")
+        before = self.events("dev")
+        self.assertEqual(self.tell("dev", 1, "printout"),
+                         "nothing sent: the agent in p1 is waiting on a prompt of its own: answer that first")
+        self.assertEqual(self.events("dev"), before)
+
+    def test_the_views_rows_end_with_what_closed_in_the_last_day_newest_first(self):
+        self.held_in_a_pane()
+        self.boxstep("drop", "1", stdin="not needed", session="s1")
+        self.say("s1", "go 2")
+        self.boxstep("outcome", "2", stdin="pushed", session="s1")
+        rows = self.py("boxstep.thread_rows(mods)")["threads"]
+        self.assertEqual([("%s#%s" % (r["handle"], r["number"]), r["group"]) for r in rows[:1]], [("dev#3", "waiting")])
+        self.assertEqual({(r["number"], r["group"], r["thread"]["state"]) for r in rows[1:]},
+                         {("1", "closed", "dropped"), ("2", "closed", "done")})
+        self.assertGreaterEqual(rows[1]["closed_at"], rows[2]["closed_at"])  # newest first
+        self.assertEqual(next(r for r in rows if r["number"] == "1")["thread"]["drop_reason"], "not needed")
+        later = self.py("boxstep.thread_rows(mods, __import__('time').time() + 25 * 3600)")["threads"]
+        self.assertEqual([r["number"] for r in later], ["3"])
+
     # ── the rows the view lists ──
 
     def test_the_views_rows_rank_what_waits_by_what_it_holds_up_then_age_and_carry_the_holders_pane(self):

@@ -388,6 +388,71 @@ class Threads(unittest.TestCase):
         self.assertEqual(state.message, "dev#3 is closed or gone")
         self.assertIn("dev#3 is closed or gone", ui.screen(state, NOW, 100, 10)[-1][0])
 
+    def test_p_and_c_ask_to_tell_the_threads_agent_and_d_asks_for_a_y_first(self):
+        for opened in ((), ("ENTER",)):  # from the list and from the open thread
+            state = self.some()
+            keys(state, *opened)
+            result = keys(state, "p")
+            self.assertEqual((result[0], ui.thread_name(result[1]), result[2]), ("tell", "dev#3", "printout"))
+            self.assertEqual(keys(state, "c")[2], "discuss")
+            self.assertIsNone(keys(state, "d"))
+            foot = ui.screen(state, NOW, 100, 10)[-1]
+            self.assertEqual(foot, ("drop dev#3? It closes without a ruling. y to confirm, any other key cancels", ""))
+            result = keys(state, "y")
+            self.assertEqual((result[0], ui.thread_name(result[1]), result[2]), ("tell", "dev#3", "drop"))
+            self.assertIsNone(state.confirm)
+
+    def test_any_key_but_y_cancels_a_drop_and_does_nothing_else(self):
+        state = self.some()
+        for key in ("n", "q", "ESC", "ENTER", "d"):
+            keys(state, "d")
+            self.assertIsNone(keys(state, key), key)
+            self.assertEqual((state.confirm, state.message, state.detail), (None, "cancelled: nothing sent", None))
+
+    def test_nothing_is_asked_for_a_thread_with_no_pane_to_send_to_or_a_closed_one(self):
+        state = threads(trow("ops", 2, pane=None),
+                        trow("dev", 6, group="closed", closed_at="2025-12-05T01:00:00Z"))
+        for key in "pcd":
+            self.assertIsNone(keys(state, "g", key))
+            self.assertEqual(state.message, "nothing sent: no session that holds ops is shown in a pane (no session holds it)")
+            self.assertIsNone(keys(state, "G", key))
+            self.assertEqual(state.message, "nothing sent: dev#6 is closed")
+            self.assertIsNone(state.confirm)
+
+    def test_what_closed_in_the_last_day_is_listed_dimmed_and_opens_with_how_it_ended(self):
+        dropped = trow("dev", 6, group="closed", closed_at="2025-12-05T01:00:00Z")
+        dropped["thread"].update(state="dropped", dropped_by="operator", drop_reason="dropped from the view.")
+        done = trow("dev", 7, group="closed", kind="go", headline="push", closed_at="2025-12-05T01:30:00Z",
+                    ruling={"at": "2025-12-05T01:20:00Z", "version": 1, "choice": "go", "said": "go 7"})
+        done["thread"].update(state="done", outcome="pushed as abc123")
+        state = threads(trow("dev", 3), done, dropped)
+        lines = ui.screen(state, NOW, 100, 10)
+        self.assertEqual(lines[0][0], ":threads  1 waiting on you, 2 closed in the last 24 h")
+        self.assertEqual([style for _, style in lines[2:5]], ["selected", "dim", "dim"])
+        self.assertEqual(ui.thread_cells(done, NOW)[2:4], ["done", "30m"])       # how long ago it closed
+        self.assertEqual(ui.thread_cells(dropped, NOW)[2:4], ["dropped by operator", "1h"])
+        keys(state, "j", "ENTER")
+        text = text_of(state)
+        for want in ("closed 30m ago", "dev#7 is closed", "go, 40m ago, on version 1; typed: go 7", "outcome", "pushed as abc123"):
+            self.assertIn(want, text)
+        self.assertIsNone(keys(state, "y"))
+        self.assertEqual(state.message, "dev#7 is closed")
+        keys(state, "ESC", "j", "ENTER")
+        text = text_of(state)
+        self.assertIn("dropped by operator", text)
+        self.assertIn("dropped from the view.", text)
+
+    def test_an_open_thread_says_a_printout_was_asked_for_until_it_arrives(self):
+        asked = trow("dev", 3)
+        asked["thread"]["asked_at"] = "2025-12-05T01:58:00Z"
+        state = threads(asked)
+        keys(state, "ENTER")
+        self.assertIn("printout asked 2m ago; it appears under context when the agent writes it", text_of(state))
+        state.loaded({"threads": [trow("dev", 3, context=[{"at": "2025-12-05T01:59:00Z", "text": "here it is"}])], "surface": "herdr"}, NOW)
+        text = text_of(state)
+        self.assertNotIn("printout asked", text)
+        self.assertIn("here it is", text)
+
     def test_r_in_an_open_thread_reloads_and_q_quits(self):
         state = self.some()
         self.assertEqual(keys(state, "ENTER", "r"), "reload")

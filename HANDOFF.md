@@ -1,6 +1,6 @@
 # boxstep handoff
 
-Updated 2026-12-05T07:44Z.
+Updated 2026-12-05T07:51Z.
 
 ## State
 
@@ -28,9 +28,10 @@ Updated 2026-12-05T07:44Z.
     (`--fork-session`) is a new instance. Not seen live: a session moved to the background.
   - The view, step 3 (2026-12-05T07:44Z): `boxstep ui` shows `:agents` (enter goes to a pane, `l` shows its
     recent screen) and `:threads` (what waits on the operator, ranked; a thread opens with its
-    context; `y` copies the answer to type). Read-only. herdr plugin `signal426.ui` opens either.
+    context; `y` copies the answer to type; `p` asks its agent for a printout, `c` to explain
+    again, `d` drops it, each sent to the agent's session). herdr plugin `signal426.ui` opens either.
     Not live until `install.sh` is re-run, and it has no key yet.
-    Next: asking for a printout, drop and discuss, then ruling from the view.
+    Next: ruling from the view.
 - Area handoffs: `core/HANDOFF.md`, `adapters/herdr/pick/HANDOFF.md`,
   `adapters/claude-code/HANDOFF.md`.
 
