@@ -1,9 +1,15 @@
 # Inbox handoff
 
-Updated 2026-12-05T22:46Z.
+Updated 2026-12-05T23:24Z.
 
 ## State
 
+- The view's herdr plugin opens as a popup the size of the window, not a zoomed pane
+  (2026-12-05T23:24Z). A zoomed plugin pane is a pane, so after going to a pane from the view
+  herdr's last focused pane was the view, already closed, and a last-pane key went nowhere. A
+  popup is not a pane. It draws a border, and the view has no pane of its own any more for the
+  terminals list to leave out. Not seen: a last-pane
+  key after a jump from the popup.
 - The old pane (`core/inbox.py`) finds an agent's pane through `boxstep agents --json`
   (`session_panes`, `index_panes`), so focus, `d` and `c` reach a session whose pane the
   surface reports no session for. It falls back to transcript titles when boxstep or the
