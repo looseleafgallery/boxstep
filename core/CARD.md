@@ -165,6 +165,7 @@ log per instance, `threads/<handle>/events.jsonl`. Nothing but `boxstep` reads o
 | `boxstep blocked <n> --by <ref>` | Thread `n` waits on `ref`: another thread's number, or `<handle>#<m>`. Its card gets `waits_on`. `--clear` ends that. |
 | `boxstep list --json` | `{"handle", "next", "open"}`: the calling instance's open threads as cards, and its next number. |
 | `boxstep show <n>` | Everything about thread `n`: its versions, state, context, ruling, outcome. |
+| `boxstep ui [--kind agents]` | The full-screen view. `:agents` lists the rows of `agents --json`; enter goes to the selected row's pane and closes the view. `/` filters, `:` switches kind, `?` shows the keys, `q` quits. It writes nothing. `--paint-once` draws once and exits, for timing. |
 | `boxstep threads --json` | `{"instances": [{"handle", "role", "next", "threads"}]}`: every thread of every instance. |
 | `boxstep hook <adapter>` | A harness adapter's hook entry, with the hook's input on stdin. Always exits 0; errors go to `hook-errors.log` in the store. Prints one line when it makes a new instance while earlier ones of the role have no live session. |
 

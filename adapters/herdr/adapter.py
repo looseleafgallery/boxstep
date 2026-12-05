@@ -42,6 +42,20 @@ def rows(agents, workspaces, tabs):
     } for a in agents]
 
 
+def focus(env, pane):
+    """Shows a pane. Returns None, or why it couldn't."""
+    binary = _binary(env)
+    if not binary:
+        return "herdr can't be found"
+    try:
+        out = subprocess.run([binary, "agent", "focus", pane], capture_output=True, text=True, timeout=5)
+    except (OSError, subprocess.SubprocessError) as exc:
+        return "herdr could not go to %s: %s" % (pane, exc)
+    if out.returncode:
+        return "herdr could not go to %s: %s" % (pane, (out.stderr or out.stdout).strip()[:120] or "exit %d" % out.returncode)
+    return None
+
+
 def pane_ids(env):
     """Every pane herdr has, agent or not, or None when herdr can't be asked."""
     binary = _binary(env)

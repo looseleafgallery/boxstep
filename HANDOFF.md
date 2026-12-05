@@ -26,7 +26,9 @@ Updated 2026-12-05T06:11Z.
   - 2026-12-05, the fork link: a forked or cleared session keeps its instance, a session run from
     inside another is never placed, and nothing is decided by pane. A copy of a session
     (`--fork-session`) is a new instance. Not seen live: a session moved to the background.
-  - Next steps: the views; grants.
+  - The view, step 3 (2026-12-05T07:05Z): `boxstep ui` shows `:agents` and goes to a pane; herdr plugin
+    `signal426.ui` opens it. Not live until `install.sh` is re-run, and it has no key yet.
+    Next: `:threads`, then asking for a printout, drop and discuss, then ruling from the view.
 - Area handoffs: `core/HANDOFF.md`, `adapters/herdr/pick/HANDOFF.md`,
   `adapters/claude-code/HANDOFF.md`.
 

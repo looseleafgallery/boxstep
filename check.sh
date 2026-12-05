@@ -26,7 +26,7 @@ linked "answers guard" "$HERE/adapters/claude-code/herdr-answers-guard.py" "$HOM
 # ── herdr ────────────────────────────────────────────────────────────────────
 herdr=$(command -v herdr || echo "$BIN/herdr")
 if [ -x "$herdr" ]; then
-    for p in inbox pick; do
+    for p in inbox pick ui; do
         root=$("$herdr" plugin list --plugin "signal426.$p" --json 2>/dev/null | python3 -c 'import json, sys
 p = json.load(sys.stdin).get("result", {}).get("plugins") or [{}]
 print(p[0].get("plugin_root") or "")' 2>/dev/null)

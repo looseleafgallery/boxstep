@@ -1,9 +1,13 @@
 # Inbox handoff
 
-Updated 2026-12-05T07:35Z.
+Updated 2026-12-05T07:59Z.
 
 ## State
 
+- The view: `core/ui.py` is `boxstep ui`. Keys and rows are plain functions (`press`, `screen`,
+  `State`) tested without a terminal; `run` is the curses loop. It is handed `load` and `focus`
+  by `cmd_ui` in `core/boxstep.py` and names no surface. Only `:agents` exists. Not seen: the
+  view opened by herdr as a popup or zoomed, and enter going to a pane from inside one.
 - Rulings: `core/answers.py` is the answer grammar; `observe` in `core/boxstep.py` records
   `ThreadRuled` and the operator's drops from the prompt hook. `threads.choice_of` decides what an
   answer chooses: a go item takes only go and no; an option key is kept with the rest as `note`.

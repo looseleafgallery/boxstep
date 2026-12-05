@@ -1,6 +1,6 @@
 # Agent model
 
-Written 2026-12-01T23:09Z, updated 2026-12-05T07:35Z. The index of instances and sessions, threads and
+Written 2026-12-01T23:09Z, updated 2026-12-05T07:59Z. The index of instances and sessions, threads and
 rulings are built ("What is built"); grants and the views are not.
 
 ## Decisions
@@ -59,6 +59,15 @@ architect relayed them; the answers were read from that session's record.
   prompt and send-keys)?"
   Answer (06:28:37Z): "go 19". The Claude Code guard refuses a tool call that has herdr type into
   a pane. It stops mistakes and casual forgery, not a script written to a file and run later.
+- **#20.** Question: "boxstep: rule from the view by delivering a versioned answer (go 3@2) to the
+  agent session, instead of building grants?"
+  Answer (06:55:25Z): "go 20". Grants as a separate mechanism are not built unless a gap appears.
+  Until whoever sets the rules for sessions has reworded them, nothing may tell a session to rely
+  on a ruling delivered from the view.
+- **#21.** Question: "boxstep: once you have used the new view, does it replace alt+i and alt+f?"
+  Answer (06:55:25Z): "go 21". After the operator has used it, `:threads` and `:agents` take the
+  places of the list pane and the picker for agents' items. The list pane stays for card sources
+  that are not agents. The keys are the machine's own setup.
 - **#23.** Question: "boxstep: when you answer in prose ("ah yes sorry, go 31"), should it record
   a ruling, or record nothing and tell you so?"
   Answer (07:32:05Z): "23: strict". Only a line wholly in answer form rules. Prose that names a
@@ -147,7 +156,13 @@ Steps 1 and 2 of four: the index, threads, and rulings observed from what the op
   to the version current then, with the answering line as typed. `drop` is a `ThreadDropped` by
   the operator; `discuss` records nothing. A ruled thread is `decided` and stays on the list
   until its session closes it.
-- Not built: a grant. A ruling is recorded, and nothing yet checks an action against it.
+- `core/ui.py`, `boxstep ui`: the full-screen view, step 3. Built so far: `:agents`, every row
+  `boxstep agents --json` gives, with a filter, and enter goes to the row's pane through the
+  surface adapter (`focus`). It reads through core's functions and writes nothing. The surface is
+  asked again every 2 seconds, which stands in for subscribing to its changes. Opening to first
+  paint took 59 ms with 4 instances and 50 threads (2026-12-05, 20 runs, herdr asked for its
+  panes). Not built: `:threads`, and ruling from the view (#20).
+- Not built: a grant (#20: none, unless a gap appears).
 
 The lifecycle tests are in `core/test_index.py`: a fresh start with zero, one and two orphans; two
 sessions starting together with one orphan; a resume; a resume after a takeover; a compaction;

@@ -33,6 +33,25 @@ class SurfaceTest(unittest.TestCase):
         self.assertEqual(adapter.placement({"HERDR_PANE_ID": "w2:p11"}), {"surface": "herdr", "pane": "w2:p11"})
         self.assertIsNone(adapter.placement({}))
 
+    def herdr(self, script):
+        import stat
+        import tempfile
+        tmp = tempfile.mkdtemp()
+        path = os.path.join(tmp, "herdr")
+        with open(path, "w") as f:
+            f.write("#!/bin/sh\n" + script + "\n")
+        os.chmod(path, os.stat(path).st_mode | stat.S_IXUSR)
+        return {"HERDR_BIN_PATH": path, "PATH": "/usr/bin:/bin", "HOME": tmp}, tmp
+
+    def test_focus_asks_herdr_for_the_pane_and_says_why_when_it_cannot(self):
+        env, tmp = self.herdr('echo "$@" > "%s/args"' % "$(dirname \"$0\")")
+        self.assertIsNone(adapter.focus(env, "w1:p2"))
+        with open(os.path.join(tmp, "args")) as f:
+            self.assertEqual(f.read(), "agent focus w1:p2\n")
+        env, _ = self.herdr('echo "no such pane" >&2; exit 1')
+        self.assertEqual(adapter.focus(env, "w9:p9"), "herdr could not go to w9:p9: no such pane")
+        self.assertEqual(adapter.focus({"PATH": "/nonexistent", "HOME": "/nonexistent"}, "w1:p2"), "herdr can't be found")
+
     def test_panes_is_none_when_herdr_is_not_installed(self):
         self.assertIsNone(adapter.panes({"HOME": "/nonexistent", "PATH": "/nonexistent"}))
         self.assertIsNone(adapter.pane_ids({"HOME": "/nonexistent", "PATH": "/nonexistent"}))
