@@ -1,6 +1,6 @@
 # Inbox handoff
 
-Updated 2026-12-05T08:33Z.
+Updated 2026-12-05T08:43Z.
 
 ## State
 
@@ -18,7 +18,8 @@ Updated 2026-12-05T08:33Z.
   `State`) tested without a terminal; `run` is the curses loop. It is handed `load(kind)`,
   `focus`, `read` and `copy` by `cmd_ui` in `core/boxstep.py` and names no surface. Kinds:
   `:agents` and `:threads`, whose rows are `agent_rows` and `thread_rows`. An open thread or an
-  agent's screen is `State.detail`. `y` copies the answer to type. `p`, `c`, `d` go through
+  agent's screen is `State.detail`. `y` copies the answer to type; `Y` in an open thread copies a piece of its
+  text whole (`pieces`, `not_copyable`, `State.picking`). `p`, `c`, `d` go through
   `tell` in `core/boxstep.py`, which sends fixed wording (`TELL`) through the surface adapter's
   `deliver` to the pane of the live session holding the instance; a delivered printout is a
   `ContextRequested` event. Closed threads of the last 24 hours are a fourth, dimmed group.
