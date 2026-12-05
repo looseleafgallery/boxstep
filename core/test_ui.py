@@ -63,6 +63,35 @@ def keys(state, *pressed):
     return out
 
 
+class Watch(unittest.TestCase):
+    def watch(self, answers, wait=5):
+        answers, clock, slept = list(answers), [0.0], []
+
+        def sleep(s):
+            slept.append(s)
+            clock[0] += s
+
+        said = ui.watch(lambda: answers.pop(0) if len(answers) > 1 else answers[0], "nothing recorded yet", wait, lambda: clock[0], sleep)
+        return said, len(slept)
+
+    def test_a_sent_answer_is_watched_until_its_ruling_is_recorded(self):
+        self.assertEqual(self.watch([None, None, ("recorded dev#4@1: b", True)]), ("recorded dev#4@1: b", 2))
+
+    def test_a_ruling_that_is_not_what_was_sent_is_marked(self):
+        self.assertEqual(self.watch([('recorded choice "x", you sent "b"', False)]),
+                         ('NOT AS SENT: recorded choice "x", you sent "b"', 0))
+
+    def test_watching_stops_after_the_wait_and_says_nothing_was_recorded(self):
+        said, slept = self.watch([None], wait=1)
+        self.assertEqual(said, "nothing recorded yet")
+        self.assertLessEqual(slept, 6)
+
+    def test_a_check_that_fails_says_so_and_the_view_stays_up(self):
+        def boom():
+            raise OSError("gone")
+        self.assertEqual(ui.watch(boom, "late"), "sent; could not read what was recorded: gone")
+
+
 class Rows(unittest.TestCase):
     def test_a_row_shows_handle_role_state_status_count_age_task_and_place(self):
         cells = ui.agent_cells(row("dev", waiting=2, oldest_waiting="2025-12-05T01:48:00Z", observed="working"), NOW)

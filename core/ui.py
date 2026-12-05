@@ -11,7 +11,8 @@ Keys: j/k or the arrows move, g/G jump to the ends, / filters, : switches kind, 
 This file draws and reads keys. Its caller gives it six functions: `load(kind)` returns the
 kind's rows, `focus(row)` shows a row's pane, `read(row)` returns the recent screen of a row's
 pane, `copy(text)` puts text on the clipboard, `tell(row, verb)` sends printout, discuss or drop
-about a thread to its agent, and `rule(row, version, answer)` sends the operator's answer to
+about a thread to its agent, and `rule(row, version, answer)` sends the operator's answer, giving (what to say, a check for
+what was recorded or None, what to say when nothing is recorded in time), to
 the version they were shown; the last two return what to say. It names no surface and no harness,
 and writes nothing itself. Text from the store and the surface is data: it is cleaned before display and never
 executed.
@@ -25,6 +26,7 @@ import time
 from datetime import datetime, timezone
 
 KINDS = ("agents", "threads")
+WATCH_S = 5  # how long a sent answer is watched for its ruling
 RELOAD_S = 2  # everything is read again this often; stands in for subscribing to changes
 KEYS = [
     ("j / k, arrows", "move, or scroll an open thread or screen"),
@@ -625,6 +627,22 @@ NAMES = {curses.KEY_UP: "UP", curses.KEY_DOWN: "DOWN", curses.KEY_LEFT: "LEFT", 
          27: "ESC", curses.KEY_BACKSPACE: "BACKSPACE", 127: "BACKSPACE", 8: "BACKSPACE"}
 
 
+def watch(check, late, wait=WATCH_S, clock=time.time, sleep=time.sleep):
+    """Asks `check` until it gives (what was recorded, whether it is what was sent) or `wait`
+    seconds pass. Returns what to say: an answer recorded other than as sent is marked."""
+    until = clock() + wait
+    while True:
+        try:
+            got = check()
+        except Exception as exc:  # the answer was sent; say what couldn't be read
+            return "sent; could not read what was recorded: %s" % clean(exc)
+        if got:
+            return got[0] if got[1] else "NOT AS SENT: %s" % got[0]
+        if clock() >= until:
+            return late
+        sleep(0.2)
+
+
 def run(stdscr, load, focus, read, copy, tell, rule, kind="agents", paint_once=False):
     curses.curs_set(0)
     try:
@@ -685,8 +703,16 @@ def run(stdscr, load, focus, read, copy, tell, rule, kind="agents", paint_once=F
                 show_screen(state, result[1], text)
         elif result and result[0] == "copy":
             state.message = copy(result[1]) or result[2]
-        elif result and result[0] in ("tell", "rule"):
-            said = tell(result[1], result[2]) if result[0] == "tell" else rule(result[1], result[2], result[3])
+        elif result and result[0] == "tell":
+            said = tell(result[1], result[2])
+            reload()
+            state.message = said
+        elif result and result[0] == "rule":
+            said, check, late = rule(result[1], result[2], result[3])
+            if check:
+                state.message = "%s; watching for the ruling" % said
+                paint()
+                said = watch(check, late)
             reload()
             state.message = said
 

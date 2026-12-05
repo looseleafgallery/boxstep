@@ -1,6 +1,6 @@
 # Agent model
 
-Written 2026-12-01T23:09Z, updated 2026-12-05T08:15Z. The index of instances and sessions, threads and
+Written 2026-12-01T23:09Z, updated 2026-12-05T08:22Z. The index of instances and sessions, threads and
 rulings are built ("What is built"); grants and the views are not.
 
 ## Decisions
@@ -178,7 +178,10 @@ Steps 1 and 2 of four: the index, threads, and rulings observed from what the op
   records a versioned answer only while that version is current; an answer with no version
   means what it always did. A line delivered this way reaches the hook exactly as typing does
   (measured 2026-12-05), so nothing on the machine tells the view's line from one a session
-  forged; the guard on sessions typing into panes (#19) is what stands between.
+  forged; the guard on sessions typing into panes (#19) is what stands between. The surface
+  was seen dropping a trailing full stop from a delivered line, so a note may arrive altered;
+  the view reads the thread back after sending and shows what was recorded, and marks a
+  recorded choice that differs from the one sent.
 - Not built: a grant (#20: none, unless a gap appears).
 
 The lifecycle tests are in `core/test_index.py`: a fresh start with zero, one and two orphans; two

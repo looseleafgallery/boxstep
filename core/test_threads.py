@@ -428,6 +428,29 @@ class Commands(unittest.TestCase):
         self.assertEqual((four["choice"], four["note"], four["said"]), ("b", "fine.", "4@1: b, fine."))
         self.assertEqual((one["choice"], one["note"]), ("wait for the audit", None))
 
+    def recorded(self, number, version, answer):
+        return self.py("boxstep.recorded({'handle': 'dev', 'number': %r}, %r, %r)" % (str(number), version, answer))
+
+    def test_the_view_reads_back_what_the_hook_recorded_for_its_answer(self):
+        self.held_in_a_pane()
+        self.boxstep("propose", stdin='{"question": "Which?", "options": [{"key": "a"}, {"key": "b"}]}', session="s1")  # 4
+        self.boxstep("propose", stdin='{"question": "Which?", "options": [{"key": "a"}, {"key": "b"}]}', session="s1")  # 5
+        self.assertIsNone(self.recorded(4, 1, "b, fine."))
+        said, check, late = self.py("(lambda r: [r[0], r[1] is not None, r[2]])(boxstep.rule_and_watch(mods, {'handle': 'dev', 'number': '2'}, 1, 'go'))")
+        self.assertEqual((said, check, late), ("sent to dev: go 2@1", True, "sent, nothing recorded yet: check dev's pane"))
+        self.assertEqual(self.py("(lambda r: [r[0], r[1] is not None, r[2]])(boxstep.rule_and_watch(mods, {'handle': 'dev', 'number': '2'}, 7, 'go'))")[1:],
+                         [False, None])
+        self.say("s1", "go 2@1")
+        self.assertEqual(self.recorded(2, 1, "go"), ["recorded dev#2@1: go", True])
+        self.say("s1", "4@1: b, fine")  # the surface dropped the full stop
+        self.assertEqual(self.recorded(4, 1, "b, fine."), ['recorded dev#4@1: b, note "fine" (you typed "fine.")', True])
+        self.say("s1", "5@1: a")  # not what was sent
+        self.assertEqual(self.recorded(5, 1, "b"), ['dev#5@1: recorded choice "a" at version 1, you sent "b"', False])
+        self.say("s1", "1@1: wait for the audit")
+        self.assertEqual(self.recorded(1, 1, "wait for the audit"), ["recorded dev#1@1: wait for the audit", True])
+        self.boxstep("drop", "3", session="s1", stdin="")
+        self.assertEqual(self.recorded(3, 1, "go"), ["sent, but dev#3 was closed with no ruling", False])
+
     def test_nothing_is_sent_for_a_version_that_is_no_longer_current(self):
         self.held_in_a_pane()
         self.boxstep("propose", "--thread", "1", stdin='{"question": "Ship it today?"}', session="s1")

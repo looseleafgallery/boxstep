@@ -575,6 +575,46 @@ def rule_from_view(mods, row, version, answer):
     return "nothing sent: %s" % why if why else "sent to %s: %s" % (handle, line)
 
 
+def recorded(row, version, answer):
+    """What a thread's log holds for an answer the view sent: None while the thread still waits,
+    else (what to say, whether it is what was sent). What was sent passes through the surface,
+    so the choice recorded is compared with the one the answer meant; the note is shown as it
+    was recorded."""
+    handle, number = row.get("handle") or "", str(row.get("number") or "")
+    name = "%s#%s@%s" % (handle, number, version)
+    thread = state_of(handle)["threads"].get(number)
+    if not thread or thread["state"] == "proposed":
+        return None
+    ruling = thread.get("ruling")
+    if not ruling:
+        return "sent, but %s#%s was closed with no ruling" % (handle, number), False
+    answer = " ".join(str(answer or "").split())
+    try:
+        meant, note = threads.choice_of(thread, answer if answer in ("go", "no") else "answer", answer)
+    except threads.Refused:
+        meant, note = answer, None
+    if ruling.get("version") != version or ruling.get("choice") != meant:
+        return "%s: recorded choice %s at version %s, you sent %s" % (
+            name, json.dumps(ruling.get("choice"), ensure_ascii=False), ruling.get("version"),
+            json.dumps(meant, ensure_ascii=False)), False
+    said = "recorded %s: %s" % (name, ruling["choice"])
+    if ruling.get("note"):
+        said += ", note %s" % json.dumps(ruling["note"], ensure_ascii=False)
+    if (ruling.get("note") or None) != note:
+        said += " (you typed %s)" % json.dumps(note, ensure_ascii=False)
+    return said, True
+
+
+def rule_and_watch(mods, row, version, answer):
+    """rule_from_view for the view: (what to say, check, what to say if nothing is recorded in
+    time). `check` is `recorded` for this answer, or None when nothing was sent."""
+    said = rule_from_view(mods, row, version, answer)
+    if not said.startswith("sent to "):
+        return said, None, None
+    return (said, lambda: recorded(row, version, answer),
+            "sent, nothing recorded yet: check %s's pane" % (row.get("handle") or "the agent"))
+
+
 def tell(mods, row, verb):
     """Sends `verb` about a thread to the session that holds its instance, through the surface
     adapter that shows it. The thread and the holder are read again here, so nothing goes to a
@@ -622,7 +662,7 @@ def cmd_ui(kind, paint_once):
     try:
         return ui.main(lambda kind: thread_rows(mods) if kind == "threads" else agent_rows(mods), focus, read, copy_text,
                        lambda row, verb: tell(mods, row, verb),
-                       lambda row, version, answer: rule_from_view(mods, row, version, answer), kind, paint_once)
+                       lambda row, version, answer: rule_and_watch(mods, row, version, answer), kind, paint_once)
     except ValueError as e:
         print("boxstep: %s" % e, file=sys.stderr)
         return 2
