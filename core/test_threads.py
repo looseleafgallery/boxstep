@@ -368,7 +368,7 @@ class Commands(unittest.TestCase):
         one = {"id": "1", "question": "a?"}
         res = self.ingest("--agent", "dev", "--stdin", stdin=json.dumps([one]), session="s2")
         self.assertEqual((res.returncode, res.stdout), (0, "herdr-inbox agent-dev.2: cached 1 open, 0 closed in the last 24h, next free #2\n"), res.stderr)
-        self.assertEqual(json.loads(self.ingest("--agent", "dev", "--list", session="s2").stdout), [one])
+        self.assertEqual(self.ingest("--agent", "dev", "--list", session="s2").stdout, json.dumps([one], indent=1) + "\n")
         self.assertEqual(json.loads(self.ingest("--agent", "dev", "--list", session="s1").stdout), [])
         self.assertEqual(self.view("dev.2")["cards"], [one])
         self.assertEqual((self.view("dev.2")["writer"], self.view("dev.2")["session_id"]), ("boxstep", "s2"))
@@ -412,7 +412,7 @@ class Commands(unittest.TestCase):
         self.legacy("dev", self.DOC)
         self.legacy("dotfiles", {"cards": [{"id": "2", "question": "b?"}], "high_water": 3, "item_hashes": {"2": "x"}})
         before = self.ingest("--agent", "dev", "--list")
-        self.assertEqual(json.loads(before.stdout), [self.DOC["cards"][0]])  # today's output for the same cards
+        self.assertEqual(before.stdout, json.dumps([self.DOC["cards"][0]], indent=1) + "\n")  # today's output, byte for byte
         self.assertIn("open 1, next free #7", before.stderr)
         everything = self.all_threads()
         self.assertEqual(sorted(everything), ["dev", "dotfiles"])

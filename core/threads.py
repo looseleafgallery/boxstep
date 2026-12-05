@@ -153,7 +153,8 @@ def replay(events):
 
 def _version(state, thread, ev):
     number = len(thread["versions"]) + 1
-    card = dict(ev["card"], id=thread["number"])
+    # Keys stay in the order they were given, so a list reads back exactly as it was sent.
+    card = dict(ev["card"]) if ev["card"].get("id") == thread["number"] else dict({"id": thread["number"]}, **ev["card"])
     thread["versions"].append({"n": number, "created_at": ev.get("at"), "card": card, "hash": text_hash(card)})
     # A hash the list itself kept for a number stands: it was taken when the number was first used.
     state["hashes"].setdefault(thread["number"], {}).setdefault(str(number), text_hash(card))
@@ -322,7 +323,7 @@ def from_list(state, cards, now, by=None):
             raise Refused("#%s was already used: new items take #%d or above" % (number, top + 1))
         else:
             events.append({"event": "ThreadProposed", "thread": number, "at": now, "by": by,
-                           "card": {k: v for k, v in card.items() if k not in ("id", STAMP)}})
+                           "card": {k: v for k, v in card.items() if k != STAMP}})
     for thread in _by_number(state["threads"].values()):
         if not is_open(thread) or thread["number"] in seen:
             continue
@@ -347,7 +348,7 @@ def from_legacy(name, doc, now):
         if (card.get("status") or "open") != "open" and not closed:
             continue
         event = {"event": "ThreadImported", "thread": card["id"], "at": now, "from": name,
-                 "card": {k: v for k, v in card.items() if k not in ("id", STAMP)}}
+                 "card": {k: v for k, v in card.items() if k != STAMP}}
         if closed:
             event.update(closed_at=closed, reason="closed before import")
         events.append(event)
