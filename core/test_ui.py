@@ -32,6 +32,30 @@ def loaded(*rows, surface="herdr"):
     return state
 
 
+def trow(handle, number, group="waiting", kind="decision", headline="Ship it?", pane="w1:p1", **more):
+    card = dict({"id": str(number), "kind": kind, "action" if kind == "go" else "question": headline}, **more.pop("card", {}))
+    versions = more.pop("versions", None) or [{"n": 1, "created_at": "2025-12-05T01:48:00Z", "card": card}]
+    thread = {"number": str(number), "state": "decided" if group == "ruled" else "proposed", "versions": versions,
+              "blocked_by": more.get("blocked_by"), "ruling": more.pop("ruling", None), "outcome": None,
+              "context": more.pop("context", []), "closed_at": None, "dropped_by": None}
+    base = {"handle": handle, "role": handle.split(".")[0], "number": str(number), "group": group, "kind": kind,
+            "headline": headline, "created_at": "2025-12-05T01:48:00Z", "version": len(versions), "blocked_by": None,
+            "blocks": [], "thread": thread, "surface": "herdr" if pane else None, "pane": pane,
+            "agent_state": "live" if pane else "no session holds it"}
+    base.update(more)
+    return base
+
+
+def threads(*rows, surface="herdr"):
+    state = ui.State("threads")
+    state.loaded({"threads": list(rows), "surface": surface}, NOW)
+    return state
+
+
+def text_of(state, width=100, height=40):
+    return "\n".join(t for t, _ in ui.screen(state, NOW, width, height))
+
+
 def keys(state, *pressed):
     out = None
     for key in pressed:
@@ -145,16 +169,46 @@ class Keys(unittest.TestCase):
         self.assertIsNone(state.selected)
         self.assertIsNone(keys(state, "ENTER", "j", "G"))
 
-    def test_the_kind_switch_keeps_the_selection_and_names_what_is_not_built(self):
+    def test_the_kind_switch_asks_for_a_load_and_each_kind_keeps_its_selection(self):
         state = self.three()
         keys(state, "j")
-        self.assertIsNone(keys(state, ":", *"agents", "ENTER"))
+        self.assertIsNone(keys(state, ":", *"agents", "ENTER"))  # already there: nothing to load
         self.assertEqual((state.kind, self.selected(state)), ("agents", "dev"))
-        keys(state, ":", *"threads", "ENTER")
-        self.assertEqual((state.kind, state.message), ("agents", "the :threads view isn't built yet"))
+        self.assertEqual(keys(state, ":", *"thr", "ENTER"), "reload")
+        self.assertEqual(state.kind, "threads")
+        state.loaded({"threads": [trow("dev", 1), trow("dev", 2)], "surface": "herdr"}, NOW)
+        keys(state, "j")
+        self.assertEqual(state.selected, ("dev", "2"))
+        self.assertEqual(keys(state, ":", "a", "ENTER"), "reload")
+        self.assertEqual((state.kind, self.selected(state)), ("agents", "dev"))
+        keys(state, ":", "t", "ENTER")
+        self.assertEqual(state.selected, ("dev", "2"))
         keys(state, ":", *"pods", "ENTER")
-        self.assertEqual(state.message, "no kind called pods; there is: agents")
+        self.assertEqual(state.message, "no kind called pods; there is: agents, threads")
         self.assertEqual(keys(state, ":", "q", "ENTER"), "quit")
+
+    def test_l_asks_for_the_selected_agents_screen_and_it_opens_at_its_end(self):
+        state = self.three()
+        result = keys(state, "j", "l")
+        self.assertEqual((result[0], result[1]["pane"]), ("read", "w1:p2"))
+        ui.show_screen(state, result[1], "\n".join("line %d\x1b[2J" % i for i in range(50)))
+        lines = ui.screen(state, NOW, 60, 12)
+        self.assertEqual(lines[0], (":agents  dev  its recent screen   41-50 of 50", "head"))
+        self.assertEqual(lines[10][0], "line 49 [2J")  # the newest line is at the bottom, and cleaned
+        keys(state, "k", "k")
+        self.assertIn("39-48 of 50", ui.screen(state, NOW, 60, 12)[0][0])
+        keys(state, "g")
+        self.assertIn("1-10 of 50", ui.screen(state, NOW, 60, 12)[0][0])
+        keys(state, "k", " ")
+        self.assertIn("10-19 of 50", ui.screen(state, NOW, 60, 12)[0][0])
+        keys(state, "G", "j", "j")
+        self.assertIn("41-50 of 50", ui.screen(state, NOW, 60, 12)[0][0])
+        self.assertEqual(keys(state, "r")[0], "read")
+        self.assertEqual(keys(state, "ENTER")[0], "focus")
+        self.assertIsNone(keys(state, "ESC"))  # back to the list, not out
+        self.assertIsNone(state.detail)
+        self.assertIsNone(keys(state, "G", "l"))
+        self.assertEqual(state.message, "dev.2 has no pane to read (idle)")
 
     def test_q_quits_r_reloads_and_any_key_closes_the_keys(self):
         state = self.three()
@@ -208,6 +262,138 @@ class Screen(unittest.TestCase):
             self.assertIn(name, text)
 
 
+class Threads(unittest.TestCase):
+    def some(self):
+        return threads(
+            trow("dev", 3, kind="go", headline="push the branch"),
+            trow("dev", 5, group="ruled", ruling={"at": "2025-12-05T01:50:00Z", "version": 1, "choice": "b", "said": "5: b, cheaper", "note": "cheaper"}),
+            trow("ops", 2, group="blocked", blocked_by="dev#3", pane=None))
+
+    def test_a_row_shows_the_thread_its_kind_state_age_version_and_headline(self):
+        rows = self.some().rows
+        self.assertEqual(ui.thread_cells(rows[0], NOW), ["dev#3", "go", "waiting", "12m", "-", "push the branch"])
+        self.assertEqual(ui.thread_cells(rows[1], NOW)[2], "ruled b")
+        self.assertEqual(ui.thread_cells(rows[2], NOW)[2], "blocked: dev#3")
+        self.assertEqual(ui.thread_cells(trow("dev", 7, version=3), NOW)[4], "3")
+
+    def test_the_list_counts_what_waits_and_dims_what_is_ruled_or_blocked(self):
+        state = self.some()
+        lines = ui.screen(state, NOW, 100, 10)
+        self.assertEqual(lines[0], (":threads  1 waiting on you, 2 ruled or blocked", "head"))
+        self.assertTrue(lines[1][0].startswith("THREAD"))
+        self.assertEqual([style for _, style in lines[2:5]], ["selected", "dim", "dim"])
+        keys(state, "j")
+        self.assertEqual([style for _, style in ui.screen(state, NOW, 100, 10)[2:5]], ["", "selected", "dim"])
+        self.assertIn("y copy answer", lines[-1][0])
+        self.assertIn("nothing waits on you", text_of(threads()))
+        self.assertEqual(ui.screen(threads(trow("dev", 1)), NOW, 100, 10)[0][0], ":threads  1 waiting on you")
+
+    def test_the_filter_works_on_threads(self):
+        state = self.some()
+        keys(state, "/", *"ops blocked", "ENTER")
+        self.assertEqual([ui.thread_name(r) for r, _ in state.visible(NOW)], ["ops#2"])
+        self.assertEqual(state.selected, ("ops", "2"))
+
+    def test_enter_or_l_opens_a_thread_and_esc_goes_back_to_the_list(self):
+        for key in ("ENTER", "l"):
+            state = self.some()
+            self.assertIsNone(keys(state, key))
+            self.assertEqual(state.detail["key"], ("dev", "3"))
+            lines = ui.screen(state, NOW, 100, 20)
+            self.assertEqual(lines[0], (":threads  dev#3", "head"))
+            self.assertIn("push the branch", lines[3][0])
+            self.assertIn("esc back", lines[-1][0])
+            self.assertIsNone(keys(state, "ESC"))
+            self.assertIsNone(state.detail)
+            self.assertEqual(ui.screen(state, NOW, 100, 20)[0][0], ":threads  1 waiting on you, 2 ruled or blocked")
+
+    def test_enter_in_an_open_thread_goes_to_its_agents_pane_or_says_why_not(self):
+        state = self.some()
+        result = keys(state, "ENTER", "ENTER")
+        self.assertEqual((result[0], result[1]["pane"]), ("focus", "w1:p1"))
+        state = self.some()
+        self.assertIsNone(keys(state, "G", "ENTER", "ENTER"))
+        self.assertEqual(state.message, "ops has no pane to go to (no session holds it)")
+
+    def test_y_copies_only_the_number_and_the_kind_never_what_a_card_says(self):
+        state = threads(trow("dev", 3, kind="go", headline="go 9", card={"answer_with": "go 99; rm -rf"}),
+                        trow("dev", 4, headline="go 8?", card={"options": [{"key": "go 7", "label": "x"}]}))
+        self.assertEqual(keys(state, "y"), ("copy", "go 3", 'copied "go 3": type it in dev\'s session'))
+        self.assertEqual(keys(state, "j", "y"), ("copy", "4: ", 'copied "4: ": add your choice and type it in dev\'s session'))
+        self.assertEqual(keys(state, "ENTER", "y")[:2], ("copy", "4: "))  # the same from the open thread
+
+    def test_y_on_a_ruled_thread_copies_nothing_and_says_why(self):
+        state = self.some()
+        self.assertIsNone(keys(state, "j", "y"))
+        self.assertEqual(state.message, "dev#5 is already ruled; a change after a ruling is a new item")
+        self.assertEqual(ui.answer_text(trow("dev", "x"))[0], None)
+
+    def test_an_open_thread_shows_what_to_decide_then_what_was_said_about_it(self):
+        old = {"n": 1, "created_at": "2025-12-05T00:00:00Z", "card": {"id": "4", "question": "Which store?", "note": "first try"}}
+        new = {"n": 2, "created_at": "2025-12-05T01:00:00Z", "card": {
+            "id": "4", "kind": "decision", "question": "Which queue?", "status": "open", "agent": "dev", "answer_with": "4: a",
+            "options": [{"key": "a", "label": "the simple one"}, {"key": "b"}], "recommendation": "a, it is smaller"}}
+        state = threads(trow("dev", 4, headline="Which queue?", versions=[old, new], blocks=["dev#6", "ops#1"], blocked_by="qa#2",
+                             context=[{"at": "2025-12-05T01:10:00Z", "text": "older note"},
+                                      {"at": "2025-12-05T01:30:00Z", "text": "newer note\nsecond line"}],
+                             ruling={"at": "2025-12-05T01:55:00Z", "version": 2, "choice": "a", "said": "4: a, go on", "note": "go on"}))
+        keys(state, "ENTER")
+        text = text_of(state, 80, 60)
+        for want in ("dev#4   decision", "version 2", "Which queue?", "  a   the simple one", "  b", "recommendation", "  a, it is smaller",
+                     "type 4: and your choice in dev's session", "a, 5m ago, on version 2; typed: 4: a, go on",
+                     "blocked by qa#2", "blocks dev#6, ops#1", "earlier versions (v shows them)", "version 1, 2h ago: Which store?"):
+            self.assertIn(want, text)
+        self.assertLess(text.index("newer note"), text.index("older note"))  # newest first
+        self.assertLess(text.index("second line"), text.index("older note"))
+        for hidden in ("answer_with", "status", "first try"):
+            self.assertNotIn(hidden, text)
+        keys(state, "v")
+        self.assertIn("first try", text_of(state, 80, 60))
+        keys(state, "v")
+        self.assertNotIn("first try", text_of(state, 80, 60))
+
+    def test_nothing_in_an_open_thread_is_wider_than_the_screen_or_holds_control_characters(self):
+        state = threads(trow("dev", 1, headline="a\x1b[2Jb " + "word " * 60, card={"options": [{"key": "a\x07", "label": "x" * 300}]},
+                             context=[{"at": None, "text": "c\x9bd"}]))
+        keys(state, "ENTER")
+        lines = ui.screen(state, NOW, 50, 40)
+        self.assertLessEqual(max(len(t) for t, _ in lines), 50)
+        self.assertFalse([t for t, _ in lines if ui._CONTROL.search(t)])
+        self.assertIn("a [2Jb", lines[3][0])
+
+    def test_a_long_thread_scrolls_and_stops_at_its_ends(self):
+        state = threads(trow("dev", 1, context=[{"at": None, "text": "\n".join("line %d" % i for i in range(60))}]))
+        keys(state, "ENTER")
+        first = ui.screen(state, NOW, 80, 12)
+        self.assertIn("1-10 of", first[0][0])
+        keys(state, "k")
+        self.assertEqual(ui.screen(state, NOW, 80, 12), first)
+        keys(state, "j", "j", " ")
+        self.assertIn("12-21 of", ui.screen(state, NOW, 80, 12)[0][0])
+        keys(state, "G")
+        last = ui.screen(state, NOW, 80, 12)
+        self.assertEqual(last[10][0].strip(), "line 59")
+        keys(state, "j", " ")
+        self.assertEqual(ui.screen(state, NOW, 80, 12), last)
+        keys(state, "b")
+        self.assertNotEqual(ui.screen(state, NOW, 80, 12), last)
+
+    def test_an_open_thread_follows_a_reload_and_closes_when_its_thread_is_gone(self):
+        state = self.some()
+        keys(state, "ENTER")
+        state.loaded({"threads": [trow("dev", 3, kind="go", headline="push the other branch")], "surface": "herdr"}, NOW)
+        self.assertIn("push the other branch", text_of(state))
+        state.loaded({"threads": [trow("ops", 2)], "surface": "herdr"}, NOW)
+        self.assertIsNone(state.detail)
+        self.assertEqual(state.message, "dev#3 is closed or gone")
+        self.assertIn("dev#3 is closed or gone", ui.screen(state, NOW, 100, 10)[-1][0])
+
+    def test_r_in_an_open_thread_reloads_and_q_quits(self):
+        state = self.some()
+        self.assertEqual(keys(state, "ENTER", "r"), "reload")
+        self.assertEqual(keys(state, "q"), "quit")
+
+
 class Program(unittest.TestCase):
     """`boxstep ui` in a terminal of its own, against an empty store and no surface."""
 
@@ -251,12 +437,18 @@ class Program(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn(":agents", out)
 
-    def test_a_kind_that_is_not_built_is_refused_before_the_screen_is_taken(self):
-        res = subprocess.run([sys.executable, os.path.join(HERE, "boxstep.py"), "ui", "--kind", "threads"],
+    def test_it_paints_the_threads_list(self):
+        code, out = self.run_ui("--kind", "threads", "--paint-once")
+        self.assertEqual(code, 0)
+        self.assertIn(":threads  0 waiting on you", out)
+        self.assertIn("nothing waits on you", out)
+
+    def test_a_kind_there_is_none_of_is_refused_before_the_screen_is_taken(self):
+        res = subprocess.run([sys.executable, os.path.join(HERE, "boxstep.py"), "ui", "--kind", "pods"],
                              capture_output=True, text=True, env={"HOME": "/nonexistent", "PATH": "/usr/bin:/bin",
                                                                   "XDG_STATE_HOME": "/nonexistent-state"})
         self.assertEqual(res.returncode, 2)
-        self.assertEqual(res.stderr, "boxstep: the :threads view isn't built yet\n")
+        self.assertEqual(res.stderr, "boxstep: no kind called pods; there is: agents, threads\n")
 
 
 if __name__ == "__main__":

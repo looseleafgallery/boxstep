@@ -43,6 +43,15 @@ class SurfaceTest(unittest.TestCase):
         os.chmod(path, os.stat(path).st_mode | stat.S_IXUSR)
         return {"HERDR_BIN_PATH": path, "PATH": "/usr/bin:/bin", "HOME": tmp}, tmp
 
+    def test_read_gives_what_the_pane_last_showed_or_why_it_could_not(self):
+        env, tmp = self.herdr('echo "$@" > "%s/args"; printf "one\\ntwo\\n"' % "$(dirname \"$0\")")
+        self.assertEqual(adapter.read(env, "w1:p2", 50), ("one\ntwo\n", None))
+        with open(os.path.join(tmp, "args")) as f:
+            self.assertEqual(f.read(), "agent read w1:p2 --source recent --lines 50 --format text\n")
+        env, _ = self.herdr('echo "no such pane" >&2; exit 1')
+        self.assertEqual(adapter.read(env, "w1:p9"), (None, "herdr could not read w1:p9: no such pane"))
+        self.assertEqual(adapter.read({"PATH": "/nonexistent", "HOME": "/nonexistent"}, "w1:p2"), (None, "herdr can't be found"))
+
     def test_focus_asks_herdr_for_the_pane_and_says_why_when_it_cannot(self):
         env, tmp = self.herdr('echo "$@" > "%s/args"' % "$(dirname \"$0\")")
         self.assertIsNone(adapter.focus(env, "w1:p2"))

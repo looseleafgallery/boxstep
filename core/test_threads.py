@@ -380,6 +380,47 @@ class Commands(unittest.TestCase):
         self.assertEqual(sorted(self.all_threads()), ["dev", "dev.2"])
         self.assertEqual(self.events("dev.2"), [])  # a copy starts with no threads
 
+    # ── the rows the view lists ──
+
+    def test_the_views_rows_rank_what_waits_by_what_it_holds_up_then_age_and_carry_the_holders_pane(self):
+        fake = os.path.join(self.tmp.name, "adapters")
+        os.makedirs(os.path.join(fake, "surf"))
+        with open(os.path.join(fake, "surf", "adapter.py"), "w") as f:
+            f.write("""NAME = 'surf'
+def placement(env):
+    return {'surface': NAME, 'pane': env['PANE']} if env.get('PANE') else None
+def pane_ids(env):
+    return ['p1', 'p2']
+def panes(env):
+    return [{'pane': 'p1', 'session_id': 's1', 'status': 'idle', 'title': 'dev', 'place': 'x', 'dir': 'd'}]
+""")
+        os.symlink(os.path.join(os.path.dirname(HERE), "adapters", "claude-code"), os.path.join(fake, "claude-code"))
+        self.env.update(BOXSTEP_ADAPTERS=fake, PANE="p1")
+        self.three_threads()                                                            # dev #1 to #3, held in p1
+        self.boxstep("propose", stdin='{"kind": "go", "action": "merge"}', session="s1")  # dev #4
+        self.env.pop("PANE")
+        self.start("o1", role="ops")                                                    # ops is shown in no pane
+        self.boxstep("propose", stdin='{"question": "Scale?"}', session="o1")
+        self.boxstep("blocked", "3", "--by", "2", session="s1")
+        self.boxstep("blocked", "1", "--by", "dev#2", session="o1")
+        self.say("s1", "go 4")
+        code = "import sys, json; sys.path.insert(0, %r); import boxstep; print(json.dumps(boxstep.thread_rows(boxstep.adapters())))" % HERE
+        res = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=self.env)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        doc = json.loads(res.stdout)
+        got = [("%s#%s" % (r["handle"], r["number"]), r["group"], r["kind"], r["blocks"], r["pane"]) for r in doc["threads"]]
+        self.assertEqual(got, [
+            ("dev#2", "waiting", "go", ["dev#3", "ops#1"], "p1"),  # holds up two: above the older #1
+            ("dev#1", "waiting", "decision", [], "p1"),
+            ("dev#4", "ruled", "go", [], "p1"),
+            ("dev#3", "blocked", "decision", [], "p1"),
+            ("ops#1", "blocked", "decision", [], None),
+        ])
+        first = doc["threads"][0]
+        self.assertEqual((first["headline"], first["version"], first["surface"], first["thread"]["number"]), ("push", 1, "surf", "2"))
+        self.assertEqual((doc["threads"][3]["blocked_by"], doc["threads"][4]["blocked_by"]), ("2", "dev#2"))
+        self.assertEqual(doc["surface"], "surf")
+
     # ── rulings, observed from what the operator types ──
 
     def say(self, sid, text, role="dev"):
