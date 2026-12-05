@@ -595,6 +595,41 @@ def panes(env):
         rows = {r["handle"]: r for r in json.loads(self.boxstep("agents", "--json").stdout)["agents"]}
         self.assertEqual(rows["dev"]["waiting"], 1)  # only #2 still waits on the operator
 
+    def test_a_go_item_takes_only_go_and_no(self):
+        self.three_threads()  # #2 is a go item
+        before = self.events("dev")
+        self.assertEqual(self.say("s1", "2: b go 3"), "boxstep: #2 is a go item: answer go 2 or no 2; nothing recorded.\n")
+        self.assertEqual(self.events("dev"), before)
+        self.say("s1", "no 2")
+        self.assertEqual(self.thread(2)["ruling"]["choice"], "no")
+
+    def test_a_decision_answered_with_an_option_key_keeps_the_key_and_the_rest_as_a_note(self):
+        self.start("s1")
+        card = {"question": "Which?", "options": [{"key": "a", "label": "popup"}, {"key": "B", "label": "zoomed"}]}
+        for _ in range(4):
+            self.boxstep("propose", stdin=json.dumps(card), session="s1")
+        self.say("s1", "1: b, because it fills the window\n2: a\n3: neither, do X\n4: basic is fine")
+        got = [(self.thread(n)["ruling"]["choice"], self.thread(n)["ruling"]["note"]) for n in (1, 2, 3, 4)]
+        self.assertEqual(got, [("B", "because it fills the window"), ("a", None), ("neither, do X", None),
+                               ("basic is fine", None)])  # "basic" begins with b and is not the key b
+        self.assertEqual(self.thread(1)["ruling"]["said"], "1: b, because it fills the window")
+
+    def test_a_key_followed_by_more_words_is_a_free_answer_not_that_option(self):
+        thread = {"number": "3", "versions": [{"n": 1, "card": {
+            "question": "Which?", "options": [{"key": "a"}, {"key": "b"}, {"key": "c"}]}}]}
+        for text, want in (("a mix of both", ("a mix of both", None)), ("b but keep X", ("b but keep X", None)),
+                           ("b, keep X", ("b", "keep X")), ("b", ("b", None)), ("b: keep X", ("b", "keep X")),
+                           ("b. Keep X", ("b", "Keep X")), ("b; keep X", ("b", "keep X")), ("b - keep X", ("b", "keep X")),
+                           ("B", ("b", None)), ("b-side first", ("b-side first", None)), ("d", ("d", None))):
+            self.assertEqual(threads.choice_of(thread, "answer", text), want, text)
+
+    def test_a_decision_with_no_options_keeps_the_text_and_an_empty_answer_is_nothing(self):
+        self.three_threads()
+        self.say("s1", "1: a")
+        self.assertEqual((self.thread(1)["ruling"]["choice"], self.thread(1)["ruling"]["note"]), ("a", None))
+        self.assertEqual(self.say("s1", "3:"), "boxstep: #3: there is no answer after the colon; nothing recorded.\n")
+        self.assertEqual(self.thread(3)["state"], "proposed")
+
     def test_no_is_a_ruling_drop_is_a_drop_by_the_operator_and_discuss_is_nothing(self):
         self.three_threads()
         self.say("s1", "no 1\ndrop #2: not needed\ndiscuss #3: say it again")
@@ -608,9 +643,35 @@ def panes(env):
     def test_prose_and_numbers_that_are_not_open_rule_nothing(self):
         self.three_threads()
         before = self.events("dev")
-        for text in ("don't go 1 yet", "go 1?", "ok go 1", "go 9", "we could go 3 ways here", ""):
+        for text in ("go 9", "ok go 9", "going 1 way", "discuss 1 with me, ok", ""):
             self.assertEqual(self.say("s1", text), "")
         self.assertEqual(self.events("dev"), before)
+
+    def test_prose_that_looks_like_an_answer_records_nothing_and_the_session_is_told(self):
+        self.three_threads()
+        before = self.events("dev")
+        told = "boxstep: #%s looks answered in prose; nothing recorded. Type %s %s on its own line.\n"
+        self.assertEqual(self.say("s1", "ah yes sorry, go 2"), told % ("2", "go", "2"))
+        self.assertEqual(self.say("s1", "don't go 1 yet"), told % ("1", "go", "1"))  # it only informs
+        self.assertEqual(self.say("s1", "no 3 for now, and go 2 I think, go 2"), told % ("3", "no", "3") + told % ("2", "go", "2"))
+        self.assertEqual(self.events("dev"), before)
+        self.assertEqual(self.say("s1", "go 2"), "")  # on its own line it rules, with no notice
+        self.assertEqual(self.thread(2)["ruling"]["choice"], "go")
+        self.assertEqual(self.say("s1", "thanks, go 2 it is"), "")  # ruled: no longer waiting for an answer
+        self.boxstep("drop", "1", stdin="", session="s1")
+        self.assertEqual(self.say("s1", "ok go 1"), "")  # closed
+        self.assertEqual(self.say("s1", "sure, go 3\ngo 3"), "")  # answered properly in the same prompt
+        self.assertEqual(self.thread(3)["ruling"]["said"], "go 3")
+
+    def test_prose_typed_to_a_contended_session_or_supplied_by_a_paste_prints_nothing(self):
+        self.three_threads()
+        paste = '<pasted_content id="k1">\nah yes, go 2\n</pasted_content id="k1">\nsee above'
+        self.assertEqual(self.say("s1", paste), "")
+        self.assertEqual(self.say("s1", '<cross-session-message from="x">ok go 2</cross-session-message>'), "")
+        self.boxstep("hook", "claude-code", stdin=json.dumps({"hook_event_name": "SessionEnd", "session_id": "s1", "reason": "other"}))
+        self.start("s2")
+        self.start("s1", source="resume")
+        self.assertEqual(self.say("s1", "ah yes sorry, go 2"), "")
 
     def test_an_answer_typed_to_a_contended_session_is_noted_and_not_recorded(self):
         self.three_threads()

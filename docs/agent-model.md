@@ -1,6 +1,6 @@
 # Agent model
 
-Written 2026-12-01T23:09Z, updated 2026-12-05T08:05Z. The index of instances and sessions, threads and
+Written 2026-12-01T23:09Z, updated 2026-12-05T08:12Z. The index of instances and sessions, threads and
 rulings are built ("What is built"); grants and the views are not.
 
 ## Decisions
@@ -68,6 +68,12 @@ architect relayed them; the answers were read from that session's record.
   Answer (06:55:25Z): "go 21". After the operator has used it, `:threads` and `:agents` take the
   places of the list pane and the picker for agents' items. The list pane stays for card sources
   that are not agents. The keys are the machine's own setup.
+- **#23.** Question: "boxstep: when you answer in prose ("ah yes sorry, go 31"), should it record
+  a ruling, or record nothing and tell you so?"
+  Answer (07:32:05Z): "23: strict". Only a line wholly in answer form rules. Prose that names a
+  thread still waiting for its answer after go, no or drop records nothing, and the session is
+  told to type the answer on its own line. The notice only informs, so "don't go 31 yet" gets it
+  too.
 
 ## The model
 
@@ -338,6 +344,12 @@ Threads and rulings are built; grants are not. What is observed, and what is not
   boxstep keeps the answering line and nothing else.
 - **A ruling names the version it was given on.** A ruled thread can't be revised; a change is a
   new thread.
+- **An item takes only the answers it has.** A go item takes `go` and `no`; a text answer to one
+  records nothing and the session is told (seen 2026-12-05: "29: b go 30", two numbers flipped,
+  was recorded as the choice on a go item). On a decision, an option's key alone, or followed
+  by punctuation, chooses that option and the rest is kept as a note; other text is a free
+  answer, so "a mix of both" never chooses option a. A flipped
+  number can't be detected: the session confirming what it heard is the guard.
 - **The first ruling stands.** A later answer to a decided thread records nothing, and the
   session is told so: a change after a ruling is a new item.
 
