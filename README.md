@@ -6,6 +6,33 @@ where the operator reads and answers them.
 It owns the app, the shapes that go in and out of it, and the store. What a session should do with
 it, and when, is not decided here; whoever uses it decides that.
 
+## A look
+
+`boxstep ui` is one full-screen view, a list at a time. The pictures are of a made-up setup.
+
+**Agents.** Every agent, what it is doing, how many questions it has waiting on you and for how
+long. Enter goes to its pane.
+
+![The agents list: six agents with their state, what waits on you, task and place](docs/img/agents.png)
+
+**Start one.** `n` lists your roles; pick one, then the folder it starts in.
+
+![Picking a role for a new agent](docs/img/new-agent-role.png)
+
+![The folder a new agent starts in, on the bottom line](docs/img/new-agent-folder.png)
+
+**Look before you go.** `l` shows what an agent's pane last showed, without leaving the view.
+
+![An agent's recent screen, read from its pane](docs/img/agent-screen.png)
+
+**Tidy up.** `d` closes an agent's pane, or takes one with no session off the list.
+
+![Taking an idle agent off the list, after a confirmation](docs/img/remove-idle.png)
+
+**Terminals.** The panes that hold no agent have a list of their own, with `n` for a new one.
+
+![The terminals list: three terminals named by folder](docs/img/terminals.png)
+
 ## What is where
 
 | Path | What it is |
