@@ -115,6 +115,22 @@ class Events(unittest.TestCase):
         with self.assertRaisesRegex(threads.Refused, "not blocked"):
             threads.unblock(st, "1", T1)
 
+    def test_i3_a_log_in_which_a_number_begins_twice_is_an_error(self):
+        first = threads.propose(threads.empty(), {"question": "a?"}, T0)
+        for again in ("ThreadProposed", "ThreadImported"):
+            with self.assertRaisesRegex(ValueError, "#1 begins twice"):
+                threads.replay([first, threads.drop(threads.replay([first]), "1", T1), dict(first, event=again)])
+
+    def test_a_list_sent_after_blocked_is_the_same_with_or_without_waits_on(self):
+        events = grow([], lambda st: threads.propose(st, {"question": "a?", "created_at": T0, "status": "open"}, T0),
+                      lambda st: threads.block(st, "1", "dev#3", T1))
+        st = threads.replay(events)
+        plain = {"id": "1", "question": "a?", "created_at": T0, "status": "open"}
+        self.assertEqual(threads.from_list(st, [plain], T1), [])
+        self.assertEqual(threads.from_list(st, [dict(plain, waits_on="dev#3")], T1), [])
+        with self.assertRaises(threads.Refused):
+            threads.from_list(st, [dict(plain, waits_on="other")], T1)
+
     def test_i3_a_number_is_never_reused_across_import_drop_and_revision(self):
         legacy = {"high_water": 7, "item_hashes": {"2": "h2", "9": "h9"},
                   "cards": [{"id": "5", "question": "five?"}, {"id": "8", "question": "eight?"}]}
@@ -260,6 +276,9 @@ class Commands(unittest.TestCase):
         with open(os.path.join(self.lists, "agent-" + name, "cards.json")) as f:
             return json.load(f)
 
+    def index_doc(self):
+        return index.read(os.path.join(self.env["XDG_STATE_HOME"], "boxstep"))
+
     def events(self, handle):
         return threads.load(handle, os.path.join(self.env["XDG_STATE_HOME"], "boxstep"))
 
@@ -287,7 +306,8 @@ class Commands(unittest.TestCase):
         self.assertEqual((shown["state"], shown["dropped_by"], len(shown["versions"]), shown["context"][0]["text"]),
                          ("dropped", "agent", 2, "the tests pass"))
         self.assertEqual(json.loads(self.boxstep("list", "--json", session="s1").stdout)["open"], [])
-        self.assertEqual({e["by"] for e in self.events("dev") if e["event"] == "ThreadProposed"}, {"s1"})
+        self.assertEqual({(e["by"], e["session"]) for e in self.events("dev")}, {("agent", "s1")})  # on every event
+        self.assertEqual([e["on"] for e in self.events("dev") if e["event"] == "ThreadBlocked"], ["1"])
         self.assertEqual(self.boxstep("show", "9", session="s1").returncode, 1)
 
     def test_what_the_rules_refuse_exits_3_and_writes_nothing(self):
@@ -391,6 +411,23 @@ class Commands(unittest.TestCase):
         self.assertEqual((res.returncode, res.stdout), (0, "a renamed session keeps its instance and its list; nothing to do\n"))
         self.assertEqual([c["question"] for c in json.loads(self.ingest("--agent", "newname", "--list", session="s1").stdout)], ["a?"])
         self.assertFalse(os.path.exists(os.path.join(self.lists, "agent-old", "retired.json")))
+
+    def test_i3_adopt_refuses_a_number_the_new_list_has_already_used(self):
+        self.ingest("--agent", "new", "--stdin", stdin='[{"id": "3", "question": "mine?"}]')
+        self.ingest("--agent", "new", "--stdin", stdin="[]")  # new's #3 is closed
+        self.ingest("--agent", "old", "--stdin", stdin='[{"id": "3", "question": "theirs?"}]')
+        before = self.events("new")
+        res = self.ingest("--agent", "new", "--adopt", "old")
+        self.assertEqual(res.returncode, 3)
+        self.assertIn("new has already used #3; a number is never reused", res.stderr)
+        self.assertEqual(self.events("new"), before)
+        self.assertEqual(json.loads(self.ingest("--agent", "old", "--list").stdout), [{"id": "3", "question": "theirs?"}])
+
+    def test_a_session_start_imports_first_so_the_continue_rule_sees_open_threads(self):
+        self.legacy("dev", {"cards": [{"id": "1", "question": "open?"}], "high_water": 1})
+        self.start("s1")  # the hook is the first command since the list was written
+        self.assertEqual([e["event"] for e in self.events("dev")], ["ListImported", "ThreadImported"])
+        self.assertEqual(self.index_doc()["sessions"]["s1"]["instance"], "dev")
 
     def test_source_names_with_a_dot_are_one_folder_and_the_rest_stay_refused(self):
         for name in ("agent-dev.2", "dev.2", "a.b.c"):

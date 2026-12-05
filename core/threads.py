@@ -5,6 +5,9 @@ A thread is one numbered item. It has versions (the item as proposed, then as re
 append-only log of events under the state folder; a thread's state is the replay of that log.
 Nothing here is changed by a session starting or ending. See docs/agent-model.md and invariants.md.
 
+Every event carries `at`, `by` (who acted: `agent`, `operator`, `import` or `adopt`) and `session`
+(the acting session's id, when there was one). The log is permanent, so these names are too.
+
 Standard library only; names no harness and no surface. Callers hold the index lock to append.
 """
 import hashlib
@@ -125,6 +128,8 @@ def replay(events):
             for number, value in (ev.get("hashes") or {}).items():
                 state["hashes"].setdefault(number, {}).setdefault("1", value)
         elif kind in ("ThreadProposed", "ThreadImported"):
+            if thread:
+                raise ValueError("thread #%s begins twice in one log: a number is never reused" % n)
             state["threads"][n] = thread = {
                 "number": n, "state": "proposed", "versions": [], "blocked_by": None, "ruling": None,
                 "outcome": None, "context": [], "closed_at": None, "dropped_by": None}
@@ -139,7 +144,7 @@ def replay(events):
         elif kind == "ContextAdded":
             thread["context"].append({"at": at, "text": ev.get("text")})
         elif kind == "ThreadBlocked":
-            thread["blocked_by"] = ev.get("by")
+            thread["blocked_by"] = ev.get("on")
         elif kind == "ThreadUnblocked":
             thread["blocked_by"] = None
         elif kind == "ThreadRuled":
@@ -245,15 +250,16 @@ def _card(card):
     return {k: v for k, v in card.items() if k not in ("id", STAMP)}
 
 
-def propose(state, card, now, by=None):
+def propose(state, card, now, session=None):
     """A new thread, under the next free number."""
     card = dict(_card(card))
     card.setdefault("created_at", now)
     card.setdefault("status", "open")
-    return {"event": "ThreadProposed", "thread": str(next_number(state)), "at": now, "by": by, "card": card}
+    return {"event": "ThreadProposed", "thread": str(next_number(state)), "at": now, "by": "agent",
+            "session": session, "card": card}
 
 
-def revise(state, number, card, now, by=None):
+def revise(state, number, card, now, session=None):
     """A new version of a thread the operator has not ruled on. A ruled thread is not revised: a
     change after a ruling is a new thread (I5)."""
     thread = _open_thread(state, number)
@@ -265,21 +271,24 @@ def revise(state, number, card, now, by=None):
         card.setdefault(key, before.get(key))
     if dict(card, id=thread["number"]) == before:
         raise Refused("#%s is already that" % number)
-    return {"event": "ThreadRevised", "thread": thread["number"], "at": now, "by": by, "card": card}
+    return {"event": "ThreadRevised", "thread": thread["number"], "at": now, "by": "agent", "session": session,
+            "card": card}
 
 
-def add_context(state, number, text, now, by=None):
+def add_context(state, number, text, now, session=None):
     thread = _open_thread(state, number)
     if not (text or "").strip():
         raise Refused("context needs text")
-    return {"event": "ContextAdded", "thread": thread["number"], "at": now, "by": by, "text": text.strip()}
+    return {"event": "ContextAdded", "thread": thread["number"], "at": now, "by": "agent", "session": session,
+            "text": text.strip()}
 
 
-def record_outcome(state, number, text, now, by=None):
+def record_outcome(state, number, text, now, session=None):
     thread = _open_thread(state, number)
     if not (text or "").strip():
         raise Refused("an outcome needs text: what was done")
-    return {"event": "OutcomeRecorded", "thread": thread["number"], "at": now, "by": by, "text": text.strip()}
+    return {"event": "OutcomeRecorded", "thread": thread["number"], "at": now, "by": "agent", "session": session,
+            "text": text.strip()}
 
 
 def drop(state, number, now, by="agent", reason=None, session=None):
@@ -288,23 +297,24 @@ def drop(state, number, now, by="agent", reason=None, session=None):
             "reason": (reason or "").strip() or None, "session": session}
 
 
-def block(state, number, ref, now, by=None):
+def block(state, number, ref, now, session=None):
     thread = _open_thread(state, number)
     if not (ref or "").strip():
         raise Refused("blocked needs what it waits on")
-    return {"event": "ThreadBlocked", "thread": thread["number"], "at": now, "session": by, "by": ref.strip()}
+    return {"event": "ThreadBlocked", "thread": thread["number"], "at": now, "by": "agent", "session": session,
+            "on": ref.strip()}
 
 
-def unblock(state, number, now, by=None):
+def unblock(state, number, now, session=None):
     thread = _open_thread(state, number)
     if not thread["blocked_by"]:
         raise Refused("#%s is not blocked" % number)
-    return {"event": "ThreadUnblocked", "thread": thread["number"], "at": now, "session": by}
+    return {"event": "ThreadUnblocked", "thread": thread["number"], "at": now, "by": "agent", "session": session}
 
 
 # ── a whole list at once, as agents have always sent it ──────────────────────
 
-def from_list(state, cards, now, by=None):
+def from_list(state, cards, now, session=None):
     """The events that make the open threads equal `cards`, the instance's whole open list.
 
     A new number is proposed; it must be above every number used. An open number that is missing
@@ -317,18 +327,19 @@ def from_list(state, cards, now, by=None):
         seen.add(number)
         thread = state["threads"].get(number)
         if thread and is_open(thread):
-            if card_of(thread) != card:
+            # with or without the `waits_on` that `blocked` adds to what a list shows
+            if card not in (card_of(thread), current(thread)["card"]):
                 raise Refused("#%s changed while open: close it and give the new content #%d" % (number, top + 1))
         elif int(number) <= top:
             raise Refused("#%s was already used: new items take #%d or above" % (number, top + 1))
         else:
-            events.append({"event": "ThreadProposed", "thread": number, "at": now, "by": by,
+            events.append({"event": "ThreadProposed", "thread": number, "at": now, "by": "agent", "session": session,
                            "card": {k: v for k, v in card.items() if k != STAMP}})
     for thread in _by_number(state["threads"].values()):
         if not is_open(thread) or thread["number"] in seen:
             continue
-        events.append({"event": "OutcomeRecorded", "thread": thread["number"], "at": now, "by": by,
-                       "text": "closed by list"})
+        events.append({"event": "OutcomeRecorded", "thread": thread["number"], "at": now, "by": "agent",
+                       "session": session, "text": "closed by list"})
     return events
 
 
@@ -341,13 +352,13 @@ def from_legacy(name, doc, now):
     hashes = doc.get("item_hashes") if isinstance(doc.get("item_hashes"), dict) else {}
     high = max([doc.get("high_water") if isinstance(doc.get("high_water"), int) else 0] + [int(c["id"]) for c in cards]
                + [int(n) for n in hashes if str(n).isdigit()])
-    events = [{"event": "ListImported", "at": now, "from": name, "high_water": high,
+    events = [{"event": "ListImported", "at": now, "by": "import", "session": None, "from": name, "high_water": high,
                "hashes": {n: h for n, h in hashes.items() if isinstance(h, str)}}]
     for card in sorted(cards, key=lambda c: int(c["id"])):
         closed = card.get(STAMP) if (card.get("status") or "open") != "open" or STAMP in card else None
         if (card.get("status") or "open") != "open" and not closed:
             continue
-        event = {"event": "ThreadImported", "thread": card["id"], "at": now, "from": name,
+        event = {"event": "ThreadImported", "thread": card["id"], "at": now, "by": "import", "session": None, "from": name,
                  "card": {k: v for k, v in card.items() if k != STAMP}}
         if closed:
             event.update(closed_at=closed, reason="closed before import")

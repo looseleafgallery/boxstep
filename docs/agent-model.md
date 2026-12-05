@@ -197,6 +197,8 @@ Where the build departs from the architect's brief of 2026-12-05, and why.
   operator answered.
 - **`--adopt` has no job for an indexed session:** a rename keeps the instance. It exits 0 and does
   nothing. For a caller with no session it still moves a list, as events.
+- **`--adopt` refuses a number its new list has already used,** naming it. Before threads it
+  replaced the new list's record of that number.
 - **Source names may contain a dot** after the first character, so `agent-dev.2` is shown.
 - **An indexed session that gives another list's name gets its own list.** `--agent <name>` no
   longer reads someone else's list from inside a session.

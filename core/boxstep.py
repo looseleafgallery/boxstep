@@ -250,11 +250,16 @@ def adopt(new, old):
             print("refused, nothing written: %s already has open items; close them first" % new, file=sys.stderr)
             return 3
         open_ = [t for t in was["threads"].values() if threads.is_open(t)]
+        used = sorted((t["number"] for t in open_ if t["number"] in now_state["threads"] or t["number"] in now_state["hashes"]), key=int)
+        if used:  # INVARIANT: I3. A number NEW has used is never given a second thread.
+            print("refused, nothing written: %s has already used %s; a number is never reused" % (
+                new, ", ".join("#" + n for n in used)), file=sys.stderr)
+            return 3
         high = max(was["high_water"], now_state["high_water"])
         idx["instances"].setdefault(new, {"role": new, "created_at": now})
-        threads.append(new, [{"event": "ListImported", "at": now, "from": old, "high_water": high,
-                              "hashes": threads.flat_hashes(was)}] + [
-            {"event": "ThreadImported", "thread": t["number"], "at": now, "from": old,
+        threads.append(new, [{"event": "ListImported", "at": now, "by": "adopt", "session": None, "from": old,
+                              "high_water": high, "hashes": threads.flat_hashes(was)}] + [
+            {"event": "ThreadImported", "thread": t["number"], "at": now, "by": "adopt", "session": None, "from": old,
              "card": {k: v for k, v in threads.card_of(t).items() if k != "id"}}
             for t in sorted(open_, key=lambda t: int(t["number"]))])
         threads.append(old, [threads.drop(was, t["number"], now, by="adopt", reason="moved to %s" % new) for t in open_])
@@ -289,6 +294,7 @@ def cmd_hook(name):
            for ev in events):
         proc = getattr(mod, "process", lambda env: None)(os.environ)
     with index.changing() as idx:
+        import_lists(idx)  # before any start is placed: the continue rule looks at open threads
         for ev in events:
             if ev["event"] == "SessionStarted":
                 if ev["session_id"] not in idx["sessions"] and surface:

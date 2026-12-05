@@ -172,6 +172,9 @@ The thread commands act for the calling session's instance; a session never name
 needs the caller to be its instance's writer. What the rules refuse exits 3 with `refused, nothing
 written: <why>` and changes nothing; a malformed call exits 2.
 
+Every event in a log has `at`, `by` (`agent`, `operator`, `import` or `adopt`) and `session`, the
+acting session's id or null. `ThreadBlocked` names what it waits on as `on`.
+
 A thread's `state` is `proposed`, `decided` (ruled; nothing records a ruling yet), `done` or
 `dropped`. Proposed and decided threads are open and on the list. `dropped_by` is `agent`,
 `operator`, `import` (it had closed before its list was imported) or `adopt`.
