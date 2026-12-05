@@ -109,6 +109,9 @@ def link(idx, sid, mods):
     found = getattr(mod, "session_link", lambda path: False)(session.get("transcript_path"))
     if found is False:
         return None
+    if found and found["via"] == "fork":
+        parent = idx["sessions"].get(found["session_id"]) or {}
+        found["moved"] = getattr(mod, "session_moved", lambda path, to: False)(parent.get("transcript_path"), sid)
     result = index.session_linked(idx, sid, found)
     if result and result.get("contradicts"):
         note("session %s was taken at its start for a child of session %s (source %s), and its own record says %s of session %s" % (

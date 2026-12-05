@@ -4,6 +4,7 @@ process a session runs in and what session it came from.
 Register `boxstep hook claude-code` for SessionStart, UserPromptSubmit and SessionEnd.
 """
 import json
+import os
 import subprocess
 
 NAME = "claude-code"
@@ -42,22 +43,50 @@ def hook_events(payload):
     return [started, {"event": "SessionRenamed", "session_id": sid, "title": title}]
 
 
-def process(env):
-    """The calling session's process and the pids above it, nearest first, or None."""
+def is_harness(comm):
+    """True for the command of a Claude Code process, as `ps` names it."""
+    return os.path.basename(comm.split(" ")[0]) == "claude"
+
+
+def process(env, is_harness=is_harness):
+    """The calling session's process and the Claude Code processes above it, nearest first, or
+    None. Other ancestors are left out, so a pid the system gave to something else is no parent."""
     pid = env.get("CLAUDE_PID")
     if not (pid or "").isdigit():
         return None
     ancestors, at = [], pid
-    while len(ancestors) < 30:
+    for _ in range(30):
         try:
-            out = subprocess.run(["ps", "-o", "ppid=", "-p", at], capture_output=True, text=True, timeout=2).stdout.strip()
+            out = subprocess.run(["ps", "-o", "ppid=,comm=", "-p", at], capture_output=True, text=True, timeout=2).stdout.split(None, 1)
         except (OSError, subprocess.SubprocessError):
             break
-        if not out.isdigit() or int(out) <= 1:
+        if not out or not out[0].isdigit():
             break
-        ancestors.append(int(out))
-        at = out
+        if at != pid and is_harness(out[1].strip() if len(out) > 1 else ""):
+            ancestors.append(int(at))
+        if int(out[0]) <= 1:
+            break
+        at = out[0]
     return {"pid": int(pid), "ancestors": ancestors}
+
+
+def session_moved(transcript_path, to_session):
+    """True when a session's transcript says it went on as `to_session` (`continued-in`): Claude
+    Code moved it. A copy made from a session leaves no such record in it. Seen once each."""
+    try:
+        with open(transcript_path) as f:
+            for line in f:
+                if '"continued-in"' not in line:
+                    continue
+                try:
+                    record = json.loads(line)
+                except ValueError:
+                    continue
+                if record.get("type") == "continued-in" and record.get("continuedInSessionId") == to_session:
+                    return True
+    except (OSError, TypeError):
+        pass
+    return False
 
 
 def session_link(transcript_path):

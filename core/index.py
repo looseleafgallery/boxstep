@@ -232,7 +232,8 @@ def session_started(idx, ev, now=None):
 
 def session_linked(idx, sid, link, now=None):
     """What a session's own record says it came from, read once it can be: `link` is
-    {"via": "fork" | "clear" | "subprocess", "session_id": the earlier session}, or None for a
+    {"via": "fork" | "clear" | "subprocess", "session_id": the earlier session, "moved": true when
+    the earlier session's record says it went on as this one}, or None for a
     session whose record names nothing. Places a session that is still unplaced; changes no other.
 
     What was guessed at the start gives way to it: a session taken for a child is placed when its
@@ -256,7 +257,10 @@ def session_linked(idx, sid, link, now=None):
     session["linked"] = True
     if parent and parent.get("instance"):
         if via == "fork" and not parent.get("ended_at"):
-            _end(parent, "forked", now)
+            if link.get("moved"):
+                _end(parent, "forked", now)
+            else:
+                _live(idx, session)  # a copy beside its running original waits behind it
         _placed(idx, sid, parent["instance"])
         result = {"handle": parent["instance"], "session_id": sid, "created": False, "earlier": []}
     else:

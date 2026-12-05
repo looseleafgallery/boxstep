@@ -144,18 +144,32 @@ class LifecycleTest(unittest.TestCase):
             index.require_writer(self.idx, "f")
         self.assertIsNone(index.session_linked(self.idx, "f", None))
         self.assertTrue(index.unplaced(self.idx, "f"))
-        res = index.session_linked(self.idx, "f", {"via": "fork", "session_id": "a"})
+        res = index.session_linked(self.idx, "f", {"via": "fork", "session_id": "a", "moved": True})
         self.assertEqual(res["handle"], "dev.2")
         self.assertEqual(self.idx["sessions"]["a"]["end_reason"], "forked")
         self.assertEqual(index.require_writer(self.idx, "f"), "dev.2")
         self.assertFalse(index.unplaced(self.idx, "f"))
 
-    def test_a_fork_whose_parent_keeps_running_leaves_the_parent_contended(self):
+    def test_a_copy_beside_its_running_original_leaves_the_original_the_writer(self):
         start(self.idx, "a")
+        index.session_ended(self.idx, "a", "other")
+        start(self.idx, "f", source="fork")
+        start(self.idx, "a", source="resume")
+        index.session_linked(self.idx, "f", {"via": "fork", "session_id": "a", "moved": False})
+        self.assertIsNone(self.idx["sessions"]["a"]["ended_at"])
+        self.assertEqual(index.live_sessions(self.idx, "dev"), ["a", "f"])
+        with self.assertRaises(index.Contended):
+            index.require_writer(self.idx, "f")
+        index.session_ended(self.idx, "a", "other")
+        self.assertEqual(index.require_writer(self.idx, "f"), "dev")
+
+    def test_a_copy_of_a_session_that_is_not_running_is_its_instances_writer(self):
+        start(self.idx, "a")
+        index.session_ended(self.idx, "a", "other")
         start(self.idx, "f", source="fork")
         index.session_linked(self.idx, "f", {"via": "fork", "session_id": "a"})
-        start(self.idx, "a", source="prompt")
-        self.assertEqual(index.live_sessions(self.idx, "dev"), ["f", "a"])
+        self.assertEqual(index.require_writer(self.idx, "f"), "dev")
+        self.assertEqual(self.idx["sessions"]["a"]["end_reason"], "other")
 
     def test_a_fork_of_a_session_the_index_never_saw_follows_the_fresh_start_rule(self):
         start(self.idx, "f", source="fork")
@@ -189,7 +203,7 @@ class LifecycleTest(unittest.TestCase):
     def test_a_session_taken_for_a_child_is_placed_when_its_record_says_it_is_a_fork(self):
         start(self.idx, "a", pid=10)
         start(self.idx, "m", pid=30, ancestors=[10])
-        res = index.session_linked(self.idx, "m", {"via": "fork", "session_id": "a"})
+        res = index.session_linked(self.idx, "m", {"via": "fork", "session_id": "a", "moved": True})
         self.assertEqual((res["handle"], res["contradicts"]), ("dev", "a"))
         self.assertEqual(self.idx["sessions"]["a"]["end_reason"], "forked")
         self.assertEqual(index.writer(self.idx, "dev"), "m")
@@ -439,7 +453,9 @@ def panes(env):
         return path
 
     def test_a_forked_session_is_pending_until_whoami_reads_its_record(self):
-        self.hook(hook_event_name="SessionStart", session_id="a", source="startup", agent_type="dev")
+        moved = self.transcript("a", {"type": "continued-in", "sessionId": "a", "continuedInSessionId": "f"})
+        self.hook(hook_event_name="SessionStart", session_id="a", source="startup", agent_type="dev",
+                  transcript_path=moved)
         path = os.path.join(self.tmp.name, "f.jsonl")
         self.hook(hook_event_name="SessionStart", session_id="f", source="fork", agent_type="dev",
                   session_title="dev", transcript_path=path)
@@ -456,6 +472,16 @@ def panes(env):
         idx = self.index()
         self.assertEqual((idx["sessions"]["a"]["end_reason"], index.writer(idx, "dev")), ("forked", "f"))
 
+    def test_a_copy_made_while_its_original_runs_is_contended(self):
+        self.hook(hook_event_name="SessionStart", session_id="a", source="startup", agent_type="dev",
+                  transcript_path=self.transcript("a"))
+        path = self.transcript("f", {"type": "derived-from", "sessionId": "f", "sessions": [{"id": "a", "via": "fork"}]})
+        self.hook(hook_event_name="SessionStart", session_id="f", source="fork", agent_type="dev", transcript_path=path)
+        res = self.boxstep("whoami", "--json", CLAUDE_CODE_SESSION_ID="f")
+        self.assertEqual(json.loads(res.stdout)["writer_session"], "a")
+        self.assertIn("held by session a", res.stderr)
+        self.assertIsNone(self.index()["sessions"]["a"]["ended_at"])
+
     def test_a_pending_session_is_placed_by_its_next_prompt_or_its_end(self):
         self.hook(hook_event_name="SessionStart", session_id="a", source="startup", agent_type="dev")
         for sid, event in (("f", "UserPromptSubmit"), ("g", "SessionEnd")):
@@ -467,26 +493,35 @@ def panes(env):
             self.hook(hook_event_name=event, session_id=sid, agent_type="dev", transcript_path=path, reason="other")
             self.assertEqual(self.index()["sessions"][sid]["instance"], "dev")
 
-    def test_a_session_taken_for_a_child_and_shown_to_be_a_fork_is_placed_and_noted(self):
-        self.hook(hook_event_name="SessionStart", session_id="a", source="startup", agent_type="dev")
-        idx_path = os.path.join(self.env["XDG_STATE_HOME"], "boxstep", "index.json")
-        doc = self.index()
-        doc["sessions"]["a"]["pid"] = os.getpid()
-        with open(idx_path, "w") as f:
-            json.dump(doc, f)
+    def test_a_session_taken_for_a_child_and_shown_to_be_a_move_is_placed_and_noted(self):
+        # A stand-in harness process named `claude` runs the new session's hook beneath it.
+        harness = os.path.join(self.tmp.name, "claude")
+        os.symlink("/bin/dash" if os.path.exists("/bin/dash") else "/bin/sh", harness)
+        payload, go = os.path.join(self.tmp.name, "payload"), os.path.join(self.tmp.name, "go")
         path = self.transcript("m", {"type": "derived-from", "sessionId": "m", "sessions": [{"id": "a", "via": "fork"}]})
         os.rename(path, path + ".later")
-        child = subprocess.run(
-            ["/bin/sh", "-c", 'CLAUDE_PID=$$ exec "$0" "$1" hook claude-code', sys.executable, os.path.join(HERE, "boxstep.py")],
-            input=json.dumps({"hook_event_name": "SessionStart", "session_id": "m", "source": "startup",
-                              "agent_type": "dev", "transcript_path": path}),
-            capture_output=True, text=True, env=self.env)
-        self.assertEqual(child.returncode, 0, child.stderr)
+        with open(payload, "w") as f:
+            json.dump({"hook_event_name": "SessionStart", "session_id": "m", "source": "startup",
+                       "agent_type": "dev", "transcript_path": path}, f)
+        script = ('while [ ! -e "$3" ]; do sleep 0.05; done; '
+                  '/bin/sh -c \'CLAUDE_PID=$$ exec "$0" "$1" hook claude-code < "$2"\' "$0" "$1" "$2"; exit $?')
+        proc = subprocess.Popen([harness, "-c", script, sys.executable, os.path.join(HERE, "boxstep.py"), payload, go],
+                                env=self.env)
+        self.addCleanup(proc.kill)
+        self.hook(hook_event_name="SessionStart", session_id="a", source="startup", agent_type="dev",
+                  transcript_path=self.transcript("a", {"type": "continued-in", "sessionId": "a", "continuedInSessionId": "m"}))
+        doc = self.index()
+        doc["sessions"]["a"]["pid"] = proc.pid
+        with open(os.path.join(self.env["XDG_STATE_HOME"], "boxstep", "index.json"), "w") as f:
+            json.dump(doc, f)
+        open(go, "w").close()
+        self.assertEqual(proc.wait(timeout=20), 0)
         self.assertEqual(self.index()["sessions"]["m"].get("child_of"), "a")
         os.rename(path + ".later", path)
         self.hook(hook_event_name="UserPromptSubmit", session_id="m", agent_type="dev", transcript_path=path)
         idx = self.index()
         self.assertEqual((idx["sessions"]["m"]["instance"], idx["sessions"]["a"]["end_reason"]), ("dev", "forked"))
+        self.assertEqual(index.writer(idx, "dev"), "m")
         with open(os.path.join(self.env["XDG_STATE_HOME"], "boxstep", "hook-errors.log")) as f:
             self.assertIn("session m was taken at its start for a child of session a (source startup)", f.read())
 

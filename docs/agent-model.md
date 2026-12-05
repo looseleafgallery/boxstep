@@ -1,6 +1,6 @@
 # Agent model
 
-Written 2026-12-01T23:09Z, updated 2026-12-05T05:39Z. The index of instances and sessions is
+Written 2026-12-01T23:09Z, updated 2026-12-05T05:44Z. The index of instances and sessions is
 built ("What is built"); threads and rulings are not. Lists are still keyed by session name; see
 "What this replaces".
 
@@ -75,9 +75,14 @@ boxstep knows a role only as a name. It holds no list of roles and no rule about
 - After `/clear`, the new session joins the instance of the session that ended with reason `clear`
   in the same process. With no process to match on, the fresh-start rule applies.
 - A forked session is pending, in no instance, until its own record names the session it came
-  from. Then it joins that session's instance as its writer, and that session ends with reason
-  `forked`. It is placed by its first `boxstep` command, else its next prompt or its end.
+  from. Then it joins that session's instance. It is placed by its first `boxstep` command, else
+  its next prompt or its end.
+  - A move: the earlier session's record says it went on as the new one. The earlier session ends
+    with reason `forked` and the new one is the writer.
+  - A copy: the earlier session's record says nothing. The earlier session is left alone; while
+    it runs, the copy is contended behind it.
 - A session started under a live session's process is that session's child and is never placed.
+  Only Claude Code processes count as ancestors.
 - What is guessed at a session's start gives way to its own record whenever that appears: a session
   taken for a child is placed when its record says it is a fork or a clear, and that is logged once.
 - A session with no role is not indexed. Its role is its agent type, else its title.
@@ -146,11 +151,14 @@ Where the build departs from the architect's brief of 2026-12-05, and why.
   transcript's first record at SessionStart. Measured: the transcript doesn't exist then, nor at
   the first prompt; the record is there by the first tool call, and is never the first line. So a
   fork is pending until then. `/clear` writes the same record, but is matched by process at once.
-- **An explicit copy (`--resume <id> --fork-session`) is treated like a move** until the operator
-  rules otherwise (asked 2026-12-05). When the original keeps running, its next
-  event makes it contended beside the copy.
+- **A move and a copy are told apart by the earlier session's transcript:** `continued-in` naming
+  the new session means a move. This rests on one of each: one session Claude Code moved to the
+  background, and one `--resume <id> --fork-session`, which left no such record.
+- **An explicit copy joins its original's instance** until the operator rules whether it should be
+  a new one (asked 2026-12-05). Beside a running original it is contended, as a resumed session
+  is; it does not end the original.
 - **A background move was not reproduced.** If it starts with source `startup` instead of `fork`,
-  it is first taken for a child of the session it replaces, then placed when its record appears.
+  it is first taken for a child of the session it replaces, then placed as a move when its record appears.
   `hook-errors.log` will say so, with the source.
 - **An ended session that comes back** is a resume, or a prompt from a session wrongly thought
   gone. Ruling #12 covers both.

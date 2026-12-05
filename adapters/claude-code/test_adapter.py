@@ -63,10 +63,16 @@ class HookEventsTest(unittest.TestCase):
 
 class ProcessTest(unittest.TestCase):
     def test_the_pids_above_the_session_are_listed_nearest_first(self):
-        proc = adapter.process({"CLAUDE_PID": str(os.getpid())})
+        proc = adapter.process({"CLAUDE_PID": str(os.getpid())}, is_harness=lambda comm: True)
         self.assertEqual(proc["pid"], os.getpid())
         self.assertEqual(proc["ancestors"][0], os.getppid())
         self.assertNotIn(os.getpid(), proc["ancestors"])
+
+    def test_only_harness_processes_count_as_ancestors(self):
+        self.assertEqual(adapter.process({"CLAUDE_PID": str(os.getpid())}, is_harness=lambda comm: False)["ancestors"], [])
+        for comm, want in (("claude", True), ("/opt/bin/claude", True), ("claude bg-spare", True),
+                           ("-fish", False), ("zsh", False), ("claudette", False), ("", False)):
+            self.assertEqual(adapter.is_harness(comm), want, comm)
 
     def test_no_pid_is_no_process(self):
         self.assertIsNone(adapter.process({}))
@@ -99,6 +105,16 @@ class SessionLinkTest(unittest.TestCase):
 
     def test_a_transcript_with_no_record_names_nothing(self):
         self.assertIsNone(self.link({"type": "user", "message": {"content": "say \"derived-from\""}}))
+
+    def test_a_moved_session_names_the_session_it_went_on_as(self):
+        with tempfile.NamedTemporaryFile("w", suffix=".jsonl", delete=False) as f:
+            f.write(json.dumps({"type": "user", "message": {"content": "\"continued-in\""}}) + "\n")
+            f.write(json.dumps({"type": "continued-in", "sessionId": "old", "continuedInSessionId": "new"}) + "\n")
+        self.addCleanup(os.unlink, f.name)
+        self.assertTrue(adapter.session_moved(f.name, "new"))
+        self.assertFalse(adapter.session_moved(f.name, "other"))
+        self.assertFalse(adapter.session_moved("/nonexistent/x.jsonl", "new"))
+        self.assertFalse(adapter.session_moved(None, "new"))
 
     def test_a_transcript_that_is_not_there_yet_cannot_be_read(self):
         self.assertIs(adapter.session_link("/nonexistent/x.jsonl"), False)
