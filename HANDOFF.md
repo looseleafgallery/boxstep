@@ -1,6 +1,6 @@
 # boxstep handoff
 
-Updated 2026-12-05T05:45Z.
+Updated 2026-12-05T05:48Z.
 
 ## State
 
@@ -18,9 +18,10 @@ Updated 2026-12-05T05:45Z.
   are unchanged.
   - Not live until `install.sh` is re-run (it links `~/.local/bin/boxstep`) and the hook is
     registered in Claude Code's settings (`adapters/claude-code/HANDOFF.md`).
-  - Not decided: what a session that takes over a pane from a live session of its role continues
-    (`docs/agent-model.md`, "Design changes"). Claude Code does this when it moves a session to
-    the background.
+  - 2026-12-05, the fork link: a forked or cleared session keeps its instance, a session run from
+    inside another is never placed, and nothing is decided by pane. Not seen live: a session moved
+    to the background. Waiting on the operator, on another session's list: whether an explicit
+    copy of a session is the same instance, and I2's wording (`invariants.md`).
   - Next steps: threads and the import of lists; the views; rulings.
 - Area handoffs: `core/HANDOFF.md`, `adapters/herdr/pick/HANDOFF.md`,
   `adapters/claude-code/HANDOFF.md`.
