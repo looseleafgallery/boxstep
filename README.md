@@ -18,7 +18,7 @@ it, and when, is not decided here; whoever uses it decides that.
 | [`docs/agent-model.md`](docs/agent-model.md) | design, not built: roles, instances, sessions and how a list follows them |
 | `adapters/herdr/inbox/` | herdr plugin `signal426.inbox`, which opens the pane as a popup |
 | `adapters/herdr/pick/` | herdr plugin `signal426.pick`, the agent picker, which shows each agent's open count |
-| `core/ui.py` | `boxstep ui`, the full-screen view: agents, with a jump to one's pane, and the threads that wait on the operator |
+| `core/ui.py` | `boxstep ui`, the full-screen view: agents and terminals, with a jump to one's pane and a key for a new terminal, and the threads that wait on the operator |
 | `adapters/herdr/ui/` | herdr plugin `signal426.ui`, which opens `boxstep ui` |
 | `adapters/herdr/adapter.py` | herdr as a surface: where a session is shown, and each agent pane's status |
 | `adapters/claude-code/adapter.py` | Claude Code as a harness: its hook input as session events |
