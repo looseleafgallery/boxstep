@@ -46,12 +46,28 @@ class Grammar(unittest.TestCase):
             "going 3 ways, nogo 3, go 3rd": [], "": [],
         }
         for text, want in cases.items():
-            self.assertEqual(answers.in_prose(text, OPEN), want, text)
-        self.assertEqual(answers.in_prose("ok go 9"), [("9", "go")])
+            self.assertEqual([found[:2] for found in answers.in_prose(text, OPEN)], want, text)
+        self.assertEqual(answers.in_prose("ok go 9"), [("9", "go", None)])
+        self.assertEqual(answers.in_prose("ok, go 3@2 then"), [("3", "go", 2)])  # the version it named
+
+    def test_an_answer_can_name_the_version_it_answers(self):
+        cases = {
+            "go 3@2": [("3", "go", "", 2)],
+            "No #3@12.": [("3", "no", "", 12)],
+            "go 3@2, 5 and 6@1": [("3", "go", "", 2), ("5", "go", "", None), ("6", "go", "", 1)],
+            "3@2: b, fine.": [("3", "answer", "b, fine.", 2)],
+            "drop #3@2: not needed": [("3", "drop", "not needed", 2)],
+            "discuss 3@2: again": [("3", "discuss", "again", 2)],
+            "go 3@2; 5@1: a": [("3", "go", "", 2), ("5", "answer", "a", 1)],
+            "go 3": [("3", "go", "", None)],
+            "go 3@2?": [], "ok go 3@2": [], "go 3@": [], "go 3@x": [], "go 3 @2": [], "3@: b": [], "go @2": [],
+        }
+        for text, want in cases.items():
+            self.assertEqual(answers.line_answers(text), want, text)
 
     def test_an_answer_on_its_own_line_among_prose_counts_and_carries_its_line(self):
         found = answers.answered("Looked at both.\n  go 3  \nand maybe go 5 later", OPEN)
-        self.assertEqual(found, [("3", "go", "", "go 3")])
+        self.assertEqual(found, [("3", "go", "", "go 3", None)])
 
     def test_only_the_numbers_asked_about_and_each_once(self):
         self.assertEqual([a[0] for a in answers.answered("go 3, 9\nno 3\n5: x", OPEN)], ["3", "5"])

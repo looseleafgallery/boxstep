@@ -1,6 +1,6 @@
 # Agent model
 
-Written 2026-12-01T23:09Z, updated 2026-12-05T07:59Z. The index of instances and sessions, threads and
+Written 2026-12-01T23:09Z, updated 2026-12-05T08:07Z. The index of instances and sessions, threads and
 rulings are built ("What is built"); grants and the views are not.
 
 ## Decisions
@@ -172,7 +172,13 @@ Steps 1 and 2 of four: the index, threads, and rulings observed from what the op
   never for a closed thread. A delivered printout is a `ContextRequested` event by the
   operator, the one thing the view itself writes; the drop is recorded by the session's prompt
   hook when the line arrives. Threads closed in the last 24 hours are listed last, dimmed, and
-  open with their ruling and outcome or drop reason. Not built: ruling from the view (#20).
+  open with their ruling and outcome or drop reason. Ruling from the view (#20): `a` on a waiting thread sends one line to the
+  holder's session, `go 3@2`, `no 3@2` or `3@2: <what the operator typed>`, naming the version
+  on screen. The thread is read again before sending. The session's prompt hook records it, and
+  records a versioned answer only while that version is current; an answer with no version
+  means what it always did. A line delivered this way reaches the hook exactly as typing does
+  (measured 2026-12-05), so nothing on the machine tells the view's line from one a session
+  forged; the guard on sessions typing into panes (#19) is what stands between.
 - Not built: a grant (#20: none, unless a gap appears).
 
 The lifecycle tests are in `core/test_index.py`: a fresh start with zero, one and two orphans; two

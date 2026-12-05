@@ -2,15 +2,17 @@
 
   :agents    every instance and every agent pane; enter goes to its pane, l shows its screen
   :threads   what waits on the operator, ranked; enter opens a thread, y copies its answer,
-             p asks its agent for a printout, c asks it to explain again, d drops it
+             a answers it, p asks its agent for a printout, c asks it to explain again,
+             d drops it
 
 Keys: j/k or the arrows move, g/G jump to the ends, / filters, : switches kind, r reloads,
 ? shows the keys, esc goes back, q quits.
 
-This file draws and reads keys. Its caller gives it five functions: `load(kind)` returns the
+This file draws and reads keys. Its caller gives it six functions: `load(kind)` returns the
 kind's rows, `focus(row)` shows a row's pane, `read(row)` returns the recent screen of a row's
-pane, `copy(text)` puts text on the clipboard, and `tell(row, verb)` sends printout, discuss or
-drop about a thread to its agent and returns what to say. It names no surface and no harness,
+pane, `copy(text)` puts text on the clipboard, `tell(row, verb)` sends printout, discuss or drop
+about a thread to its agent, and `rule(row, version, answer)` sends the operator's answer to
+the version they were shown; the last two return what to say. It names no surface and no harness,
 and writes nothing itself. Text from the store and the surface is data: it is cleaned before display and never
 executed.
 
@@ -30,6 +32,8 @@ KEYS = [
     ("space / b", "a page down / up, in an open thread or screen"),
     ("enter", ":agents go to the agent's pane.  :threads open the thread; again, go to its agent's pane"),
     ("l", ":agents the agent's recent screen.  :threads open the thread"),
+    ("a", ":threads answer the thread: g or n on a go item, or type your answer to a decision; it is sent"),
+    ("", "  to the agent's session for the version on screen, and recorded there"),
     ("y", ":threads copy the answer to type in the agent's session"),
     ("p", ":threads ask the thread's agent to write what you need to decide it; it appears under context"),
     ("c", ":threads ask the thread's agent to explain it again in its session"),
@@ -127,7 +131,8 @@ def thread_cells(row, now):
 
 def answer_text(row):
     """(the text to type in the agent's session, None), or (None, why there is none). Only the
-    thread's number and kind are used: nothing a card says is copied."""
+    thread's number, version and kind are used: nothing a card says is copied. It names the
+    version shown, so pasted after the thread was revised it rules nothing."""
     number = str(row.get("number") or "")
     if not number.isdigit():
         return None, "this thread has no usable number"
@@ -135,7 +140,8 @@ def answer_text(row):
         return None, "%s is closed" % thread_name(row)
     if row.get("group") == "ruled":
         return None, "%s is already ruled; a change after a ruling is a new item" % thread_name(row)
-    return ("go %s" % number) if row.get("kind") == "go" else ("%s: " % number), None
+    ref = "%s@%d" % (number, row.get("version") or 1)
+    return ("go %s" % ref) if row.get("kind") == "go" else ("%s: " % ref), None
 
 
 def _wrap(text, width, indent=""):
@@ -183,8 +189,9 @@ def thread_lines(row, now, width, unfold=False):
     answer, why = answer_text(row)
     lines += [("", ""), ("answer", "dim")]
     if answer:
+        lines.append(("  a answers it from here, for this version", ""))
         how = "go %s or no %s" % (row.get("number"), row.get("number")) if row.get("kind") == "go" else "%s: and your choice" % row.get("number")
-        lines.append(("  type %s in %s's session; y copies it" % (how, clean(row.get("handle")) or "its agent"), ""))
+        lines.append(("  or type %s in %s's session; y copies it" % (how, clean(row.get("handle")) or "its agent"), ""))
     else:
         lines.append(("  " + why, ""))
     ruling = thread.get("ruling")
@@ -273,7 +280,8 @@ class State:
         self.filter = ""
         self.entry = None     # (":" or "/", text typed so far) while a line is being typed
         self.detail = None    # an open thread or screen: {"type", "scroll", ...}
-        self.confirm = None   # (the question, what y returns) while a y is waited for
+        self.confirm = None   # (the question, {key: what it returns}) while one of those keys is waited for
+        self.answering = None  # (row, version) while an answer to a decision is being typed
         self.help = False
         self.message = ""
         self.top, self.room = 0, 10  # where the open thread or screen was last drawn from, and its height
@@ -371,9 +379,29 @@ def _tell(state, row, key):
         state.message = "nothing sent: no session that holds %s is shown in a pane (%s)" % (
             clean(row.get("handle")) or "it", clean(row.get("agent_state")) or "not shown")
     elif verb == "drop":
-        state.confirm = ("drop %s? It closes without a ruling. y to confirm, any other key cancels" % name, ("tell", row, verb))
+        state.confirm = ("drop %s? It closes without a ruling. y to confirm, any other key cancels" % name,
+                         {"y": ("tell", row, verb)})
     else:
         return ("tell", row, verb)
+    return None
+
+
+def _answer(state, row):
+    """a on a thread: asks for g or n on a go item, or opens a line to type the answer on. What
+    is sent is bound to the version on screen now."""
+    name, version = thread_name(row), row.get("version") or 1
+    if row.get("group") == "closed":
+        state.message = "nothing sent: %s is closed" % name
+    elif row.get("group") == "ruled":
+        state.message = "%s is already ruled; a change after a ruling is a new item" % name
+    elif not row.get("pane"):
+        state.message = "nothing sent: no session that holds %s is shown in a pane (%s)" % (
+            clean(row.get("handle")) or "it", clean(row.get("agent_state")) or "not shown")
+    elif row.get("kind") == "go":
+        state.confirm = ("%s version %d: g sends go, n sends no, any other key cancels" % (name, version),
+                         {"g": ("rule", row, version, "go"), "n": ("rule", row, version, "no")})
+    else:
+        state.answering, state.entry = (row, version), ("=", "")
     return None
 
 
@@ -400,6 +428,8 @@ def _in_detail(state, key):
         return _copy(state, row)
     elif detail["type"] == "thread" and key in ("p", "c", "d"):
         return _tell(state, row, key)
+    elif detail["type"] == "thread" and key == "a":
+        return _answer(state, row)
     elif detail["type"] == "thread" and key == "v":
         detail["unfold"] = not detail["unfold"]
     return None
@@ -407,12 +437,12 @@ def _in_detail(state, key):
 
 def press(state, key, now):
     """One key. `key` is a character, or a name: UP, DOWN, LEFT, PGUP, PGDN, ENTER, ESC, BACKSPACE.
-    Returns None, "quit", "reload", ("focus", row), ("read", row), ("copy", text, what to say) or
-    ("tell", row, verb)."""
+    Returns None, "quit", "reload", ("focus", row), ("read", row), ("copy", text, what to say),
+    ("tell", row, verb) or ("rule", row, version, answer)."""
     if state.confirm is not None:
-        (_, result), state.confirm = state.confirm, None
-        state.message = "" if key == "y" else "cancelled: nothing sent"
-        return result if key == "y" else None
+        (_, results), state.confirm = state.confirm, None
+        state.message = "" if key in results else "cancelled: nothing sent"
+        return results.get(key)
     if state.entry is not None:
         mark, text = state.entry
         if key == "ESC":
@@ -424,10 +454,18 @@ def press(state, key, now):
             if mark == ":":
                 state.detail = None
                 return switch(state, text)
+            if mark == "=":
+                (row, version), state.answering = state.answering, None
+                if not text.strip():
+                    state.message = "cancelled: nothing sent"
+                    return None
+                return ("rule", row, version, text.strip())
         elif key == "BACKSPACE":
             state.entry = (mark, text[:-1]) if text else None
         elif len(key) == 1 and key.isprintable():
             state.entry = (mark, text + key)
+        if state.entry is None and mark == "=" and state.answering is not None:
+            state.answering, state.message = None, "cancelled: nothing sent"
         if state.entry and state.entry[0] == "/":
             state.filter = state.entry[1]  # the list narrows as it is typed
         if mark == "/":
@@ -471,6 +509,8 @@ def press(state, key, now):
         return _copy(state, row)
     elif state.kind == "threads" and key in ("p", "c", "d"):
         return _tell(state, row, key)
+    elif state.kind == "threads" and key == "a":
+        return _answer(state, row)
     elif key == "ENTER":
         return _go(state, row)
     elif state.kind == "agents" and key == "l":
@@ -498,8 +538,8 @@ def show_screen(state, row, text):
 
 FOOT = {
     "agents": "enter go to pane   l its screen   / filter   : kind   ? keys   q quit",
-    "threads": "enter open   y copy answer   p printout   c discuss   d drop   / filter   : kind   ? keys   q quit",
-    "thread": "y copy answer   p printout   c discuss   d drop   enter go to pane   v versions   esc back",
+    "threads": "enter open   a answer   y copy   p printout   c discuss   d drop   / filter   : kind   ? keys   q quit",
+    "thread": "a answer   y copy   p printout   c discuss   d drop   enter go to pane   v versions   esc back",
     "screen": "enter go to pane   r read again   j/k scroll   esc back",
 }
 
@@ -511,6 +551,9 @@ def _foot(state, usual, width, height, lines):
         lines.append(("", ""))
     if state.confirm is not None:
         foot = state.confirm[0]
+    elif state.entry is not None and state.entry[0] == "=":
+        row, version = state.answering
+        foot = "%s@%d: %s" % (thread_name(row), version, state.entry[1])
     elif state.entry is not None:
         foot = state.entry[0] + state.entry[1]
     else:
@@ -581,7 +624,7 @@ NAMES = {curses.KEY_UP: "UP", curses.KEY_DOWN: "DOWN", curses.KEY_LEFT: "LEFT", 
          27: "ESC", curses.KEY_BACKSPACE: "BACKSPACE", 127: "BACKSPACE", 8: "BACKSPACE"}
 
 
-def run(stdscr, load, focus, read, copy, tell, kind="agents", paint_once=False):
+def run(stdscr, load, focus, read, copy, tell, rule, kind="agents", paint_once=False):
     curses.curs_set(0)
     try:
         curses.use_default_colors()
@@ -641,13 +684,13 @@ def run(stdscr, load, focus, read, copy, tell, kind="agents", paint_once=False):
                 show_screen(state, result[1], text)
         elif result and result[0] == "copy":
             state.message = copy(result[1]) or result[2]
-        elif result and result[0] == "tell":
-            said = tell(result[1], result[2])
+        elif result and result[0] in ("tell", "rule"):
+            said = tell(result[1], result[2]) if result[0] == "tell" else rule(result[1], result[2], result[3])
             reload()
             state.message = said
 
 
-def main(load, focus, read, copy, tell, kind="agents", paint_once=False):
+def main(load, focus, read, copy, tell, rule, kind="agents", paint_once=False):
     if kind not in KINDS:
         raise ValueError("no kind called %s; there is: %s" % (kind, ", ".join(KINDS)))
-    return curses.wrapper(run, load, focus, read, copy, tell, kind, paint_once)
+    return curses.wrapper(run, load, focus, read, copy, tell, rule, kind, paint_once)
