@@ -18,6 +18,8 @@ it, and when, is not decided here; whoever uses it decides that.
 | [`docs/agent-model.md`](docs/agent-model.md) | design, not built: roles, instances, sessions and how a list follows them |
 | `adapters/herdr/inbox/` | herdr plugin `signal426.inbox`, which opens the pane as a popup |
 | `adapters/herdr/pick/` | herdr plugin `signal426.pick`, the agent picker, which shows each agent's open count |
+| `core/ui.py` | `boxstep ui`, the full-screen view: a list of agents, and a jump to one's pane |
+| `adapters/herdr/ui/` | herdr plugin `signal426.ui`, which opens `boxstep ui` |
 | `adapters/herdr/adapter.py` | herdr as a surface: where a session is shown, and each agent pane's status |
 | `adapters/claude-code/adapter.py` | Claude Code as a harness: its hook input as session events |
 | `adapters/herdr/agent-focus.sh` | jumps to the pane running a named session |
@@ -39,7 +41,7 @@ herdr and reads Claude Code's session id in a few places; those move out in late
 
 - `~/.local/bin/boxstep`, `~/.local/bin/herdr-inbox-ingest` and `~/.local/bin/herdr-agent-focus.sh`
 - `~/.claude/hooks/herdr-answers-guard.py`
-- the herdr plugins `signal426.inbox` and `signal426.pick`, when herdr is installed
+- the herdr plugins `signal426.inbox`, `signal426.pick` and `signal426.ui`, when herdr is installed
 
 A link or plugin that points somewhere else is left alone. To take one over from a checkout these
 files used to live in, name it: `./install.sh --replace-from <that checkout>`, as often as needed.
@@ -55,4 +57,4 @@ without a file removes it.
 
 ## Tests
 
-    python3 -m unittest core/test_inbox.py core/test_index.py core/test_threads.py core/test_answers.py adapters/claude-code/test_herdr_answers_guard.py adapters/claude-code/test_adapter.py adapters/herdr/test_adapter.py test_install.py
+    python3 -m unittest core/test_inbox.py core/test_index.py core/test_threads.py core/test_answers.py core/test_ui.py adapters/claude-code/test_herdr_answers_guard.py adapters/claude-code/test_adapter.py adapters/herdr/test_adapter.py test_install.py

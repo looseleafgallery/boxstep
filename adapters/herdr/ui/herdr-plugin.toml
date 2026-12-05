@@ -1,0 +1,15 @@
+id = "signal426.ui"
+name = "boxstep"
+version = "0.1.0"
+min_herdr_version = "0.7.4"
+description = "The full-screen view of agents: every instance and pane, and a jump to one"
+platforms = ["macos", "linux"]
+
+[[panes]]
+id = "agents"
+title = "Agents"
+placement = "popup"
+width = "90%"
+height = "80%"
+# Runs from this plugin's folder. Enter goes to the agent's pane, q closes.
+command = ["python3", "boxstep.py", "ui", "--kind", "agents"]
