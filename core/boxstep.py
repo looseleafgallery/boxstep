@@ -331,25 +331,35 @@ def observe(idx, sid, text):
     state = state_of(handle)
     open_ = {n for n, t in state["threads"].items() if threads.is_open(t)}
     found = [f for f in answers.answered(text, open_) if f[1] != "discuss"]
-    if not found:
+    # prose that names an item still waiting for its answer rules nothing; the session is told
+    waiting = {n for n in open_ if state["threads"][n]["state"] == "proposed"}
+    prose = answers.in_prose(text, waiting)
+    if not found and not prose:
         return
     holder = index.writer(idx, handle)
     if holder != sid:
-        print("boxstep: nothing recorded for %s. This session doesn't hold %s; session %s does." % (
-            ", ".join("#" + n for n, _, _, _ in found), handle, holder))
+        if found:
+            print("boxstep: nothing recorded for %s. This session doesn't hold %s; session %s does." % (
+                ", ".join("#" + n for n, _, _, _ in found), handle, holder))
         return
+    for number, verb in prose:
+        print("boxstep: #%s looks answered in prose; nothing recorded. Type %s %s on its own line." % (number, verb, number))
     now, events = index.now_iso(), []
     for number, verb, said, line in found:
         if verb == "drop":
             events.append(threads.drop(state, number, now, "operator", said, sid))
+        elif state["threads"][number]["state"] != "proposed":
+            # the first ruling stands, and the session is told, so nobody thinks it changed
+            ruling = state["threads"][number]["ruling"] or {}
+            print("boxstep: #%s was already ruled %s at %s; nothing recorded. A change after a ruling is a new item." % (
+                number, json.dumps(ruling.get("choice")), ruling.get("at")))
         else:
-            event = threads.rule(state, number, said if verb == "answer" else verb, line, now, sid)
-            if event:
-                events.append(event)
-            else:  # the first ruling stands, and the session is told, so nobody thinks it changed
-                ruling = state["threads"][number]["ruling"] or {}
-                print("boxstep: #%s was already ruled %s at %s; nothing recorded. A change after a ruling is a new item." % (
-                    number, json.dumps(ruling.get("choice")), ruling.get("at")))
+            try:
+                choice, note = threads.choice_of(state["threads"][number], verb, said)
+            except threads.Refused as e:  # an answer the item can't take: said, not recorded
+                print("boxstep: %s; nothing recorded." % e)
+                continue
+            events.append(threads.rule(state, number, choice, line, now, sid, note))
     if events:
         threads.append(handle, events)
         derive(handle)
@@ -394,7 +404,8 @@ def _settled(idx, ev):
     """True when an event would change nothing, so the lock isn't needed."""
     session = idx["sessions"].get(ev["session_id"])
     if ev["event"] == "OperatorSaid":
-        return not session or not any(verb != "discuss" for _, verb, _, _ in answers.answered(ev.get("text")))
+        return not session or not (any(verb != "discuss" for _, verb, _, _ in answers.answered(ev.get("text")))
+                                   or answers.in_prose(ev.get("text")))
     if ev["event"] == "SessionEnded":
         return not session or bool(session.get("ended_at"))
     if not session:

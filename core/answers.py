@@ -39,6 +39,27 @@ def line_answers(line):
     return found
 
 
+PROSE = re.compile(r"(?i)\b(go|no|drop)\s+#?(\d+)\b")
+
+
+def in_prose(text, numbers=None):
+    """[(number, verb)] for numbers a line names after go, no or drop without being in answer
+    form, each once, with the verb the line used. Such a line answers nothing; this is for
+    telling whoever typed it. A number answered properly on another line is left out."""
+    lines = (text or "").splitlines()
+    done = {n for line in lines for n, _, _ in line_answers(line)}
+    seen, out = set(done), []
+    for line in lines:
+        if line_answers(line):
+            continue
+        for m in PROSE.finditer(line):
+            n, verb = m.group(2), m.group(1).lower()
+            if (numbers is None or n in numbers) and n not in seen:
+                seen.add(n)
+                out.append((n, verb))
+    return out
+
+
 def answered(text, numbers=None):
     """[(number, verb, text, line)] for the numbers the operator's words answer, each once, in the
     order typed. `numbers` limits it to those; `line` is the line it was on, as typed."""
