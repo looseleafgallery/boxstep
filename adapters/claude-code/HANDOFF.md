@@ -1,12 +1,14 @@
 # Claude Code adapter handoff
 
-Updated 2026-12-05T05:03Z. Moved here with the script.
+Updated 2026-12-05T05:39Z. Moved here with the script.
 
 ## adapter.py: the index hook
 
 Turns Claude Code's hook input into `SessionStarted`, `SessionRenamed` and `SessionEnded` for
 boxstep's index. `boxstep hook claude-code` is its entry. It reads `session_id`, `source`,
-`reason`, `session_title`, `agent_type` and `transcript_path`, and never the prompt.
+`reason`, `session_title`, `agent_type` and `transcript_path`, and never the prompt. It also reads
+`CLAUDE_PID` and the pids above it (`ps`), once per session, and the `derived-from` record near the
+top of a session's transcript, to tell a child, a `/clear` and a fork.
 
 To register it, add this group to each of `SessionStart`, `UserPromptSubmit` and `SessionEnd` in
 `hooks` in `~/.claude/settings.json`:

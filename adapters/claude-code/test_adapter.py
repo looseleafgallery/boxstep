@@ -3,7 +3,9 @@
 The inputs have the keys Claude Code 2.1.337 was measured to send (docs/agent-model.md).
 """
 import importlib.util
+import json
 import os
+import tempfile
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -50,9 +52,57 @@ class HookEventsTest(unittest.TestCase):
         self.assertEqual(self.events(hook_event_name="SessionStart", source="startup", agent_id="a1",
                                      agent_type="general-purpose"), [])
 
+    def test_a_fork_start_carries_its_source(self):
+        (ev,) = self.events(hook_event_name="SessionStart", source="fork", session_title="dev")
+        self.assertEqual(ev["source"], "fork")
+
     def test_the_caller_comes_from_the_environment(self):
         self.assertEqual(adapter.caller_session({"CLAUDE_CODE_SESSION_ID": "s9"}), "s9")
         self.assertIsNone(adapter.caller_session({}))
+
+
+class ProcessTest(unittest.TestCase):
+    def test_the_pids_above_the_session_are_listed_nearest_first(self):
+        proc = adapter.process({"CLAUDE_PID": str(os.getpid())})
+        self.assertEqual(proc["pid"], os.getpid())
+        self.assertEqual(proc["ancestors"][0], os.getppid())
+        self.assertNotIn(os.getpid(), proc["ancestors"])
+
+    def test_no_pid_is_no_process(self):
+        self.assertIsNone(adapter.process({}))
+        self.assertIsNone(adapter.process({"CLAUDE_PID": "x"}))
+
+
+class SessionLinkTest(unittest.TestCase):
+    """The records are shaped as Claude Code 2.1.337 wrote them on 2026-12-05."""
+
+    def link(self, *records):
+        with tempfile.NamedTemporaryFile("w", suffix=".jsonl", delete=False) as f:
+            for record in ({"type": "custom-title", "customTitle": "dev", "sessionId": "new"},
+                           {"type": "mode", "mode": "normal", "sessionId": "new"}) + records:
+                f.write(json.dumps(record) + "\n")
+        self.addCleanup(os.unlink, f.name)
+        return adapter.session_link(f.name)
+
+    def derived(self, via, origin="old"):
+        return {"type": "derived-from", "v": 1, "sessionId": "new",
+                "sessions": [{"type": "claude_code_session", "id": origin, "via": via}]}
+
+    def test_fork_clear_and_subprocess_name_the_earlier_session(self):
+        for via in ("fork", "clear", "subprocess"):
+            self.assertEqual(self.link(self.derived(via)), {"via": via, "session_id": "old"})
+
+    def test_a_compaction_names_the_session_itself_and_is_no_link(self):
+        self.assertIsNone(self.link(self.derived("compact", "new")))
+        self.assertEqual(self.link(self.derived("compact", "new"), self.derived("fork")),
+                         {"via": "fork", "session_id": "old"})
+
+    def test_a_transcript_with_no_record_names_nothing(self):
+        self.assertIsNone(self.link({"type": "user", "message": {"content": "say \"derived-from\""}}))
+
+    def test_a_transcript_that_is_not_there_yet_cannot_be_read(self):
+        self.assertIs(adapter.session_link("/nonexistent/x.jsonl"), False)
+        self.assertIs(adapter.session_link(None), False)
 
 
 if __name__ == "__main__":

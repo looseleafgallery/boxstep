@@ -20,6 +20,10 @@ class Contended(Exception):
     """A session tried to act for an instance that another session holds."""
 
 
+class Unplaced(Exception):
+    """A session tried to act before it belongs to an instance, or is a child and never will."""
+
+
 def now_iso():
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
@@ -69,7 +73,7 @@ def changing(state_dir=None):
 def live_sessions(idx, handle):
     """The instance's running sessions, in the order they last became live."""
     return sorted((sid for sid, s in idx["sessions"].items()
-                   if s["instance"] == handle and not s.get("ended_at")),
+                   if s.get("instance") == handle and not s.get("ended_at")),
                   key=lambda sid: idx["sessions"][sid]["live_seq"])
 
 
@@ -82,7 +86,11 @@ def writer(idx, handle):
 
 def require_writer(idx, sid):
     """Returns the session's handle, or raises Contended naming the session that holds it."""
-    handle = idx["sessions"][sid]["instance"]
+    handle = idx["sessions"][sid].get("instance")
+    if not handle:
+        parent = idx["sessions"][sid].get("child_of")
+        raise Unplaced("this session was started from session %s and has no instance" % parent if parent
+                       else "this session has not been placed in an instance yet")
     holder = writer(idx, handle)
     if holder != sid:
         raise Contended("%s is held by session %s; this session may read but not write" % (handle, holder))
@@ -94,7 +102,7 @@ def last_session(idx, handle):
     sid = writer(idx, handle)
     if sid:
         return sid
-    own = [sid for sid, s in idx["sessions"].items() if s["instance"] == handle]
+    own = [sid for sid, s in idx["sessions"].items() if s.get("instance") == handle]
     return max(own, key=lambda sid: idx["sessions"][sid]["started_at"]) if own else None
 
 
@@ -142,57 +150,126 @@ def _end(session, reason, now):
     session["end_reason"] = reason
 
 
-def _same_place(a, b):
-    return bool(a and b and a.get("surface") == b.get("surface") and a.get("pane") == b.get("pane"))
+def _placed(idx, sid, handle):
+    """INVARIANT: I2. A session is placed once and never moves."""
+    session = idx["sessions"][sid]
+    if session.get("instance") not in (None, handle):
+        raise ValueError("session %s is already in %s" % (sid, session["instance"]))
+    session["instance"] = handle
+    session.pop("pending", None)
+    session.pop("child_of", None)
+
+
+def _place_fresh(idx, sid, now):
+    """Places an unplaced session by the fresh-start rule. Returns what the session is told."""
+    role = idx["sessions"][sid].get("role")
+    if not role:
+        idx["sessions"][sid].pop("pending", None)
+        return {"handle": None, "session_id": sid, "created": False, "earlier": []}
+    before = set(idx["instances"])
+    handle, earlier = continue_or_new(idx, role, now)
+    _placed(idx, sid, handle)
+    return {"handle": handle, "session_id": sid, "created": handle not in before, "earlier": earlier}
 
 
 # ── events ───────────────────────────────────────────────────────────────────
 
 def session_started(idx, ev, now=None):
-    """SessionStarted. `ev`: session_id, source, role, title, harness, transcript_path, placement.
-    Returns {handle, session_id, created, earlier}, or None when the session has no role."""
+    """SessionStarted. `ev`: session_id, source, role, title, harness, transcript_path, placement,
+    pid, ancestors (the pids above pid). Returns {handle, session_id, created, earlier}; handle
+    is None for a session that is pending or a child. Returns None when a session with no role
+    has nothing to join."""
     now = now or now_iso()
     sid, place = ev["session_id"], ev.get("placement")
     known = idx["sessions"].get(sid)
     if known:
         if known.get("ended_at"):
             _live(idx, known)
-        for key in ("title", "transcript_path"):
+        for key in ("title", "transcript_path", "pid"):
             if ev.get(key):
                 known[key] = ev[key]
         if place:
             known["placement"] = place
-        return {"handle": known["instance"], "session_id": sid, "created": False, "earlier": []}
+        return {"handle": known.get("instance"), "session_id": sid, "created": False, "earlier": []}
 
     role = (ev.get("role") or "").strip()
-    cleared = None
-    for other_id, other in idx["sessions"].items():
-        if not _same_place(other.get("placement"), place):
-            continue
-        if not other.get("ended_at"):
-            # A session of another role, or of none, in the same pane is a child run from it.
-            if role and role == idx["instances"][other["instance"]]["role"]:
-                _end(other, "pane-reused", now)
-        elif other.get("end_reason") == "clear" and ev.get("source") == "clear":
-            if not cleared or other["ended_at"] > idx["sessions"][cleared]["ended_at"]:
-                cleared = other_id
-
-    created, earlier = False, []
-    if cleared and not writer(idx, idx["sessions"][cleared]["instance"]):
-        handle = idx["sessions"][cleared]["instance"]
-    elif not role:
-        return None
-    else:
-        before = set(idx["instances"])
-        handle, earlier = continue_or_new(idx, role, now)
-        created = handle not in before
-    idx["sessions"][sid] = {
-        "instance": handle, "harness": ev.get("harness"), "title": ev.get("title"),
-        "transcript_path": ev.get("transcript_path"), "source": ev.get("source"),
-        "started_at": now, "placement": place,
+    source, pid = ev.get("source"), ev.get("pid")
+    session = {
+        "instance": None, "role": role or None, "harness": ev.get("harness"), "title": ev.get("title"),
+        "transcript_path": ev.get("transcript_path"), "source": source,
+        "started_at": now, "placement": place, "pid": pid,
     }
-    _live(idx, idx["sessions"][sid])
-    return {"handle": handle, "session_id": sid, "created": created, "earlier": earlier}
+    result = {"handle": None, "session_id": sid, "created": False, "earlier": []}
+
+    def same_harness(other):
+        return other.get("harness") == ev.get("harness") and other.get("pid") is not None
+
+    if source == "clear" and pid is not None:
+        # The same process went on under a new id.
+        before = [o for o in idx["sessions"].values()
+                  if same_harness(o) and o["pid"] == pid and o.get("end_reason") == "clear" and o.get("instance")]
+        if before:
+            idx["sessions"][sid] = session
+            _live(idx, session)
+            _placed(idx, sid, max(before, key=lambda o: o["ended_at"])["instance"])
+            return dict(result, handle=session["instance"])
+    if source == "fork":
+        # Its parent is named only in its transcript, which isn't written yet.
+        session["pending"] = True
+    elif source != "clear":
+        parents = [other_id for other_id, o in idx["sessions"].items()
+                   if same_harness(o) and not o.get("ended_at") and o["pid"] in (ev.get("ancestors") or [])]
+        if parents:
+            session["child_of"] = parents[0]
+    if not (session.get("pending") or session.get("child_of") or role):
+        return None
+    idx["sessions"][sid] = session
+    _live(idx, session)
+    if session.get("pending") or session.get("child_of"):
+        return result
+    return _place_fresh(idx, sid, now)
+
+
+def session_linked(idx, sid, link, now=None):
+    """What a session's own record says it came from, read once it can be: `link` is
+    {"via": "fork" | "clear" | "subprocess", "session_id": the earlier session}, or None for a
+    session whose record names nothing. Places a session that is still unplaced; changes no other.
+
+    What was guessed at the start gives way to it: a session taken for a child is placed when its
+    record says it is a fork or a clear. Then the result carries `contradicts`, the guess."""
+    now = now or now_iso()
+    session = idx["sessions"].get(sid)
+    if not session or session.get("instance") or session.get("linked"):
+        return None
+    via = (link or {}).get("via")
+    parent = idx["sessions"].get((link or {}).get("session_id"))
+    if via == "subprocess":
+        session.pop("pending", None)
+        session.update(child_of=link["session_id"], linked=True)
+        return None
+    if via not in ("fork", "clear"):
+        # A fork always names its parent, so a pending session keeps waiting for the record.
+        if not session.get("pending"):
+            session["linked"] = True
+        return None
+    guess = session.get("child_of")
+    session["linked"] = True
+    if parent and parent.get("instance"):
+        if via == "fork" and not parent.get("ended_at"):
+            _end(parent, "forked", now)
+        _placed(idx, sid, parent["instance"])
+        result = {"handle": parent["instance"], "session_id": sid, "created": False, "earlier": []}
+    else:
+        session.pop("child_of", None)
+        result = _place_fresh(idx, sid, now)
+    return dict(result, contradicts=guess) if guess else result
+
+
+def unplaced(idx, sid):
+    """True for a session whose own record may still place it or confirm what it is."""
+    session = idx["sessions"].get(sid)
+    return bool(session and not session.get("instance") and not session.get("linked")
+                and (session.get("pending") or session.get("child_of")))
 
 
 def session_renamed(idx, sid, title):

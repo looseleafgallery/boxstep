@@ -73,20 +73,56 @@ def cmd_hook(name):
     if all(_settled(idx, ev) for ev in events):
         return 0
     place, surface = first(mods, "placement", os.environ)
+    proc = None
+    if any(ev["event"] == "SessionStarted" and not idx["sessions"].get(ev["session_id"], {}).get("pid")
+           for ev in events):
+        proc = getattr(mod, "process", lambda env: None)(os.environ)
     with index.changing() as idx:
         for ev in events:
             if ev["event"] == "SessionStarted":
                 if ev["session_id"] not in idx["sessions"] and surface:
                     index.reconcile(idx, surface.NAME, surface.pane_ids(os.environ))
-                result = index.session_started(idx, dict(ev, placement=place))
-                if result and result["created"] and result["earlier"]:
-                    print("boxstep: this session is %s. Earlier instances with no live session: %s." % (
-                        result["handle"], ", ".join(result["earlier"])))
+                told(index.session_started(idx, dict(ev, placement=place, **(proc or {}))))
             elif ev["event"] == "SessionRenamed":
                 index.session_renamed(idx, ev["session_id"], ev.get("title"))
             elif ev["event"] == "SessionEnded":
+                link(idx, ev["session_id"], mods)
                 index.session_ended(idx, ev["session_id"], ev.get("reason"))
+            if ev["event"] != "SessionEnded":
+                told(link(idx, ev["session_id"], mods))
     return 0
+
+
+def told(result):
+    """Says what a newly placed session needs to know."""
+    if result and result["created"] and result["earlier"]:
+        print("boxstep: this session is %s. Earlier instances with no live session: %s." % (
+            result["handle"], ", ".join(result["earlier"])))
+
+
+def link(idx, sid, mods):
+    """Places a session that was waiting on its own record, when its harness can read it now."""
+    if not index.unplaced(idx, sid):
+        return None
+    session = idx["sessions"][sid]
+    mod = next((m for m in mods if getattr(m, "NAME", None) == session.get("harness")), None)
+    found = getattr(mod, "session_link", lambda path: False)(session.get("transcript_path"))
+    if found is False:
+        return None
+    result = index.session_linked(idx, sid, found)
+    if result and result.get("contradicts"):
+        note("session %s was taken at its start for a child of session %s (source %s), and its own record says %s of session %s" % (
+            sid, result["contradicts"], session.get("source"), found["via"], found["session_id"]))
+    return result
+
+
+def note(text):
+    try:
+        os.makedirs(index.STATE_DIR, exist_ok=True)
+        with open(os.path.join(index.STATE_DIR, "hook-errors.log"), "a") as log:
+            log.write("%s %s\n" % (index.now_iso(), text))
+    except OSError:
+        pass
 
 
 def _settled(idx, ev):
@@ -95,21 +131,32 @@ def _settled(idx, ev):
     if ev["event"] == "SessionEnded":
         return not session or bool(session.get("ended_at"))
     if not session:
-        return ev["event"] != "SessionStarted" or not ev.get("role")
+        return ev["event"] != "SessionStarted" or not (ev.get("role") or ev.get("source") == "fork")
+    if index.unplaced(idx, ev["session_id"]):
+        return False
     if ev["event"] == "SessionRenamed":
         return not ev.get("title") or session.get("title") == ev["title"]
-    return ev.get("source") == "prompt" and not session.get("ended_at")
+    return ev.get("source") == "prompt" and not session.get("ended_at") and bool(session.get("pid"))
 
 
 def cmd_whoami(as_json):
-    sid, _ = first(adapters(), "caller_session", os.environ)
+    mods = adapters()
+    sid, _ = first(mods, "caller_session", os.environ)
     idx = index.read()
+    if sid and index.unplaced(idx, sid):
+        with index.changing() as idx:
+            link(idx, sid, mods)
     session = idx["sessions"].get(sid) if sid else None
     if not session:
         print("boxstep: this session is not indexed" if sid else "boxstep: not run from a session",
               file=sys.stderr)
         return 1
-    handle = session["instance"]
+    handle = session.get("instance")
+    if not handle:
+        parent = session.get("child_of")
+        print("boxstep: this session was started from session %s and has no instance" % parent if parent
+              else "boxstep: this session is not placed in an instance yet", file=sys.stderr)
+        return 1
     holder = index.writer(idx, handle)
     if holder != sid and not session.get("ended_at"):
         print("boxstep: %s is held by session %s; this session may read but not write" % (handle, holder),
@@ -179,6 +226,25 @@ def cmd_agents():
                              observed=pane["status"] if pane else None, task=pane["title"] if pane else None,
                              surface=surface.NAME if pane else None, pane=pane["pane"] if pane else None,
                              place=pane["place"] if pane else None, dir=pane["dir"] if pane else None))
+    for sid, session in sorted(idx["sessions"].items()):
+        if not session.get("pending") or session.get("ended_at"):
+            continue
+        place = session.get("placement") or {}
+        pane = by_session.get(sid) or (
+            by_pane.get(place.get("pane")) if surface and place.get("surface") == surface.NAME else None)
+        if pane and pane["pane"] in shown:
+            pane = None
+        if pane:
+            shown.add(pane["pane"])
+        count, oldest = waiting(session.get("title"))
+        rows.append({
+            "handle": None, "role": session.get("role"), "state": "pending",
+            "session_id": sid, "title": session.get("title"),
+            "observed": pane["status"] if pane else None, "waiting": count, "oldest_waiting": oldest,
+            "task": pane["title"] if pane else None, "surface": surface.NAME if pane else None,
+            "pane": pane["pane"] if pane else None, "place": pane["place"] if pane else None,
+            "dir": pane["dir"] if pane else None,
+        })
     for pane in panes or []:
         if pane["pane"] in shown:
             continue

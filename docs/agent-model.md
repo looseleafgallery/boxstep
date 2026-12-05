@@ -1,6 +1,6 @@
 # Agent model
 
-Written 2026-12-01T23:09Z, updated 2026-12-05T05:10Z. The index of instances and sessions is
+Written 2026-12-01T23:09Z, updated 2026-12-05T05:39Z. The index of instances and sessions is
 built ("What is built"); threads and rulings are not. Lists are still keyed by session name; see
 "What this replaces".
 
@@ -45,6 +45,10 @@ architect relayed them; the answers were read from that session's record.
   recommended: continue the one idle instance that has open threads; if none has any, the lowest
   handle; if two or more have, start a new instance and tell the session which exist. This
   replaces #5's "only when exactly one" clause.
+- **#14.** Question: "when Claude Code moves a running session to a new id (a fork, such as sending
+  it to the background), is the new session the same instance?"
+  Answer (05:26:43Z): "14: same". Linked by `derived-from` in the new transcript, never by pane
+  alone. The old session ends with reason `forked`.
 
 ## The model
 
@@ -68,8 +72,14 @@ boxstep knows a role only as a name. It holds no list of roles and no rule about
   earlier instance free, it is a new instance too.
 - An ended session that comes back is live again in its own instance. When another session holds
   the instance by then, the one that came back is contended until that one ends.
-- After `/clear`, the new session joins the instance of the session that just ended with reason
-  `clear` in the same pane. With no pane to match on, the fresh-start rule applies.
+- After `/clear`, the new session joins the instance of the session that ended with reason `clear`
+  in the same process. With no process to match on, the fresh-start rule applies.
+- A forked session is pending, in no instance, until its own record names the session it came
+  from. Then it joins that session's instance as its writer, and that session ends with reason
+  `forked`. It is placed by its first `boxstep` command, else its next prompt or its end.
+- A session started under a live session's process is that session's child and is never placed.
+- What is guessed at a session's start gives way to its own record whenever that appears: a session
+  taken for a child is placed when its record says it is a fork or a clear, and that is logged once.
 - A session with no role is not indexed. Its role is its agent type, else its title.
 - An instance with open asks and no live session stays visible, as an orphan.
 - The caller is resolved from the harness session id in the environment, so a producer never
@@ -122,23 +132,26 @@ Where the build departs from the architect's brief of 2026-12-05, and why.
   stay unindexed until it restarts. Agreed by the architect. Two such sessions of one role become
   `<role>` and `<role>.2` in the order their events arrive; which of them the existing list of
   that name belongs to is for the step that imports lists.
-- **A start in a pane ends another live session indexed in that pane when both have the same
-  role** (reason `pane-reused`), as well as the surface check the brief names. A killed session
-  leaves no event. A session of another role or of none is taken for a child run from the pane and
-  ends nothing; a child of the same role is still mistaken for a replacement.
+- **Nothing is decided by pane any more** (2026-12-05, with #14). Step 1 ended a session when
+  another of its role started in its pane, and matched `/clear` by pane. Both are gone: `/clear`
+  is matched by process, a fork by its record, a child by its process ancestry. A pane only ends a
+  session by no longer existing in herdr's list of all panes. The session id herdr reports for a
+  pane is not used: after a fork herdr went on reporting the old id. So `boxstep agents` matches a
+  pane to a live session by its id, else by the pane the session started in.
 - **A subagent's hook input is ignored:** it carries its parent's session id.
-- **The surface ends a session only when its pane no longer exists** in herdr's list of all panes,
-  not its list of panes where it detects an agent. The session id herdr
-  reports for a pane is not used for that: on 2026-12-05 Claude Code moved a running session to a
-  new id in the same pane (a fork into a background process; the old transcript ends with
-  `continued-in`, the new one starts with `derived-from`), and herdr went on reporting the old id.
-  So a session killed in a pane that stays open counts as live until something else starts there.
-  For the same reason `boxstep agents` matches a pane to a live session by its id, else by the
-  pane the session started in.
-- **Not decided: a session that takes over a pane from a live session of its role,** as that fork
-  does. The pane's earlier session is ended and the fresh-start rule applies, so the new session
-  continues the instance only when no other instance of the role is idle. Which hook events the
-  fork fires, and with what `source`, was not measured.
+- **A session killed with SIGKILL in a pane that stays open counts as live** until the pane closes.
+  Candidate fix, not built: Claude Code lists its running sessions with their pids
+  (`claude agents --json`), which the adapter could use to tell a dead session without the pane.
+- **The fork link is read late, not at the start.** The brief had the adapter read the new
+  transcript's first record at SessionStart. Measured: the transcript doesn't exist then, nor at
+  the first prompt; the record is there by the first tool call, and is never the first line. So a
+  fork is pending until then. `/clear` writes the same record, but is matched by process at once.
+- **An explicit copy (`--resume <id> --fork-session`) is treated like a move** until the operator
+  rules otherwise (asked 2026-12-05). When the original keeps running, its next
+  event makes it contended beside the copy.
+- **A background move was not reproduced.** If it starts with source `startup` instead of `fork`,
+  it is first taken for a child of the session it replaces, then placed when its record appears.
+  `hook-errors.log` will say so, with the source.
 - **An ended session that comes back** is a resume, or a prompt from a session wrongly thought
   gone. Ruling #12 covers both.
 - **Nothing refuses a contended session's writes yet,** because step 1 has no write commands.
@@ -171,6 +184,10 @@ marked interactive, which drove one running session in a terminal.
 | Interactive: when the terminal closes under the session? | Yes, with `reason: other`. |
 | Does a hook fire at `/rename`? | No, and no UserPromptSubmit fires for the command. Headless and interactive. |
 | Does the next prompt carry the new title? | Yes. Headless: on SessionStart and UserPromptSubmit of the next run. Interactive: on the next UserPromptSubmit in the same process, same `session_id`. |
+| What does a fork fire? | `claude --resume <id> --fork-session`: SessionStart with `source: fork` for a new id; its input names no parent. No SessionEnd for the old id, which wasn't running. (2026-12-05) |
+| When can a new session's origin be read? | The new transcript gets a `derived-from` record naming the earlier session, `via` `fork`, `clear` or `subprocess` (a session run from inside another). It isn't on disk at SessionStart. Fork: there at the first tool call. `/clear`: there at the next prompt. A child: there by its first Stop. A compaction writes one naming the session itself. (2026-12-05) |
+| Does `/clear` keep the process? | Yes: `CLAUDE_PID` is the same on SessionEnd `clear` and SessionStart `clear`. (2026-12-05, interactive) |
+| Can a child be told at its start? | Not from its environment: its hooks see its own session id and pid. Its process ancestry reaches its parent session's pid. Two interactive sessions in panes had no session among their ancestors; a session moved to the background had the process it came from. (2026-12-05) |
 | Do hooks carry the agent type? | Yes, when the session was started with one: `agent_type` is on SessionStart, UserPromptSubmit and SessionEnd (measured 2026-12-05, headless, an agent given by flag). |
 | What do the subagent hooks carry? | The parent's `session_id` and `transcript_path`, an `agent_id` and `agent_type`; SubagentStop adds `agent_transcript_path`. No timestamp. A compaction produces a SubagentStop with an empty `agent_type` and no SubagentStart. |
 
@@ -186,7 +203,8 @@ What follows for the lifecycle:
 - A rename is seen only at the next prompt, so `SessionRenamed` is produced then, not at the rename.
 
 Not exercised: quitting with ctrl-d, a pane closed by the multiplexer itself (whether it hangs up
-or kills), automatic compaction, `--continue`, `--fork-session`, a session moved to the background, nested subagents, and an agent type defined in the user's own
+or kills), automatic compaction, `--continue`, a session moved to the background (which source it starts with, and whether the session it
+came from gets a SessionEnd), nested subagents, and an agent type defined in the user's own
 agents folder.
 
 ## Threads and grants
