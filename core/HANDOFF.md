@@ -1,8 +1,12 @@
 # Inbox handoff
 
-Updated 2026-12-04T23:36Z.
+Updated 2026-12-05T06:11Z.
 
 ## State
+
+- An agent's list is now its instance's threads (`core/threads.py`, `core/CARD.md`). The three
+  `--agent` forms of `herdr-inbox-ingest` call into `boxstep`; `cards.json` under `agent-<handle>`
+  is derived. The pane is unchanged except that a source name may contain a dot.
 
 - The inbox takes more than one source:
   - `herdr-inbox-ingest --source <name>` writes `~/.cache/herdr-inbox/<name>/`. Without the flag it
@@ -61,4 +65,4 @@ Updated 2026-12-04T23:36Z.
   `adapters/herdr/inbox`, whose `inbox.py` is a link to `core/inbox.py`. The pane runs fresh on
   each popup open, so a pull in the linked checkout installs it.
 
-Tests: `python3 -m unittest core/test_inbox.py adapters/claude-code/test_herdr_answers_guard.py`.
+Tests: the command in `CLAUDE.md`.

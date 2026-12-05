@@ -11,6 +11,10 @@ import sys
 import tempfile
 import unittest
 
+# Nothing a test runs may reach the real store: commands started from here inherit these.
+os.environ["XDG_STATE_HOME"] = tempfile.mkdtemp(prefix="boxstep-test-state-")
+os.environ["XDG_CACHE_HOME"] = tempfile.mkdtemp(prefix="boxstep-test-cache-")
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import index  # noqa: E402

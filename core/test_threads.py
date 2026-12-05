@@ -1,0 +1,455 @@
+"""Tests for threads: the store, the commands that change it, the import of lists written before
+it, and the list command sessions have always used.
+
+  python3 -m unittest core/test_threads.py
+"""
+import hashlib
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+
+# Nothing a test runs may reach the real store: commands started from here inherit these.
+os.environ["XDG_STATE_HOME"] = tempfile.mkdtemp(prefix="boxstep-test-state-")
+os.environ["XDG_CACHE_HOME"] = tempfile.mkdtemp(prefix="boxstep-test-cache-")
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import index  # noqa: E402
+import ingest  # noqa: E402
+import threads  # noqa: E402
+
+T0, T1 = "2026-01-02T03:04:05Z", "2026-01-02T03:05:00Z"
+
+
+def state(*events):
+    return threads.replay(list(events))
+
+
+def grow(st, *makers):
+    """Applies each maker to the state so far; returns every event."""
+    events = []
+    for make in makers:
+        made = make(threads.replay(st + events))
+        events += made if isinstance(made, list) else [made]
+    return events
+
+
+class StoreIsolation(unittest.TestCase):
+    def test_the_suite_never_points_at_the_real_store(self):
+        home = os.path.expanduser("~")
+        for path in (index.STATE_DIR, ingest.CACHE_DIR):
+            self.assertFalse(path.startswith(os.path.join(home, ".local")) or path.startswith(os.path.join(home, ".cache")), path)
+        self.assertIn("boxstep-test-state-", index.STATE_DIR)
+
+
+class Events(unittest.TestCase):
+    def test_propose_takes_the_next_number_and_keeps_the_card_as_given(self):
+        ev = threads.propose(threads.empty(), {"question": "Ship it?", "odd": {"x": 1}}, T0, "s1")
+        st = threads.replay([ev])
+        self.assertEqual(ev["thread"], "1")
+        self.assertEqual(threads.open_cards(st), [{"id": "1", "question": "Ship it?", "odd": {"x": 1},
+                                                   "created_at": T0, "status": "open"}])
+        self.assertEqual(threads.next_number(st), 2)
+        self.assertEqual(threads.item_hash(st, "1"), hashlib.sha256(b"ship it?").hexdigest())
+
+    def test_an_item_needs_a_headline(self):
+        for card in ({}, {"question": "  "}, "x", {"context": "only"}):
+            with self.assertRaises(threads.Refused):
+                threads.propose(threads.empty(), card, T0)
+
+    def test_a_revision_is_a_new_version_and_the_first_hash_stays(self):
+        events = grow([], lambda st: threads.propose(st, {"question": "a?"}, T0),
+                      lambda st: threads.revise(st, "1", {"question": "b?"}, T1))
+        st = threads.replay(events)
+        thread = st["threads"]["1"]
+        self.assertEqual([v["card"]["question"] for v in thread["versions"]], ["a?", "b?"])
+        self.assertEqual(threads.open_cards(st)[0]["created_at"], T0)
+        self.assertEqual(threads.item_hash(st, "1"), hashlib.sha256(b"a?").hexdigest())
+        self.assertEqual(threads.item_hash(st, "1", "2"), hashlib.sha256(b"b?").hexdigest())
+        self.assertIsNone(threads.item_hash(st, "1", "3"))
+        with self.assertRaisesRegex(threads.Refused, "already that"):
+            threads.revise(st, "1", {"question": "b?"}, T1)
+
+    def test_a_ruled_thread_is_not_revised_and_its_ruling_keeps_its_version(self):
+        events = grow([], lambda st: threads.propose(st, {"question": "a?"}, T0))
+        events.append({"event": "ThreadRuled", "thread": "1", "at": T1, "version": 1, "choice": "go", "said": "go 1"})
+        st = threads.replay(events)
+        self.assertEqual((st["threads"]["1"]["state"], st["threads"]["1"]["ruling"]["version"]), ("decided", 1))
+        with self.assertRaisesRegex(threads.Refused, "already decided: propose the change as a new item, #2"):
+            threads.revise(st, "1", {"question": "b?"}, T1)
+        self.assertEqual(len(threads.open_cards(st)), 1)  # decided is still open on the list
+        self.assertEqual(threads.waiting(st), (0, None))  # and no longer waits on the operator
+
+    def test_outcome_and_drop_close_and_a_closed_thread_takes_nothing_more(self):
+        events = grow([], lambda st: threads.propose(st, {"question": "a?"}, T0),
+                      lambda st: threads.propose(st, {"action": "push"}, T0),
+                      lambda st: threads.add_context(st, "1", " more ", T1),
+                      lambda st: threads.record_outcome(st, "1", "did it", T1),
+                      lambda st: threads.drop(st, "2", T1, reason="not needed"))
+        st = threads.replay(events)
+        one, two = st["threads"]["1"], st["threads"]["2"]
+        self.assertEqual((one["state"], one["outcome"], one["context"][0]["text"]), ("done", "did it", "more"))
+        self.assertEqual((two["state"], two["dropped_by"]), ("dropped", "agent"))
+        self.assertEqual(threads.open_cards(st), [])
+        for change in (lambda: threads.add_context(st, "1", "x", T1), lambda: threads.drop(st, "2", T1),
+                       lambda: threads.record_outcome(st, "1", "x", T1), lambda: threads.revise(st, "2", {"action": "y"}, T1)):
+            with self.assertRaisesRegex(threads.Refused, "is closed"):
+                change()
+        with self.assertRaisesRegex(threads.Refused, "no #9; the next free number is #3"):
+            threads.drop(st, "9", T1)
+
+    def test_a_blocked_thread_is_open_and_not_counted_as_waiting(self):
+        events = grow([], lambda st: threads.propose(st, {"question": "a?"}, T0),
+                      lambda st: threads.propose(st, {"question": "b?", "waits_on": "outward #4"}, T1),
+                      lambda st: threads.propose(st, {"question": "c?"}, T1),
+                      lambda st: threads.block(st, "1", "dev#3", T1))
+        st = threads.replay(events)
+        self.assertEqual(threads.open_cards(st)[0]["waits_on"], "dev#3")
+        self.assertEqual(threads.waiting(st), (1, T1))
+        st = threads.replay(events + [threads.unblock(st, "1", T1)])
+        self.assertNotIn("waits_on", threads.open_cards(st)[0])
+        self.assertEqual(threads.waiting(st), (2, T0))
+        with self.assertRaisesRegex(threads.Refused, "not blocked"):
+            threads.unblock(st, "1", T1)
+
+    def test_i3_a_number_is_never_reused_across_import_drop_and_revision(self):
+        legacy = {"high_water": 7, "item_hashes": {"2": "h2", "9": "h9"},
+                  "cards": [{"id": "5", "question": "five?"}, {"id": "8", "question": "eight?"}]}
+        events = threads.from_legacy("dev", legacy, T0)
+        st = threads.replay(events)
+        self.assertEqual(threads.next_number(st), 10)  # above the high water, every card and every hash
+        events += grow(events, lambda st: threads.drop(st, "5", T1), lambda st: threads.revise(st, "8", {"question": "8?"}, T1),
+                       lambda st: threads.propose(st, {"question": "new?"}, T1))
+        st = threads.replay(events)
+        self.assertEqual(events[-1]["thread"], "10")
+        for used in ("2", "5", "8", "9", "10"):
+            with self.assertRaisesRegex(threads.Refused, "already used|changed while open"):
+                threads.from_list(st, threads.open_cards(st) + [{"id": used, "question": "again?"}], T1)
+
+    def test_a_shown_card_closed_over_a_day_ago_is_left_out(self):
+        events = grow([], lambda st: threads.propose(st, {"question": "a?"}, T0), lambda st: threads.drop(st, "1", T1))
+        st = threads.replay(events)
+        closed = ingest.parse_time(T1)
+        self.assertEqual([c["closed_seen_at"] for c in threads.shown_cards(st, closed + 3600)], [T1])
+        self.assertEqual(threads.shown_cards(st, closed + 25 * 3600), [])
+
+
+class WholeList(unittest.TestCase):
+    def test_a_new_number_is_proposed_and_an_omitted_one_is_done_closed_by_list(self):
+        one, two = {"id": "1", "question": "a?"}, {"id": "2", "kind": "go", "action": "push"}
+        events = threads.from_list(threads.empty(), [one, two], T0, "s1")
+        st = threads.replay(events)
+        self.assertEqual(threads.open_cards(st), [one, two])
+        self.assertEqual(threads.from_list(st, [one, two], T1), [])  # the same list changes nothing
+        more = threads.from_list(st, [two], T1, "s1")
+        self.assertEqual([(e["event"], e["thread"], e.get("text")) for e in more], [("OutcomeRecorded", "1", "closed by list")])
+        thread = threads.replay(events + more)["threads"]["1"]
+        self.assertEqual((thread["state"], thread["ruling"], thread["dropped_by"]), ("done", None, None))
+
+    def test_changed_content_under_an_open_number_is_refused(self):
+        st = threads.replay(threads.from_list(threads.empty(), [{"id": "1", "question": "a?"}], T0))
+        with self.assertRaisesRegex(threads.Refused, "#1 changed while open: close it and give the new content #2"):
+            threads.from_list(st, [{"id": "1", "question": "b?"}], T1)
+
+
+class Legacy(unittest.TestCase):
+    DOC = {"written_at": T0, "writer": "agent-dev", "high_water": 6, "session_id": "old",
+           "item_hashes": {"1": "h1", "4": "h4", "6": "h6"},
+           "cards": [{"id": "6", "kind": "go", "action": "push", "created_at": T0, "status": "open", "extra": [1]},
+                     {"id": "4", "question": "four?", "closed_seen_at": T1},
+                     {"id": "3", "question": "three?", "status": "answered"},
+                     {"id": "slug", "question": "not a number"}]}
+
+    def test_open_items_numbering_and_every_hash_survive(self):
+        st = threads.replay(threads.from_legacy("dev", self.DOC, T1))
+        self.assertEqual(threads.open_cards(st), [self.DOC["cards"][0]])
+        self.assertEqual(threads.next_number(st), 7)
+        self.assertEqual(threads.flat_hashes(st), {"1": "h1", "4": "h4", "6": "h6"})  # the list's own, not recomputed
+        self.assertEqual(st["imported_from"], ["dev"])
+
+    def test_an_item_closed_before_the_import_is_dropped_by_the_import(self):
+        st = threads.replay(threads.from_legacy("dev", self.DOC, T1))
+        four = st["threads"]["4"]
+        self.assertEqual((four["state"], four["dropped_by"], four["closed_at"], four["outcome"]), ("dropped", "import", T1, None))
+        self.assertNotIn("3", st["threads"])  # closed with no stamp: only its number is kept
+        self.assertEqual([c["id"] for c in threads.shown_cards(st, ingest.parse_time(T1) + 60)], ["6", "4"])
+
+
+class Log(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = self.tmp.name
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_events_round_trip_through_the_log(self):
+        events = grow([], lambda st: threads.propose(st, {"question": "a?"}, T0), lambda st: threads.drop(st, "1", T1))
+        threads.append("dev.2", events[:1], self.dir)
+        threads.append("dev.2", events[1:], self.dir)
+        self.assertEqual(threads.load("dev.2", self.dir), events)
+        self.assertEqual(threads.load("other", self.dir), [])
+        self.assertTrue(threads.exists("dev.2", self.dir))
+
+    def test_a_last_line_cut_short_by_a_crash_is_ignored_then_removed_and_logged_once(self):
+        ev = threads.propose(threads.empty(), {"question": "a?"}, T0)
+        threads.append("dev", [ev], self.dir)
+        path = os.path.join(threads.folder("dev", self.dir), "events.jsonl")
+        with open(path, "a") as f:
+            f.write('{"event": "ThreadProposed", "thr')
+        self.assertEqual(threads.load("dev", self.dir), [ev])
+        more = threads.propose(threads.state_of("dev", self.dir), {"question": "b?"}, T1)
+        threads.append("dev", [more], self.dir)
+        threads.append("dev", [threads.drop(threads.state_of("dev", self.dir), "2", T1)], self.dir)
+        self.assertEqual([e["event"] for e in threads.load("dev", self.dir)], ["ThreadProposed", "ThreadProposed", "ThreadDropped"])
+        with open(os.path.join(self.dir, "hook-errors.log")) as f:
+            self.assertEqual(f.read().count("unfinished event"), 1)
+
+    def test_a_broken_line_in_the_middle_is_an_error_not_skipped(self):
+        threads.append("dev", [threads.propose(threads.empty(), {"question": "a?"}, T0)], self.dir)
+        path = os.path.join(threads.folder("dev", self.dir), "events.jsonl")
+        with open(path, "a") as f:
+            f.write("not json\n{}\n")
+        with self.assertRaises(ValueError):
+            threads.load("dev", self.dir)
+
+    def test_a_handle_is_one_folder_name(self):
+        for bad in ("..x", "../x", "a/b", "", ".hidden", "A", "x" * 40):
+            with self.assertRaises(ValueError):
+                threads.folder(bad, self.dir)
+        self.assertTrue(threads.folder("dev.2", self.dir).endswith("/threads/dev.2"))
+
+
+class Commands(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.env = {"HOME": self.tmp.name, "PATH": "/usr/bin:/bin",
+                    "XDG_STATE_HOME": os.path.join(self.tmp.name, "state"),
+                    "XDG_CACHE_HOME": os.path.join(self.tmp.name, "cache"),
+                    "XDG_CONFIG_HOME": os.path.join(self.tmp.name, "config")}
+        self.lists = os.path.join(self.tmp.name, "cache", "herdr-inbox")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def run_(self, script, *args, stdin=None, session=None):
+        env = dict(self.env, **({"CLAUDE_CODE_SESSION_ID": session} if session else {}))
+        return subprocess.run([sys.executable, os.path.join(HERE, script), *args], input=stdin,
+                              capture_output=True, text=True, env=env)
+
+    def boxstep(self, *args, **kw):
+        return self.run_("boxstep.py", *args, **kw)
+
+    def ingest(self, *args, **kw):
+        return self.run_("ingest.py", *args, **kw)
+
+    def start(self, sid, role="dev", **more):
+        res = self.boxstep("hook", "claude-code", stdin=json.dumps(dict(
+            {"hook_event_name": "SessionStart", "session_id": sid, "source": "startup", "agent_type": role}, **more)))
+        self.assertEqual(res.returncode, 0, res.stderr)
+
+    def legacy(self, name, doc):
+        os.makedirs(os.path.join(self.lists, "agent-" + name), exist_ok=True)
+        with open(os.path.join(self.lists, "agent-" + name, "cards.json"), "w") as f:
+            json.dump(doc, f)
+
+    def view(self, name):
+        with open(os.path.join(self.lists, "agent-" + name, "cards.json")) as f:
+            return json.load(f)
+
+    def events(self, handle):
+        return threads.load(handle, os.path.join(self.env["XDG_STATE_HOME"], "boxstep"))
+
+    def all_threads(self):
+        return {i["handle"]: i for i in json.loads(self.boxstep("threads", "--json").stdout)["instances"]}
+
+    # ── a session's own commands ──
+
+    def test_a_session_proposes_revises_and_closes_without_naming_itself(self):
+        self.start("s1")
+        res = self.boxstep("propose", stdin='{"question": "Ship it?", "options": [{"key": "a"}]}', session="s1")
+        self.assertEqual((res.returncode, res.stdout), (0, "dev #1\n"), res.stderr)
+        self.assertEqual(self.boxstep("propose", stdin='{"kind": "go", "action": "push"}', session="s1").stdout, "dev #2\n")
+        self.assertEqual(self.boxstep("propose", "--thread", "1", stdin='{"question": "Ship it now?"}', session="s1").returncode, 0)
+        self.assertEqual(self.boxstep("context", "1", stdin="the tests pass", session="s1").returncode, 0)
+        self.assertEqual(self.boxstep("blocked", "2", "--by", "1", session="s1").returncode, 0)
+        listed = json.loads(self.boxstep("list", "--json", session="s1").stdout)
+        self.assertEqual((listed["handle"], listed["next"]), ("dev", 3))
+        self.assertEqual([(c["id"], c.get("question") or c.get("action"), c.get("waits_on")) for c in listed["open"]],
+                         [("1", "Ship it now?", None), ("2", "push", "1")])
+        self.assertEqual(self.boxstep("blocked", "2", "--clear", session="s1").returncode, 0)
+        self.assertEqual(self.boxstep("outcome", "2", stdin="pushed", session="s1").returncode, 0)
+        self.assertEqual(self.boxstep("drop", "1", stdin="no longer needed", session="s1").returncode, 0)
+        shown = json.loads(self.boxstep("show", "1", session="s1").stdout)
+        self.assertEqual((shown["state"], shown["dropped_by"], len(shown["versions"]), shown["context"][0]["text"]),
+                         ("dropped", "agent", 2, "the tests pass"))
+        self.assertEqual(json.loads(self.boxstep("list", "--json", session="s1").stdout)["open"], [])
+        self.assertEqual({e["by"] for e in self.events("dev") if e["event"] == "ThreadProposed"}, {"s1"})
+        self.assertEqual(self.boxstep("show", "9", session="s1").returncode, 1)
+
+    def test_what_the_rules_refuse_exits_3_and_writes_nothing(self):
+        self.start("s1")
+        self.boxstep("propose", stdin='{"question": "a?"}', session="s1")
+        before = self.events("dev")
+        for args, stdin, why in ((("propose",), '{"context": "no headline"}', "needs a `question` or an `action`"),
+                                 (("outcome", "1"), "", "an outcome needs text"),
+                                 (("drop", "7"), "", "there is no #7; the next free number is #2"),
+                                 (("blocked", "1", "--clear"), None, "not blocked")):
+            res = self.boxstep(*args, stdin=stdin, session="s1")
+            self.assertEqual(res.returncode, 3, args)
+            self.assertIn("refused, nothing written: ", res.stderr)
+            self.assertIn(why, res.stderr)
+        self.assertEqual(self.events("dev"), before)
+        self.assertEqual(self.boxstep("propose", stdin="not json", session="s1").returncode, 2)
+        for args in (("propose", "--thread", "x"), ("drop",), ("blocked", "1"), ("list",)):
+            self.assertEqual(self.boxstep(*args, stdin="", session="s1").returncode, 2, args)
+
+    def test_12_every_write_from_a_contended_session_is_refused_naming_the_writer(self):
+        self.start("s1")
+        self.boxstep("propose", stdin='{"question": "a?"}', session="s1")
+        self.boxstep("hook", "claude-code", stdin=json.dumps({"hook_event_name": "SessionEnd", "session_id": "s1", "reason": "other"}))
+        self.start("s2")
+        self.start("s1", source="resume")  # comes back while s2 holds the instance
+        before = self.events("dev")
+        writes = [(self.boxstep, ("propose",), '{"question": "b?"}'), (self.boxstep, ("propose", "--thread", "1"), '{"question": "c?"}'),
+                  (self.boxstep, ("context", "1"), "x"), (self.boxstep, ("outcome", "1"), "x"), (self.boxstep, ("drop", "1"), ""),
+                  (self.boxstep, ("blocked", "1", "--by", "2"), None), (self.boxstep, ("blocked", "1", "--clear"), None),
+                  (self.ingest, ("--agent", "dev", "--stdin"), "[]")]
+        for run, args, stdin in writes:
+            res = run(*args, stdin=stdin, session="s1")
+            self.assertEqual(res.returncode, 3, args)
+            self.assertIn("dev is held by session s2", res.stderr)
+        self.assertEqual(self.events("dev"), before)
+        self.assertEqual(len(json.loads(self.boxstep("list", "--json", session="s1").stdout)["open"]), 1)  # it may read
+        self.assertEqual(self.boxstep("drop", "1", stdin="", session="s2").returncode, 0)
+
+    def test_a_caller_with_no_instance_cannot_use_the_thread_commands(self):
+        res = self.boxstep("propose", stdin='{"question": "a?"}')
+        self.assertEqual(res.returncode, 3)
+        self.assertIn("not a session boxstep has indexed", res.stderr)
+        self.start("s1")
+        self.start("f", source="fork", transcript_path=os.path.join(self.tmp.name, "f.jsonl"))
+        res = self.boxstep("propose", stdin='{"question": "a?"}', session="f")
+        self.assertEqual(res.returncode, 3)
+        self.assertIn("has not been placed in an instance yet", res.stderr)
+        res = self.ingest("--agent", "dev", "--stdin", stdin="[]", session="f")
+        self.assertEqual(res.returncode, 3)
+        self.assertIn("has not been placed in an instance yet", res.stderr)
+        self.assertEqual(self.ingest("--agent", "dev", "--list", session="f").returncode, 0)  # it may read by name
+
+    def test_i4_no_session_event_changes_a_thread(self):
+        self.start("s1", transcript_path=os.path.join(self.tmp.name, "s1.jsonl"))
+        self.boxstep("propose", stdin='{"question": "a?"}', session="s1")
+        before = self.events("dev")
+        hook = lambda **p: self.boxstep("hook", "claude-code", stdin=json.dumps(p))
+        hook(hook_event_name="UserPromptSubmit", session_id="s1", agent_type="dev", prompt="go 1")
+        hook(hook_event_name="SessionStart", session_id="s1", source="compact", agent_type="dev")
+        hook(hook_event_name="SessionEnd", session_id="s1", reason="clear")
+        hook(hook_event_name="SessionStart", session_id="s2", source="clear")
+        hook(hook_event_name="SessionEnd", session_id="s2", reason="other")
+        hook(hook_event_name="SessionStart", session_id="s2", source="resume", agent_type="dev")
+        with open(os.path.join(self.tmp.name, "f.jsonl"), "w") as f:
+            f.write(json.dumps({"type": "derived-from", "sessionId": "f", "sessions": [{"id": "s2", "via": "fork"}]}) + "\n")
+        hook(hook_event_name="SessionStart", session_id="f", source="fork", agent_type="dev",
+             transcript_path=os.path.join(self.tmp.name, "f.jsonl"))
+        hook(hook_event_name="SessionEnd", session_id="f", reason="other")
+        self.assertEqual(self.events("dev"), before)
+        self.assertEqual(sorted(self.all_threads()), ["dev", "dev.2"])
+        self.assertEqual(self.events("dev.2"), [])  # a copy starts with no threads
+
+    # ── the list command, as sessions use it today ──
+
+    def test_an_indexed_session_reads_and_writes_its_own_instance_whatever_name_it_gives(self):
+        self.start("s1")
+        self.start("s2")  # a second instance of the role: dev.2
+        one = {"id": "1", "question": "a?"}
+        res = self.ingest("--agent", "dev", "--stdin", stdin=json.dumps([one]), session="s2")
+        self.assertEqual((res.returncode, res.stdout), (0, "herdr-inbox agent-dev.2: cached 1 open, 0 closed in the last 24h, next free #2\n"), res.stderr)
+        self.assertEqual(json.loads(self.ingest("--agent", "dev", "--list", session="s2").stdout), [one])
+        self.assertEqual(json.loads(self.ingest("--agent", "dev", "--list", session="s1").stdout), [])
+        self.assertEqual(self.view("dev.2")["cards"], [one])
+        self.assertEqual((self.view("dev.2")["writer"], self.view("dev.2")["session_id"]), ("boxstep", "s2"))
+        self.assertEqual(self.boxstep("item-hash", "dev.2", "1").stdout.strip(), hashlib.sha256(b"a?").hexdigest())
+        self.assertEqual(self.boxstep("item-hash", "dev", "1").returncode, 1)
+        rows = {r["handle"]: r for r in json.loads(self.boxstep("agents", "--json").stdout)["agents"]}
+        self.assertEqual((rows["dev"]["waiting"], rows["dev.2"]["waiting"]), (0, 1))
+
+    def test_a_script_with_no_session_writes_the_instance_named(self):
+        res = self.ingest("--agent", "dotfiles", "--stdin", stdin='[{"id": "1", "question": "a?"}]')
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual(self.all_threads()["dotfiles"]["role"], "dotfiles")
+        self.assertEqual(self.ingest("--agent", "dotfiles", "--stdin", stdin='[{"id": "1", "question": "b?"}]').returncode, 3)
+
+    def test_adopt_from_an_indexed_session_does_nothing_and_succeeds(self):
+        self.start("s1")
+        self.boxstep("propose", stdin='{"question": "a?"}', session="s1")
+        self.legacy("old", {"cards": [{"id": "1", "question": "old?"}], "high_water": 1})
+        res = self.ingest("--agent", "newname", "--adopt", "old", session="s1")
+        self.assertEqual((res.returncode, res.stdout), (0, "a renamed session keeps its instance and its list; nothing to do\n"))
+        self.assertEqual([c["question"] for c in json.loads(self.ingest("--agent", "newname", "--list", session="s1").stdout)], ["a?"])
+        self.assertFalse(os.path.exists(os.path.join(self.lists, "agent-old", "retired.json")))
+
+    def test_source_names_with_a_dot_are_one_folder_and_the_rest_stay_refused(self):
+        for name in ("agent-dev.2", "dev.2", "a.b.c"):
+            self.assertTrue(ingest.SOURCE.fullmatch(name), name)
+        for name in ("..x", "agent-../x", "a/b", ".x", "agent-x/..", ""):
+            self.assertFalse(ingest.SOURCE.fullmatch(name), name)
+        for name in ("..x", "a/b", "dev.2"):  # a session's name is never a handle with a dot
+            self.assertEqual(self.ingest("--agent", name, "--list").returncode, 2, name)
+        self.assertEqual(self.boxstep("item-hash", "../x", "1").returncode, 2)
+
+    # ── the import ──
+
+    DOC = {"written_at": T0, "writer": "agent-dev", "high_water": 6, "session_id": "old",
+           "item_hashes": {"1": "h1", "4": "h4", "6": hashlib.sha256(b"push").hexdigest()},
+           "cards": [{"id": "6", "kind": "go", "action": "push", "created_at": T0, "status": "open", "answer_with": "go 6"},
+                     {"id": "4", "question": "four?", "closed_seen_at": "2026-01-01T00:00:00Z"}]}
+
+    def test_the_first_command_imports_every_list_and_a_second_changes_nothing(self):
+        self.legacy("dev", self.DOC)
+        self.legacy("dotfiles", {"cards": [{"id": "2", "question": "b?"}], "high_water": 3, "item_hashes": {"2": "x"}})
+        before = self.ingest("--agent", "dev", "--list")
+        self.assertEqual(json.loads(before.stdout), [self.DOC["cards"][0]])  # today's output for the same cards
+        self.assertIn("open 1, next free #7", before.stderr)
+        everything = self.all_threads()
+        self.assertEqual(sorted(everything), ["dev", "dotfiles"])
+        self.assertEqual((everything["dotfiles"]["role"], everything["dotfiles"]["next"]), ("dotfiles", 4))
+        self.assertEqual(self.boxstep("item-hash", "dev", "1").stdout.strip(), "h1")
+        self.assertEqual(self.boxstep("item-hash", "dotfiles", "2").stdout.strip(), "x")
+        logs = (self.events("dev"), self.events("dotfiles"))
+        self.assertEqual([e["event"] for e in logs[0]], ["ListImported", "ThreadImported", "ThreadImported"])
+        for _ in range(2):
+            self.boxstep("agents", "--json")
+            self.ingest("--agent", "dev", "--list")
+        self.assertEqual((self.events("dev"), self.events("dotfiles")), logs)
+        self.assertEqual((self.view("dev")["writer"], self.view("dev")["session_id"], self.view("dev")["high_water"]), ("boxstep", "old", 6))
+        self.assertEqual(self.view("dev")["item_hashes"], self.DOC["item_hashes"])
+
+    def test_an_imported_list_goes_on_under_its_numbers(self):
+        self.legacy("dev", self.DOC)
+        self.start("s1")  # a fresh session continues the instance the import made
+        self.assertEqual(self.boxstep("whoami", session="s1").stdout, "dev\n")
+        self.assertEqual(self.boxstep("propose", stdin='{"question": "next?"}', session="s1").stdout, "dev #7\n")
+        res = self.ingest("--agent", "dev", "--stdin", stdin=json.dumps([{"id": "5", "question": "reuse?"}]), session="s1")
+        self.assertEqual(res.returncode, 3)
+        self.assertIn("#5 was already used: new items take #8 or above", res.stderr)
+
+    def test_a_view_boxstep_derived_is_never_imported_back(self):
+        self.ingest("--agent", "dotfiles", "--stdin", stdin='[{"id": "1", "question": "a?"}]')
+        store = os.path.join(self.env["XDG_STATE_HOME"], "boxstep", "threads", "dotfiles", "events.jsonl")
+        os.unlink(store)  # the store is lost; its derived view is still in the cache
+        self.assertEqual(json.loads(self.ingest("--agent", "dotfiles", "--list").stdout), [])
+        self.assertFalse(os.path.exists(store))
+
+    def test_a_list_whose_instance_already_exists_imports_into_it(self):
+        self.start("s1")
+        self.legacy("dev", self.DOC)
+        self.assertEqual(self.boxstep("propose", stdin='{"question": "next?"}', session="s1").stdout, "dev #7\n")
+        self.assertEqual(sorted(self.all_threads()), ["dev"])
+
+
+if __name__ == "__main__":
+    unittest.main()

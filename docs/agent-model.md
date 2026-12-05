@@ -1,6 +1,6 @@
 # Agent model
 
-Written 2026-12-01T23:09Z, updated 2026-12-05T05:50Z. The index of instances and sessions is
+Written 2026-12-01T23:09Z, updated 2026-12-05T06:11Z. The index of instances and sessions is
 built ("What is built"); threads and rulings are not. Lists are still keyed by session name; see
 "What this replaces".
 
@@ -119,7 +119,7 @@ item #6, were withdrawn by the architect unadopted.
 
 ## What is built
 
-Step 1 of four: the index, and nothing about threads.
+Steps 1 and 2 of four: the index, and threads without rulings.
 
 - `core/index.py`: the index, one file under `$XDG_STATE_HOME/boxstep`, changed under a lock. The
   events `SessionStarted`, `SessionRenamed` and `SessionEnded` are its functions.
@@ -127,11 +127,17 @@ Step 1 of four: the index, and nothing about threads.
 - `adapters/claude-code/adapter.py` turns Claude Code's hook input into those events.
   `adapters/herdr/adapter.py` says where a session is shown and what herdr observes of each pane.
 - The picker reads `boxstep agents --json`.
+- `core/threads.py`: each instance's threads, as an append-only log of events
+  (`threads/<handle>/events.jsonl`) replayed on every read. `boxstep propose`, `context`,
+  `outcome`, `drop`, `blocked`, `list`, `show` and `threads` change and read them.
+- `herdr-inbox-ingest --agent` reads and writes the caller's instance, and each list written
+  before threads is imported into the instance with its name, once.
+- Not built: a ruling. Nothing records one, so no thread is ever `decided` yet.
 
 The lifecycle tests are in `core/test_index.py`: a fresh start with zero, one and two orphans; two
 sessions starting together with one orphan; a resume; a resume after a takeover; a compaction;
-`/clear` with and without a pane; a killed session; a rename. Threads don't exist yet, so "has open
-threads" is always false outside the tests, and a fresh start continues the lowest idle handle.
+`/clear` with and without a pane; a killed session; a rename. The thread tests are in
+`core/test_threads.py`.
 
 ## Design changes
 
@@ -180,6 +186,20 @@ Where the build departs from the architect's brief of 2026-12-05, and why.
   comes from the surface, and this is the only place the surface is asked outside a start.
 - **`StatusChanged` is not consumed as an event:** each `boxstep agents` lists herdr's panes, the
   stand-in the brief names.
+
+- **Threads have no snapshot file** (step 2). State is the replay of the log, which is tens of
+  events; the derived `cards.json` is the only materialised view. A last line cut short by a crash
+  is ignored on read and removed, with a note in `hook-errors.log`, on the next write.
+- **One more event than the brief: `ListImported`,** once per imported list, carrying its numbering
+  and the hash of every number it had used, including closed ones.
+- **A list sent whole can't say why an item left it.** Each omitted open thread is done, "closed by
+  list", with no ruling claimed. Until rulings are observed this is true of every item the
+  operator answered.
+- **`--adopt` has no job for an indexed session:** a rename keeps the instance. It exits 0 and does
+  nothing. For a caller with no session it still moves a list, as events.
+- **Source names may contain a dot** after the first character, so `agent-dev.2` is shown.
+- **An indexed session that gives another list's name gets its own list.** `--agent <name>` no
+  longer reads someone else's list from inside a session.
 
 ## What the harness was measured to do
 
@@ -233,12 +253,12 @@ architect's summary: "1. thread model and grants sounds great".
 - A ruling is a grant, bound to one version of a proposal and delivered to the acting session on
   the operator's key press.
 
-Not built. Until it is, and until whoever sets the rules for sessions changes them, an answer
-counts only where it is typed today.
+Threads are built; rulings and grants are not. Until they are, and until whoever sets the rules
+for sessions changes them, an answer counts only where it is typed today.
 
 ## What this replaces
 
-Today a list is keyed by session name alone: `core/ingest.py` writes an agent's list to the source
-`agent-<name>`, and `--adopt` moves it by hand after a rename. Two sessions with one name therefore
-share a list and its numbering. The same holds outside this repo for whatever keeps per-session
+Before threads a list was keyed by session name alone: `core/ingest.py` wrote an agent's list to
+the source `agent-<name>`, and `--adopt` moved it by hand after a rename. Two sessions with one
+name therefore shared a list and its numbering. Now each instance has its own. The same holds outside this repo for whatever keeps per-session
 state by name.
