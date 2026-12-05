@@ -238,29 +238,45 @@ class Keys(unittest.TestCase):
         return row(None, state="terminal", pane=pane, title=title, role=None, observed=None, task=None, session_id=None,
                    place="repo / 1")
 
-    def test_terminals_are_listed_after_the_agents_and_enter_goes_to_one(self):
+    def terminals(self, *rows):
+        state = ui.State("terminals")
+        state.loaded({"agents": [row("dev", pane="w1:p2")], "terminals": list(rows), "surface": "herdr"}, NOW)
+        return state
+
+    def test_terminals_are_a_list_of_their_own_and_enter_goes_to_one(self):
+        state = self.terminals(self.terminal(), self.terminal("w4:p1", "nvim"))
+        self.assertEqual([cells for _, cells in state.visible(NOW)], [["repo", "-", "repo / 1"], ["repo", "nvim", "repo / 1"]])
+        self.assertEqual(ui.screen(state, NOW, 100, 10)[0][0], ":terminals  2")
+        result = keys(state, "G", "ENTER")
+        self.assertEqual((result[0], result[1]["pane"]), ("focus", "w4:p1"))
+        self.assertEqual(keys(state, "l")[0], "read")
+        keys(state, "/", *"nvim", "ENTER")
+        self.assertEqual([r["pane"] for r, _ in state.visible(NOW)], ["w4:p1"])
+
+    def test_the_agents_list_holds_no_terminals(self):
         state = ui.State()
         state.loaded({"agents": [row("dev", pane="w1:p2")], "terminals": [self.terminal()], "surface": "herdr"}, NOW)
-        self.assertEqual([cells for _, cells in state.visible(NOW)][1], ["repo", "-", "terminal", "-", "-", "-", "-", "repo / 1"])
-        result = keys(state, "G", "ENTER")
-        self.assertEqual((result[0], result[1]["pane"]), ("focus", "w3:p1"))
-        self.assertEqual(keys(state, "l")[0], "read")
-        keys(state, "/", "t", "e", "r", "m", "ENTER")
-        self.assertEqual([r["pane"] for r, _ in state.visible(NOW)], ["w3:p1"])  # the filter finds terminals by their state
+        self.assertEqual([r["pane"] for r, _ in state.visible(NOW)], ["w1:p2"])
 
     def test_two_terminals_with_one_title_are_two_rows(self):
-        state = ui.State()
-        state.loaded({"agents": [], "terminals": [self.terminal("w3:p1"), self.terminal("w4:p1")], "surface": "herdr"}, NOW)
+        state = self.terminals(self.terminal("w3:p1"), self.terminal("w4:p1"))
         keys(state, "j")
         self.assertEqual(keys(state, "ENTER")[1]["pane"], "w4:p1")
 
-    def test_n_asks_for_a_new_terminal_from_the_agents_list_only(self):
-        self.assertEqual(keys(self.three(), "n"), ("new",))
-        self.assertEqual(keys(loaded(), "n"), ("new",))  # with nothing listed too
+    def test_n_asks_for_a_new_terminal_from_the_terminals_list_only(self):
+        self.assertEqual(keys(self.terminals(self.terminal()), "n"), ("new",))
+        self.assertEqual(keys(self.terminals(), "n"), ("new",))  # with nothing listed too
+        self.assertIn("no terminals; n opens one", " ".join(t for t, _ in ui.screen(self.terminals(), NOW, 80, 8)))
+        self.assertIsNone(keys(self.three(), "n"))
         self.assertIsNone(keys(threads(trow("dev", 3)), "n"))
-        state = self.three()
+        state = self.terminals(self.terminal())
         keys(state, "/", "n")
         self.assertEqual(state.filter, "n")  # typed into a filter, it is a letter
+
+    def test_a_terminals_screen_is_titled_as_one(self):
+        state = self.terminals(self.terminal())
+        ui.show_screen(state, state.rows[0], "a prompt")
+        self.assertEqual(ui.screen(state, NOW, 100, 10)[0][0], ":terminals  repo  its recent screen")
 
     def test_d_asks_before_closing_an_agents_pane_and_only_y_closes_it(self):
         state = self.three()
@@ -275,11 +291,11 @@ class Keys(unittest.TestCase):
             self.assertEqual((state.confirm, state.message), (None, "cancelled: nothing closed"))
 
     def test_d_on_a_terminal_names_it_and_a_row_with_no_pane_is_left_alone(self):
-        state = ui.State()
-        state.loaded({"agents": [row("dev.2", pane=None)], "terminals": [self.terminal()], "surface": "herdr"}, NOW)
+        state = loaded(row("dev.2", pane=None))
         self.assertIsNone(keys(state, "d"))
         self.assertEqual((state.confirm, state.message), (None, "dev.2 has no pane to close (live)"))
-        keys(state, "j", "d")
+        state = self.terminals(self.terminal())
+        keys(state, "d")
         self.assertEqual(state.confirm[0], "close the terminal repo? y to confirm, any other key cancels")
         self.assertEqual(keys(state, "y")[1]["pane"], "w3:p1")
 
@@ -372,10 +388,13 @@ class Keys(unittest.TestCase):
         self.assertEqual(state.selected, ("dev", "2"))
         self.assertEqual(keys(state, ":", "a", "ENTER"), "reload")
         self.assertEqual((state.kind, self.selected(state)), ("agents", "dev"))
-        keys(state, ":", "t", "ENTER")
+        keys(state, ":", "t", "ENTER")  # threads, as before terminals was a kind
         self.assertEqual(state.selected, ("dev", "2"))
+        self.assertEqual(keys(state, ":", *"te", "ENTER"), "reload")
+        self.assertEqual(state.kind, "terminals")
+        keys(state, ":", "t", "ENTER")
         keys(state, ":", *"pods", "ENTER")
-        self.assertEqual(state.message, "no kind called pods; there is: agents, threads")
+        self.assertEqual(state.message, "no kind called pods; there is: agents, threads, terminals")
         self.assertEqual(keys(state, ":", "q", "ENTER"), "quit")
 
     def test_l_asks_for_the_selected_agents_screen_and_it_opens_at_its_end(self):
@@ -789,7 +808,7 @@ class Threads(unittest.TestCase):
 class Program(unittest.TestCase):
     """`boxstep ui` in a terminal of its own, against an empty store and no surface."""
 
-    def run_ui(self, *args, send=b"", wait=1.5, locale=None, env=None, then=b""):
+    def run_ui(self, *args, send=b"", wait=1.5, locale=None, env=None, then=b"", shown=b":agents"):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         env = dict(env or {"HOME": tmp.name, "PATH": "/usr/bin:/bin", "TERM": "xterm-256color",
@@ -811,7 +830,7 @@ class Program(unittest.TestCase):
                 if not data:
                     break
                 out += data
-            if not sent and b":agents" in out:
+            if not sent and shown in out:
                 time.sleep(0.1)
                 os.write(fd, send)
                 sent = True
@@ -837,8 +856,9 @@ class Program(unittest.TestCase):
         self.assertNotIn("\u0105", out)
 
     def test_n_says_why_when_no_terminal_can_be_opened_and_the_view_stays(self):
-        code, out = self.run_ui(send=b"nq")
+        code, out = self.run_ui("--kind", "terminals", send=b"nq", shown=b":terminals")
         self.assertEqual(code, 0)
+        self.assertIn("no terminals; n opens one", out)
         self.assertIn("herdr can't be found", out)
 
     def test_d_and_y_take_an_instance_with_no_session_off_the_list_and_it_stays_off(self):
@@ -874,7 +894,7 @@ class Program(unittest.TestCase):
                              capture_output=True, text=True, env={"HOME": "/nonexistent", "PATH": "/usr/bin:/bin",
                                                                   "XDG_STATE_HOME": "/nonexistent-state"})
         self.assertEqual(res.returncode, 2)
-        self.assertEqual(res.stderr, "boxstep: no kind called pods; there is: agents, threads\n")
+        self.assertEqual(res.stderr, "boxstep: no kind called pods; there is: agents, threads, terminals\n")
 
 
 if __name__ == "__main__":

@@ -1,6 +1,6 @@
 # boxstep handoff
 
-Updated 2026-12-05T20:20Z.
+Updated 2026-12-05T20:37Z.
 
 ## State
 
@@ -31,8 +31,8 @@ Updated 2026-12-05T20:20Z.
     context; `y` copies the answer to type; `p` asks its agent for a printout, `c` to explain
     again, `d` drops it, each sent to the agent's session). herdr plugin `signal426.ui` opens either.
     Not live until `install.sh` is re-run, and it has no key yet.
-  - Terminals in the view (2026-12-05T18:41Z): `:agents` also lists the surface's panes with no
-    agent, and `n` opens a new terminal in a place of its own. Detail: `core/HANDOFF.md`.
+  - Terminals in the view (2026-12-05T20:37Z): `:terminals` lists the surface's panes with no agent, and `n`
+    there opens a new terminal in a place of its own. Detail: `core/HANDOFF.md`.
   - 2026-12-05T19:04Z: `d` in `:agents` closes a row's pane after a `y`; `f` in `:threads` lists
     one agent's threads.
   - 2026-12-05T19:15Z: `d` in `:agents` also takes an instance with no session off the list, until a

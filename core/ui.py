@@ -1,8 +1,9 @@
 """boxstep ui: one full-screen view of boxstep's kinds, a list at a time.
 
-  :agents    every instance, every agent pane and every terminal; enter goes to its pane,
-             l shows its screen, n opens a new terminal, d closes its pane, or takes a row
-             with no session off the list
+  :agents    every instance and every agent pane; enter goes to its pane, l shows its screen,
+             d closes its pane, or takes a row with no session off the list
+  :terminals every pane with no agent in it; enter goes to it, l shows its screen, n opens a
+             new one, d closes it
   :threads   what waits on the operator, ranked; enter opens a thread, y copies its answer,
              a answers it, p asks its agent for a printout, c asks it to explain again,
              d drops it, f shows only the selected thread's agent, g sends go to a go item
@@ -33,15 +34,15 @@ from datetime import datetime, timezone
 
 import answers
 
-KINDS = ("agents", "threads")
+KINDS = ("agents", "threads", "terminals")  # `:t` is threads: the first that starts so
 WATCH_S = 5  # how long a sent answer is watched for its ruling
 RELOAD_S = 2  # everything is read again this often; stands in for subscribing to changes
 KEYS = [
     ("j / k, arrows", "move, or scroll an open thread or screen"),
     ("G, space / b", "last; a page down / up, in an open thread or screen"),
-    ("enter", ":agents go to the agent's pane.  :threads open the thread; again, go to its agent's pane"),
-    ("l", ":agents the agent's recent screen.  :threads open the thread"),
-    ("n", ":agents open a new terminal, in a place of its own, and go to it"),
+    ("enter", ":agents :terminals go to the pane.  :threads open the thread; again, go to its agent's pane"),
+    ("l", ":agents :terminals the pane's recent screen.  :threads open the thread"),
+    ("n", ":terminals open a new terminal, in a place of its own, and go to it"),
     ("g", ":threads on a go item in the list: send go at once.  elsewhere: first"),
     ("a", ":threads answer the thread: g or n on a go item, or type your answer to a decision; it is sent"),
     ("", "  to the agent's session for the version on screen, and recorded there"),
@@ -49,10 +50,10 @@ KEYS = [
     ("Y", "in an open thread: copy a command or a line of its text, whole; with several, pick one"),
     ("p", ":threads ask the thread's agent to write what you need to decide it; it appears under context"),
     ("c", ":threads ask the thread's agent to explain it again in its session"),
-    ("d", ":threads drop it.  :agents close the pane, or remove a row with no session (y)"),
+    ("d", ":threads drop it.  :agents :terminals close the pane, or remove a row with no session (y)"),
     ("v", "in an open thread: show or fold its earlier versions"),
     ("f", ":threads only the selected thread's agent; again, or esc, every agent"),
-    ("/ and :", "filter this list (enter keeps it, esc clears it) / switch kind: agents, threads"),
+    ("/ and :", "filter this list (enter keeps it, esc clears it) / switch kind: agents, threads, terminals"),
     ("r / ?", "reload now / these keys"),
     ("esc / q", "back: close this, clear the filter, then quit / quit"),
 ]
@@ -102,6 +103,17 @@ def agent_cells(row, now):
         str(waiting) if waiting else "-", age(row.get("oldest_waiting"), now) or "-",
         clean(row.get("task")) or "-", clean(row.get("place")) or "-",
     ]
+
+
+# ── :terminals ───────────────────────────────────────────────────────────────
+
+TERMINAL_HEAD = ["TERMINAL", "TITLE", "PLACE"]
+
+
+def terminal_cells(row, now):
+    """A terminal is named by its folder; its own title is shown when it has one."""
+    folder, title = clean(row.get("dir")), clean(row.get("title"))
+    return [folder or title or "terminal", title if title and title != folder else "-", clean(row.get("place")) or "-"]
 
 
 # ── :threads ─────────────────────────────────────────────────────────────────
@@ -286,6 +298,7 @@ def thread_lines(row, now, width, unfold=False):
 # kind: (header, a row's key, a row's cells, the columns that narrow first)
 LISTS = {
     "agents": (AGENT_HEAD, agent_key, agent_cells, (6, 7)),
+    "terminals": (TERMINAL_HEAD, agent_key, terminal_cells, (0, 2)),
     "threads": (THREAD_HEAD, thread_key, thread_cells, (5, 2)),
 }
 
@@ -383,8 +396,6 @@ class State:
         list closes, and the view says so."""
         before = self.index(self.visible(now))
         self.data[self.kind] = list((data or {}).get(self.kind) or [])
-        if self.kind == "agents":
-            self.data[self.kind] += list((data or {}).get("terminals") or [])  # after the agents
         self.surface = (data or {}).get("surface")
         visible = self.visible(now)
         keys = [self.key(row) for row, _ in visible]
@@ -653,7 +664,7 @@ def press(state, key, now):
         state.entry = ("/", state.filter)
     elif key == "r":
         return "reload"
-    elif state.kind == "agents" and key == "n":
+    elif state.kind == "terminals" and key == "n":
         return ("new",)
     elif state.kind == "threads" and key == "g" and row is not None:
         return _go_now(state, row, shifted)
@@ -675,9 +686,9 @@ def press(state, key, now):
         return _answer(state, row)
     elif key == "ENTER":
         return _go(state, row)
-    elif state.kind == "agents" and key == "d":
+    elif state.kind in ("agents", "terminals") and key == "d":
         return _close(state, row)
-    elif state.kind == "agents" and key == "l":
+    elif state.kind in ("agents", "terminals") and key == "l":
         if not row.get("pane"):
             state.message = "%s has no pane to read (%s)" % (clean(row.get("handle") or row.get("title")) or "it", clean(row.get("state")))
             return None
@@ -701,7 +712,8 @@ def show_screen(state, row, text):
 # ── drawing ──────────────────────────────────────────────────────────────────
 
 FOOT = {
-    "agents": "enter go to pane   l its screen   n new terminal   d close or remove   / filter   : kind   ? keys   q quit",
+    "agents": "enter go to pane   l its screen   d close or remove   / filter   : kind   ? keys   q quit",
+    "terminals": "enter go to it   n new terminal   l its screen   d close   / filter   : kind   ? keys   q quit",
     "threads": "enter open   g go   a answer   y copy   p printout   c discuss   d drop   f its agent only   / filter   : kind   ? keys   q quit",
     "thread": "a answer   y/Y copy   p printout   c discuss   d drop   enter go to pane   v versions   esc back",
     "pick": "enter copy it   j/k move   esc back",
@@ -747,7 +759,7 @@ def _detail_screen(state, now, width, height):
         body = thread_lines(row, now, width, detail["unfold"])
     else:
         row = detail["row"]
-        title = ":agents  %s  its recent screen" % (clean(row.get("handle") or row.get("title")) or "?")
+        title = ":%s  %s  its recent screen" % (state.kind, clean(row.get("handle") or row.get("title")) or "?")
         body = [(line[:max(width, 0)], "") for line in detail["lines"]]
     state.room = room = max(height - 2, 1)
     last = max(len(body) - room, 0)
@@ -793,7 +805,7 @@ def screen(state, now, width, height):
         quiet = state.kind == "threads" and visible[i][0].get("group") != "waiting"
         lines.append((text, "selected" if i == at else "dim" if quiet else ""))
     if not body:
-        nothing = {"agents": "no agents", "threads": "nothing waits on you"}[state.kind]
+        nothing = {"agents": "no agents", "threads": "nothing waits on you", "terminals": "no terminals; n opens one"}[state.kind]
         if state.kind == "threads" and state.only and not state.filter:
             nothing = "nothing from %s; f shows every agent" % clean(state.only)
         lines.append(("  nothing matches the filter" if state.filter and state.rows else "  " + nothing, "dim"))
