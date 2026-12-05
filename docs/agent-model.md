@@ -199,6 +199,10 @@ Where the build departs from the architect's brief of 2026-12-05, and why.
   nothing. For a caller with no session it still moves a list, as events.
 - **`--adopt` refuses a number its new list has already used,** naming it. Before threads it
   replaced the new list's record of that number.
+- **A log that breaks a rule stops its instance.** A log in which a number begins twice, or with
+  a broken line that is not the last, fails every command for that instance rather than guess:
+  a session's hook notes it in `hook-errors.log` in the store and carries on, and reading the
+  list reports an error. Look there, and at the instance's `threads/<handle>/events.jsonl`.
 - **Source names may contain a dot** after the first character, so `agent-dev.2` is shown.
 - **An indexed session that gives another list's name gets its own list.** `--agent <name>` no
   longer reads someone else's list from inside a session.
