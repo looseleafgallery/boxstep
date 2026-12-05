@@ -77,7 +77,7 @@ def cmd_hook(name):
         for ev in events:
             if ev["event"] == "SessionStarted":
                 if ev["session_id"] not in idx["sessions"] and surface:
-                    index.reconcile(idx, surface.NAME, surface.panes(os.environ))
+                    index.reconcile(idx, surface.NAME, surface.pane_ids(os.environ))
                 result = index.session_started(idx, dict(ev, placement=place))
                 if result and result["created"] and result["earlier"]:
                     print("boxstep: this session is %s. Earlier instances with no live session: %s." % (
@@ -135,12 +135,13 @@ def cmd_agents():
             if panes is not None:
                 break
     idx = index.read()
-    if panes is not None:
+    pane_ids = surface.pane_ids(os.environ) if panes is not None else None
+    if pane_ids is not None:
         before = json.dumps(idx, sort_keys=True)
-        index.reconcile(idx, surface.NAME, panes)
+        index.reconcile(idx, surface.NAME, pane_ids)
         if json.dumps(idx, sort_keys=True) != before:
             with index.changing() as idx:
-                index.reconcile(idx, surface.NAME, panes)
+                index.reconcile(idx, surface.NAME, pane_ids)
     by_session = {p["session_id"]: p for p in panes or [] if p.get("session_id")}
     by_pane = {p["pane"]: p for p in panes or []}
     rows, shown = [], set()

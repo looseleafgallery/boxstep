@@ -14,7 +14,8 @@ def hook_events(payload):
     """One hook input, as a list of events for the index."""
     sid = payload.get("session_id")
     kind = payload.get("hook_event_name")
-    if not isinstance(sid, str) or not sid:
+    # A subagent's hooks carry its parent's session id and its own agent type.
+    if not isinstance(sid, str) or not sid or payload.get("agent_id"):
         return []
     if kind == "SessionEnd":
         return [{"event": "SessionEnded", "session_id": sid, "reason": payload.get("reason") or "other"}]

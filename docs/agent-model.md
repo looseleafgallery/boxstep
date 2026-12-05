@@ -122,10 +122,13 @@ Where the build departs from the architect's brief of 2026-12-05, and why.
   stay unindexed until it restarts. Agreed by the architect. Two such sessions of one role become
   `<role>` and `<role>.2` in the order their events arrive; which of them the existing list of
   that name belongs to is for the step that imports lists.
-- **A start in a pane ends any other live session indexed in that pane** (reason `pane-reused`),
-  as well as the surface check the brief names. A killed session leaves no event, and the surface
-  can lag behind a start.
-- **The surface ends a session only when its pane is no longer listed.** The session id herdr
+- **A start in a pane ends another live session indexed in that pane when both have the same
+  role** (reason `pane-reused`), as well as the surface check the brief names. A killed session
+  leaves no event. A session of another role or of none is taken for a child run from the pane and
+  ends nothing; a child of the same role is still mistaken for a replacement.
+- **A subagent's hook input is ignored:** it carries its parent's session id.
+- **The surface ends a session only when its pane no longer exists** in herdr's list of all panes,
+  not its list of panes where it detects an agent. The session id herdr
   reports for a pane is not used for that: on 2026-12-05 Claude Code moved a running session to a
   new id in the same pane (a fork into a background process; the old transcript ends with
   `continued-in`, the new one starts with `derived-from`), and herdr went on reporting the old id.

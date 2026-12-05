@@ -147,14 +147,18 @@ class LifecycleTest(unittest.TestCase):
         self.assertEqual(start(self.idx, "b", placement=PANE)["handle"], "dev")
         self.assertEqual(self.idx["sessions"]["a"]["end_reason"], "pane-reused")
 
+    def test_a_child_session_run_from_a_pane_does_not_end_the_session_there(self):
+        start(self.idx, "a", placement=PANE)
+        self.assertIsNone(start(self.idx, "child", role=None, placement=PANE))
+        self.assertEqual(start(self.idx, "probe", role="probe", placement=PANE)["handle"], "probe")
+        self.assertEqual(index.writer(self.idx, "dev"), "a")
+
     def test_reconcile_leaves_sessions_alone_when_it_cannot_tell(self):
         start(self.idx, "a", placement=PANE)
         start(self.idx, "b")
         index.reconcile(self.idx, "s", None)
         index.reconcile(self.idx, "other", [])
-        index.reconcile(self.idx, "s", [{"pane": "p1", "session_id": None}])
-        index.reconcile(self.idx, "s", [{"pane": "p1", "session_id": "a"}])
-        index.reconcile(self.idx, "s", [{"pane": "p1", "session_id": "an-id-the-surface-still-holds"}])
+        index.reconcile(self.idx, "s", ["p1"])
         self.assertEqual(index.live_sessions(self.idx, "dev"), ["a"])
         self.assertEqual(index.live_sessions(self.idx, "dev.2"), ["b"])
 
@@ -326,6 +330,8 @@ class CommandTest(unittest.TestCase):
             f.write("""NAME = 'surf'
 def placement(env):
     return {'surface': NAME, 'pane': env['PANE']} if env.get('PANE') else None
+def pane_ids(env):
+    return ['p1', 'p2', 'p3', 'p4']
 def panes(env):
     return [{'pane': 'p1', 'session_id': 'a', 'status': 'idle', 'title': 't1', 'place': 'x', 'dir': 'd'},
             {'pane': 'p2', 'session_id': 'stale', 'status': 'working', 'title': 't2', 'place': 'y', 'dir': 'd'},
@@ -338,10 +344,12 @@ def panes(env):
         start_in("a", "p1")
         start_in("b", "p2")
         start_in("c", "p9")
+        start_in("d", "p4")
         doc = json.loads(self.boxstep("agents", "--json", BOXSTEP_ADAPTERS=fake).stdout)
         got = [(r["handle"], r["state"], r["pane"], r["observed"]) for r in doc["agents"]]
         self.assertEqual(got, [("dev", "live", "p1", "idle"), ("dev.2", "live", "p2", "working"),
-                               ("dev.3", "idle", None, None), (None, "unindexed", "p3", "idle")])
+                               ("dev.3", "live", None, None), (None, "unindexed", "p3", "idle")])
+        self.assertEqual(self.index()["sessions"]["d"]["instance"], "dev.3")
         self.assertEqual(self.index()["sessions"]["c"]["end_reason"], "pane-gone")
 
     def test_usage_for_anything_else(self):

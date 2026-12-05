@@ -164,17 +164,19 @@ def session_started(idx, ev, now=None):
             known["placement"] = place
         return {"handle": known["instance"], "session_id": sid, "created": False, "earlier": []}
 
+    role = (ev.get("role") or "").strip()
     cleared = None
     for other_id, other in idx["sessions"].items():
         if not _same_place(other.get("placement"), place):
             continue
         if not other.get("ended_at"):
-            _end(other, "pane-reused", now)
+            # A session of another role, or of none, in the same pane is a child run from it.
+            if role and role == idx["instances"][other["instance"]]["role"]:
+                _end(other, "pane-reused", now)
         elif other.get("end_reason") == "clear" and ev.get("source") == "clear":
             if not cleared or other["ended_at"] > idx["sessions"][cleared]["ended_at"]:
                 cleared = other_id
 
-    role = (ev.get("role") or "").strip()
     created, earlier = False, []
     if cleared and not writer(idx, idx["sessions"][cleared]["instance"]):
         handle = idx["sessions"][cleared]["instance"]
@@ -207,15 +209,15 @@ def session_ended(idx, sid, reason, now=None):
         _end(session, reason or "other", now or now_iso())
 
 
-def reconcile(idx, surface, panes, now=None):
-    """SessionEnded for each live session whose pane the surface no longer lists. `panes` is what
-    the surface answered; None means it didn't answer.
+def reconcile(idx, surface, pane_ids, now=None):
+    """SessionEnded for each live session whose pane the surface no longer has. `pane_ids` is
+    every pane the surface has, agent or not; None means it didn't answer.
 
     The session id a surface reports for a pane is not evidence: a harness can move a session to
     a new id in the same pane without the surface hearing of it."""
-    if panes is None:
+    if pane_ids is None:
         return
-    listed = {p["pane"] for p in panes}
+    listed = set(pane_ids)
     for sid, session in idx["sessions"].items():
         place = session.get("placement") or {}
         if session.get("ended_at") or place.get("surface") != surface:

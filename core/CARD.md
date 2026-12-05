@@ -153,5 +153,5 @@ A row of `agents`:
 | `state` | `live`, `contended` (a running session of an instance another session holds), `orphan` (no live session, items waiting), `idle` (no live session, nothing waiting) or `unindexed` |
 | `session_id`, `title` | the instance's writer, else its last session; on a `contended` row, the contended session |
 | `observed` | the status the surface reports for the pane; null without one |
-| `waiting`, `oldest_waiting` | open items on the list kept under `title`, and the oldest one's `created_at`. A stand-in until threads exist |
+| `waiting`, `oldest_waiting` | open items on the list kept under `title`, and the oldest one's `created_at`. A stand-in until threads exist: two instances whose sessions share a title show the same list |
 | `task`, `surface`, `pane`, `place`, `dir` | from the surface: the pane's title, the surface's name, the pane id, where it is, and its folder |

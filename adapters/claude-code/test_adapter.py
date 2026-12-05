@@ -46,6 +46,10 @@ class HookEventsTest(unittest.TestCase):
         self.assertEqual(self.events(hook_event_name="Stop"), [])
         self.assertEqual(adapter.hook_events({"hook_event_name": "SessionStart"}), [])
 
+    def test_a_subagents_hook_input_produces_nothing(self):
+        self.assertEqual(self.events(hook_event_name="SessionStart", source="startup", agent_id="a1",
+                                     agent_type="general-purpose"), [])
+
     def test_the_caller_comes_from_the_environment(self):
         self.assertEqual(adapter.caller_session({"CLAUDE_CODE_SESSION_ID": "s9"}), "s9")
         self.assertIsNone(adapter.caller_session({}))

@@ -42,6 +42,17 @@ def rows(agents, workspaces, tabs):
     } for a in agents]
 
 
+def pane_ids(env):
+    """Every pane herdr has, agent or not, or None when herdr can't be asked."""
+    binary = _binary(env)
+    if not binary:
+        return None
+    try:
+        return [p["pane_id"] for p in _call(binary, "pane", "list")["panes"]]
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+        return None
+
+
 def panes(env):
     """Every pane running an agent, or None when herdr can't be asked.
 

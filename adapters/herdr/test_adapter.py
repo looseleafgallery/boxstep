@@ -35,6 +35,7 @@ class SurfaceTest(unittest.TestCase):
 
     def test_panes_is_none_when_herdr_is_not_installed(self):
         self.assertIsNone(adapter.panes({"HOME": "/nonexistent", "PATH": "/nonexistent"}))
+        self.assertIsNone(adapter.pane_ids({"HOME": "/nonexistent", "PATH": "/nonexistent"}))
 
 
 if __name__ == "__main__":
