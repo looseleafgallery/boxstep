@@ -114,6 +114,15 @@ esac""")
         self.assertEqual(adapter.open_terminal(env), (None, "herdr could not open a terminal: server is not running"))
         self.assertEqual(adapter.open_terminal({"PATH": "/nonexistent", "HOME": "/nonexistent"}), (None, "herdr can't be found"))
 
+    def test_close_closes_the_pane_or_says_why_it_could_not(self):
+        env, tmp = self.herdr('echo "$@" > "%s/args"' % "$(dirname \"$0\")")
+        self.assertIsNone(adapter.close(env, "w3:p1"))
+        with open(os.path.join(tmp, "args")) as f:
+            self.assertEqual(f.read(), "pane close w3:p1\n")
+        env, _ = self.herdr('echo "pane w9:p9 not found" >&2; exit 1')
+        self.assertEqual(adapter.close(env, "w9:p9"), "herdr could not close w9:p9: pane w9:p9 not found")
+        self.assertEqual(adapter.close({"PATH": "/nonexistent", "HOME": "/nonexistent"}, "w3:p1"), "herdr can't be found")
+
     def test_pane_sessions_are_every_pane_with_the_session_herdr_reports_for_it(self):
         listing = ('{"result": {"panes": [{"pane_id": "w1:p1", "agent_session": {"value": "s1"}}, '
                    '{"pane_id": "w1:p2", "agent_session": null}, {"pane_id": "w1:p3"}]}}')
