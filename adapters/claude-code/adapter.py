@@ -5,6 +5,7 @@ Register `boxstep hook claude-code` for SessionStart, UserPromptSubmit and Sessi
 """
 import json
 import os
+import re
 import subprocess
 
 NAME = "claude-code"
@@ -40,7 +41,33 @@ def hook_events(payload):
     if kind == "SessionStart":
         return [started]
     # No hook fires at a rename; the next prompt carries the new title.
-    return [started, {"event": "SessionRenamed", "session_id": sid, "title": title}]
+    events = [started, {"event": "SessionRenamed", "session_id": sid, "title": title}]
+    text = typed(payload.get("prompt"))
+    if text:
+        # What the operator typed. boxstep keeps only a line that answers one of the session's items.
+        events.append({"event": "OperatorSaid", "session_id": sid, "text": text})
+    return events
+
+
+PASTED = re.compile(r'<pasted_content id="([^"]*)">.*?(?:</pasted_content id="\1">|\Z)', re.S)
+INJECTED = re.compile(r"\s*<[A-Za-z][\w-]*[\s>]")
+
+
+def typed(prompt):
+    """The part of a prompt the operator typed, or None.
+
+    A prompt hook also fires for text nobody typed (Claude Code 2.1.337, measured 2026-12-05):
+    a message from another session arrives as a prompt that begins `<cross-session-message ...>`,
+    and a long paste arrives inside `<pasted_content id="x">` ... `</pasted_content id="x">`.
+    Neither is the operator's own words, so a prompt that begins with a tag is nobody's, and a
+    pasted block is cut out. A short paste arrives as bare text and can't be told from typing."""
+    if not isinstance(prompt, str):
+        return None
+    text = PASTED.sub("", prompt)
+    # the wrapper anywhere, not only at the start, in case a later version moves it
+    if INJECTED.match(text) or re.search(r"</?cross-session-message[\s>]", text):
+        return None
+    return text if text.strip() else None
 
 
 def is_harness(comm):

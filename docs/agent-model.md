@@ -1,8 +1,7 @@
 # Agent model
 
-Written 2026-12-01T23:09Z, updated 2026-12-05T06:11Z. The index of instances and sessions is
-built ("What is built"); threads and rulings are not. Lists are still keyed by session name; see
-"What this replaces".
+Written 2026-12-01T23:09Z, updated 2026-12-05T06:24Z. The index of instances and sessions, threads and
+rulings are built ("What is built"); grants and the views are not.
 
 ## Decisions
 
@@ -56,6 +55,10 @@ architect relayed them; the answers were read from that session's record.
 - **#17.** Question: "reword I2 to 'a session is placed in at most one instance, and once placed
   it never moves'?"
   Answer (05:49:23Z): "go 17".
+- **#19.** Question: "boxstep: block Claude sessions from typing into other panes (herdr agent
+  prompt and send-keys)?"
+  Answer (06:28:37Z): "go 19". The Claude Code guard refuses a tool call that has herdr type into
+  a pane. It stops mistakes and casual forgery, not a script written to a file and run later.
 
 ## The model
 
@@ -119,7 +122,7 @@ item #6, were withdrawn by the architect unadopted.
 
 ## What is built
 
-Steps 1 and 2 of four: the index, and threads without rulings.
+Steps 1 and 2 of four: the index, threads, and rulings observed from what the operator types.
 
 - `core/index.py`: the index, one file under `$XDG_STATE_HOME/boxstep`, changed under a lock. The
   events `SessionStarted`, `SessionRenamed` and `SessionEnded` are its functions.
@@ -132,7 +135,13 @@ Steps 1 and 2 of four: the index, and threads without rulings.
   `outcome`, `drop`, `blocked`, `list`, `show` and `threads` change and read them.
 - `herdr-inbox-ingest --agent` reads and writes the caller's instance, and each list written
   before threads is imported into the instance with its name, once.
-- Not built: a ruling. Nothing records one, so no thread is ever `decided` yet.
+- `core/answers.py`: the form an answer takes (`go 3`, `no 3`, `3: text`, `drop #3: why`,
+  `discuss #3: text`). When the operator's prompt reaches a session, the hook records a
+  `ThreadRuled` for each open thread of that session's instance that a line of it answers, bound
+  to the version current then, with the answering line as typed. `drop` is a `ThreadDropped` by
+  the operator; `discuss` records nothing. A ruled thread is `decided` and stays on the list
+  until its session closes it.
+- Not built: a grant. A ruling is recorded, and nothing yet checks an action against it.
 
 The lifecycle tests are in `core/test_index.py`: a fresh start with zero, one and two orphans; two
 sessions starting together with one orphan; a resume; a resume after a takeover; a compaction;
@@ -193,8 +202,7 @@ Where the build departs from the architect's brief of 2026-12-05, and why.
 - **One more event than the brief: `ListImported`,** once per imported list, carrying its numbering
   and the hash of every number it had used, including closed ones.
 - **A list sent whole can't say why an item left it.** Each omitted open thread is done, "closed by
-  list", with no ruling claimed. Until rulings are observed this is true of every item the
-  operator answered.
+  list", with no ruling claimed. A thread ruled before it left keeps its ruling.
 - **`--adopt` has no job for an indexed session:** a rename keeps the instance. It exits 0 and does
   nothing. For a caller with no session it still moves a list, as events.
 - **`--adopt` refuses a number its new list has already used,** naming it. Before threads it
@@ -259,8 +267,28 @@ architect's summary: "1. thread model and grants sounds great".
 - A ruling is a grant, bound to one version of a proposal and delivered to the acting session on
   the operator's key press.
 
-Threads are built; rulings and grants are not. Until they are, and until whoever sets the rules
-for sessions changes them, an answer counts only where it is typed today.
+Threads and rulings are built; grants are not. What is observed, and what is not:
+
+- **Only the prompt typed into a session rules on that session's threads.** An answer typed
+  elsewhere, or relayed by another session, records nothing.
+- **Text nobody typed is not the operator's.** Claude Code 2.1.337, measured 2026-12-05, runs
+  the prompt hook for a message from another session (the prompt begins
+  `<cross-session-message ...>`) and for a paste (a long one arrives inside
+  `<pasted_content id="x">` ... `</pasted_content id="x">`). The adapter passes on nothing of a
+  prompt that begins with a tag or holds that wrapper anywhere, and cuts pasted blocks out.
+- **What can't be told from typing counts as typed:** a short paste, which arrives as bare text;
+  a suggested prompt the operator accepts (the harness proposes that text from the conversation,
+  so a session can influence what is suggested, but only the operator's key press accepts it); and keys another program sends to the session's
+  terminal. For the last, the Claude Code guard refuses a tool call that has herdr type into a
+  pane (#19); a program that is not a Claude tool call is not stopped.
+- **Only the instance's writer has a ruling recorded.** An answer typed to a session that does not
+  hold its instance is not recorded, and that session is told so.
+- **Only a line wholly in answer form counts,** and only for a number that is open. Of the prompt,
+  boxstep keeps the answering line and nothing else.
+- **A ruling names the version it was given on.** A ruled thread can't be revised; a change is a
+  new thread.
+- **The first ruling stands.** A later answer to a decided thread records nothing, and the
+  session is told so: a change after a ruling is a new item.
 
 ## What this replaces
 

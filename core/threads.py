@@ -148,7 +148,8 @@ def replay(events):
         elif kind == "ThreadUnblocked":
             thread["blocked_by"] = None
         elif kind == "ThreadRuled":
-            thread.update(state="decided", ruling={k: ev.get(k) for k in ("at", "version", "choice", "said", "session")})
+            if thread["state"] == "proposed":  # I5: a second ruling in a log changes nothing
+                thread.update(state="decided", ruling={k: ev.get(k) for k in ("at", "version", "choice", "said", "session")})
         elif kind == "OutcomeRecorded":
             thread.update(state="done", outcome=ev.get("text"), closed_at=at)
         elif kind == "ThreadDropped":
@@ -295,6 +296,17 @@ def drop(state, number, now, by="agent", reason=None, session=None):
     thread = _open_thread(state, number)
     return {"event": "ThreadDropped", "thread": thread["number"], "at": now, "by": by,
             "reason": (reason or "").strip() or None, "session": session}
+
+
+def rule(state, number, choice, said, now, session=None):
+    """The operator's ruling on a thread, bound to the version current now. None when the thread
+    is not waiting for one: it is closed, or already ruled.
+    INVARIANT: I5. A ruling names one version, and a thread takes one ruling."""
+    thread = state["threads"].get(str(number))
+    if not thread or thread["state"] != "proposed":
+        return None
+    return {"event": "ThreadRuled", "thread": thread["number"], "at": now, "by": "operator", "session": session,
+            "version": current(thread)["n"], "choice": choice, "said": said}
 
 
 def block(state, number, ref, now, session=None):

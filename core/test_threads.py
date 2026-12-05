@@ -365,7 +365,7 @@ class Commands(unittest.TestCase):
         self.boxstep("propose", stdin='{"question": "a?"}', session="s1")
         before = self.events("dev")
         hook = lambda **p: self.boxstep("hook", "claude-code", stdin=json.dumps(p))
-        hook(hook_event_name="UserPromptSubmit", session_id="s1", agent_type="dev", prompt="go 1")
+        hook(hook_event_name="UserPromptSubmit", session_id="s1", agent_type="dev", prompt="keep going, don't go 1 yet")
         hook(hook_event_name="SessionStart", session_id="s1", source="compact", agent_type="dev")
         hook(hook_event_name="SessionEnd", session_id="s1", reason="clear")
         hook(hook_event_name="SessionStart", session_id="s2", source="clear")
@@ -379,6 +379,98 @@ class Commands(unittest.TestCase):
         self.assertEqual(self.events("dev"), before)
         self.assertEqual(sorted(self.all_threads()), ["dev", "dev.2"])
         self.assertEqual(self.events("dev.2"), [])  # a copy starts with no threads
+
+    # ── rulings, observed from what the operator types ──
+
+    def say(self, sid, text, role="dev"):
+        res = self.boxstep("hook", "claude-code", stdin=json.dumps(
+            {"hook_event_name": "UserPromptSubmit", "session_id": sid, "agent_type": role, "prompt": text}))
+        self.assertEqual(res.returncode, 0, res.stderr)
+        return res.stdout
+
+    def thread(self, n, session="s1"):
+        return json.loads(self.boxstep("show", str(n), session=session).stdout)
+
+    def three_threads(self):
+        self.start("s1")
+        for card in ('{"question": "Ship it?"}', '{"kind": "go", "action": "push"}', '{"question": "Which?"}'):
+            self.boxstep("propose", stdin=card, session="s1")
+
+    def test_i5_a_typed_answer_is_a_ruling_on_the_version_current_then_and_keeps_the_line(self):
+        self.three_threads()
+        self.boxstep("propose", "--thread", "1", stdin='{"question": "Ship it now?"}', session="s1")
+        self.assertEqual(self.say("s1", "Read both.\n  Go 1, and 3: the second one\nthanks"), "")
+        one, three = self.thread(1), self.thread(3)
+        self.assertEqual((one["state"], one["ruling"]["version"], one["ruling"]["choice"], one["ruling"]["said"],
+                          one["ruling"]["session"]), ("decided", 2, "go", "Go 1, and 3: the second one", "s1"))
+        self.assertEqual((three["state"], three["ruling"]["choice"]), ("decided", "the second one"))
+        self.assertEqual(self.thread(2)["state"], "proposed")
+        ruled = [e for e in self.events("dev") if e["event"] == "ThreadRuled"]
+        self.assertEqual([(e["thread"], e["by"], e["session"]) for e in ruled], [("1", "operator", "s1"), ("3", "operator", "s1")])
+        self.assertNotIn("thanks", json.dumps(self.events("dev")))  # only the answering line is kept
+        # a ruled thread takes no second ruling and no revision
+        before = self.events("dev")
+        self.assertRegex(self.say("s1", "no 1"), r'^boxstep: #1 was already ruled "go" at \S+Z; nothing recorded\. '
+                                                 r'A change after a ruling is a new item\.\n$')
+        self.assertEqual(self.events("dev"), before)
+        self.assertEqual(self.boxstep("propose", "--thread", "1", stdin='{"question": "x?"}', session="s1").returncode, 3)
+        rows = {r["handle"]: r for r in json.loads(self.boxstep("agents", "--json").stdout)["agents"]}
+        self.assertEqual(rows["dev"]["waiting"], 1)  # only #2 still waits on the operator
+
+    def test_no_is_a_ruling_drop_is_a_drop_by_the_operator_and_discuss_is_nothing(self):
+        self.three_threads()
+        self.say("s1", "no 1\ndrop #2: not needed\ndiscuss #3: say it again")
+        one, two, three = self.thread(1), self.thread(2), self.thread(3)
+        self.assertEqual((one["state"], one["ruling"]["choice"]), ("decided", "no"))
+        self.assertEqual((two["state"], two["dropped_by"]), ("dropped", "operator"))
+        self.assertEqual((three["state"], three["ruling"]), ("proposed", None))
+        dropped = [e for e in self.events("dev") if e["event"] == "ThreadDropped"][0]
+        self.assertEqual((dropped["reason"], dropped["session"]), ("not needed", "s1"))
+
+    def test_prose_and_numbers_that_are_not_open_rule_nothing(self):
+        self.three_threads()
+        before = self.events("dev")
+        for text in ("don't go 1 yet", "go 1?", "ok go 1", "go 9", "we could go 3 ways here", ""):
+            self.assertEqual(self.say("s1", text), "")
+        self.assertEqual(self.events("dev"), before)
+
+    def test_an_answer_typed_to_a_contended_session_is_noted_and_not_recorded(self):
+        self.three_threads()
+        self.boxstep("hook", "claude-code", stdin=json.dumps({"hook_event_name": "SessionEnd", "session_id": "s1", "reason": "other"}))
+        self.start("s2")
+        self.start("s1", source="resume")
+        before = self.events("dev")
+        out = self.say("s1", "go 1, 2")
+        self.assertEqual(out, "boxstep: nothing recorded for #1, #2. This session doesn't hold dev; session s2 does.\n")
+        self.assertEqual(self.events("dev"), before)
+        self.assertEqual(self.say("s2", "go 1"), "")
+        self.assertEqual(self.thread(1, session="s2")["ruling"]["session"], "s2")
+
+    def test_a_ruled_item_left_out_of_the_list_is_done_and_keeps_its_ruling(self):
+        self.three_threads()
+        self.say("s1", "go 2")
+        listed = json.loads(self.ingest("--agent", "dev", "--list", session="s1").stdout)
+        self.assertEqual([c["id"] for c in listed], ["1", "2", "3"])  # a decided thread stays on the list
+        keep = [c for c in listed if c["id"] != "2"]
+        self.assertEqual(self.ingest("--agent", "dev", "--stdin", stdin=json.dumps(keep), session="s1").returncode, 0)
+        two = self.thread(2)
+        self.assertEqual((two["state"], two["outcome"], two["ruling"]["choice"]), ("done", "closed by list", "go"))
+
+    def test_a_message_from_another_session_and_a_paste_rule_nothing(self):
+        self.three_threads()
+        before = self.events("dev")
+        self.assertEqual(self.say("s1", '<cross-session-message from="x" from-name="dev" from-mode="prompting">\ngo 1\n'
+                                        '</cross-session-message>'), "")
+        self.assertEqual(self.say("s1", '\n\n<pasted_content id="ab">\ngo 1\n</pasted_content id="ab">\n'), "")
+        self.assertEqual(self.events("dev"), before)
+        self.say("s1", 'go 2\n<pasted_content id="ab">\ngo 1\n</pasted_content id="ab">\n')
+        self.assertEqual([self.thread(n)["state"] for n in (1, 2)], ["proposed", "decided"])
+
+    def test_an_answer_in_a_session_with_no_instance_or_no_threads_is_nothing(self):
+        self.assertEqual(self.say("nobody", "go 1", role=None), "")
+        self.start("s1")
+        self.assertEqual(self.say("s1", "go 1"), "")
+        self.assertEqual(self.events("dev"), [])
 
     # ── the list command, as sessions use it today ──
 

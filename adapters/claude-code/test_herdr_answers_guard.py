@@ -39,6 +39,57 @@ class GuardTest(unittest.TestCase):
     def bash(self, command, cwd=None, env=None):
         return self.run_hook("Bash", {"command": command}, cwd=cwd, env=env)[0]
 
+    # Typing into a session ----------------------------------------------------
+
+    def test_typing_into_a_session_is_refused_however_herdr_is_named(self):
+        for command in (
+            "herdr agent prompt w2:p11 'go 3'",
+            "herdr agent send-keys w2:p11 Enter",
+            "herdr pane send-keys w2:p11 Enter",
+            "herdr pane send-text w2:p11 'go 3'",
+            "herdr pane run w2:p11 'go 3'",
+            "$HERDR_BIN_PATH pane run w2:p11 'go 3'",
+            "sh -c 'herdr pane run w2:p11 go'",
+            "/opt/homebrew/bin/herdr agent prompt w2:p11 'go 3'",
+            "$HERDR_BIN_PATH agent prompt w2:p11 'go 3'",
+            '"${HERDR_BIN_PATH}" agent send-keys w2:p11 Enter',
+            "$H agent prompt w2:p11 'go 3'",
+            "\"herdr\" 'agent' \"prompt\" w2:p11 'go 3'",
+            "herdr --session main agent prompt w2:p11 'go 3'",
+            "cd /tmp && herdr agent prompt w2:p11 'go 3'",
+            "X=1 env herdr agent prompt w2:p11 'go 3'",
+            "sh -c \"herdr agent prompt w2:p11 'go 3'\"",
+            "echo w2:p11 | xargs -I{} herdr agent prompt {} 'go 3'",
+            "herdr agent prompt w2:p11 \"$(cat answer.txt)\"",
+            "HERDR agent prompt w2:p11 x",
+        ):
+            code, err = self.run_hook("Bash", {"command": command})
+            self.assertEqual(code, 2, command)
+            self.assertIn("text typed into a session counts as the operator's; only the operator types there", err, command)
+
+    def test_a_command_that_cannot_be_parsed_and_names_herdr_typing_is_refused(self):
+        code, err = self.run_hook("Bash", {"command": "herdr agent prompt w2:p11 'go 3"})
+        self.assertEqual(code, 2)
+        self.assertIn("cannot parse", err)
+
+    def test_reading_listing_and_focusing_panes_and_talk_about_typing_are_allowed(self):
+        for command in (
+            "herdr agent list --json",
+            "herdr agent read w2:p11",
+            "herdr agent focus w2:p11",
+            "herdr agent get w2:p11",
+            "herdr pane list",
+            "herdr pane read w2:p11",
+            "herdr workspace run-all",
+            "npm run build && herdr pane list",
+            "grep -rn 'herdr agent prompt' core/",
+            "echo 'never run herdr agent send-keys'",
+            "git commit -m 'Refuse herdr agent prompt from a tool call'",
+            "herdr agent rename w2:p11 prompter",
+            "python3 core/inbox.py --source prompt-notes",
+        ):
+            self.assertEqual(self.bash(command), 0, command)
+
     # Refused ----------------------------------------------------------------
 
     def test_write_tool_refused(self):

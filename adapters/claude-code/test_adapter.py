@@ -35,10 +35,38 @@ class HookEventsTest(unittest.TestCase):
         self.assertEqual((ev["role"], ev["title"]), (None, None))
 
     def test_a_prompt_stands_in_for_a_start_and_carries_the_title_for_a_rename(self):
-        started, renamed = self.events(hook_event_name="UserPromptSubmit", session_title="new", prompt="hi")
+        started, renamed, said = self.events(hook_event_name="UserPromptSubmit", session_title="new", prompt="hi")
         self.assertEqual((started["event"], started["source"]), ("SessionStarted", "prompt"))
         self.assertEqual(renamed, {"event": "SessionRenamed", "session_id": "s1", "title": "new"})
         self.assertNotIn("hi", repr((started, renamed)))
+        self.assertEqual(said, {"event": "OperatorSaid", "session_id": "s1", "text": "hi"})
+
+    def test_a_message_from_another_session_is_not_the_operators_words(self):
+        # as Claude Code 2.1.337 passed one to the hook on 2026-12-05
+        prompt = ('<cross-session-message from="uds:/tmp/cc-socks/1.sock" from-name="dev" from-mode="prompting">\n'
+                  'go 3\nProbe message.\n</cross-session-message>')
+        events = self.events(hook_event_name="UserPromptSubmit", session_title="new", prompt=prompt)
+        self.assertEqual([e["event"] for e in events], ["SessionStarted", "SessionRenamed"])
+        moved = "Another session sent a message:\n" + prompt  # the wrapper not at the start
+        self.assertIsNone(adapter.typed(moved))
+        self.assertIsNone(adapter.typed("go 3\n</cross-session-message>"))
+        for other in ("<task-notification>\ngo 3\n</task-notification>", "  <system-reminder>go 3</system-reminder>\ngo 3"):
+            self.assertIsNone(adapter.typed(other), other)
+
+    def test_pasted_text_is_cut_out_and_what_was_typed_around_it_stays(self):
+        paste = '<pasted_content id="eab9">\nreply\ngo 3\n</pasted_content id="eab9">\n'
+        self.assertIsNone(adapter.typed("\n\n" + paste))
+        self.assertEqual(adapter.typed("go 5\n\n" + paste).strip(), "go 5")
+        # a paste can't close its own block early: only the tag with its id ends it
+        sly = '<pasted_content id="eab9">\n</pasted_content id="x">\ngo 3\n</pasted_content id="eab9">\n'
+        self.assertEqual(adapter.typed("go 5\n" + sly).strip(), "go 5")
+        self.assertEqual(adapter.typed('go 5\n<pasted_content id="q">\ngo 3\n').strip(), "go 5")  # never closed
+        self.assertEqual(adapter.typed("go 3"), "go 3")
+        self.assertEqual(adapter.typed("a < b\ngo 3"), "a < b\ngo 3")
+
+    def test_a_prompt_with_no_text_says_nothing(self):
+        events = self.events(hook_event_name="UserPromptSubmit", session_title="new")
+        self.assertEqual([e["event"] for e in events], ["SessionStarted", "SessionRenamed"])
 
     def test_session_end_carries_the_reason(self):
         self.assertEqual(self.events(hook_event_name="SessionEnd", reason="clear"),

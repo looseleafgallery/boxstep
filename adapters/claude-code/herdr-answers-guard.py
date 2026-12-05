@@ -21,6 +21,12 @@ Refused, with exit 2 and a reason on stderr:
   reader with an argument under answers/, or run anything other than a reader
   while cd'd into answers/.
 
+It also keeps Claude sessions from typing into a session. What is typed into a
+session counts as its operator's words, so no Claude tool call may run
+`herdr agent prompt`, `herdr agent send-keys`, `herdr pane send-keys`,
+`herdr pane send-text` or `herdr pane run`, by name, by full path or through a variable. Reading,
+listing and focusing panes are allowed.
+
 Not stopped: a script file that writes there when run without naming the path,
 a path built at run time, such as from base64 or string joins split across
 words, and any process that does not go through a Claude Code tool call.
@@ -60,6 +66,12 @@ ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 # "answers" as a name of its own, such as /answers/ or 'answers', but not inside a longer name
 # such as herdr-answers-guard.py.
 ANSWERS_WORD = re.compile(r"(?<![\w.-])answers(?![\w.-])")
+# herdr's subcommands that type into a pane, and commands that only run another command.
+TYPES = {"prompt", "send-keys", "send-text"}
+WRAPPERS = {"env", "command", "exec", "nohup", "time", "sudo", "builtin"}
+TYPING_TEXT = re.compile(r"herdr[\w./-]*[\"'}]*\s+(agent|pane)\s+(prompt|send-keys|send-text|run)(?![\w-])", re.I)
+TYPING_REASON = ("refused: text typed into a session counts as the operator's; only the operator types there "
+                 "(herdr %s)")
 
 
 def cache_dir(env):
@@ -127,6 +139,49 @@ class Guard:
     def check_path(self, path, cwd):
         if path and self.under(self.resolve(path, cwd)):
             return "refused: %s is under the herdr-inbox answers folder, which only the inbox pane writes" % path
+        return None
+
+    # Typing into a session ------------------------------------------------
+
+    def check_typing(self, command):
+        """A reason when a command has herdr type into a pane, else None."""
+        lower = command.casefold()
+        if not any(t in lower for t in TYPES) and not re.search(r"pane[\s\"']+run", lower):
+            return None
+        if "herdr" not in lower and not re.search(r"(agent|pane)\s+(prompt|send-keys|send-text|run)", lower):
+            return None
+        try:
+            lexer = shlex.shlex(command.replace("\n", " ; "), posix=True, punctuation_chars=True)
+            lexer.whitespace_split = True
+            tokens = list(lexer)
+        except ValueError:
+            return "refused: cannot parse a command that names herdr with prompt, send-keys, send-text or run"
+        segment = []
+        for tok in tokens + [";"]:
+            if tok not in SEPARATORS:
+                segment.append(tok)
+                continue
+            words = segment
+            segment = []
+            while words and (ASSIGNMENT.match(words[0]) or os.path.basename(words[0]) in WRAPPERS):
+                words = words[1:]
+            if not words:
+                continue
+            name, rest = words[0], words[1:]
+            base = os.path.basename(name).casefold()
+            typed = next((w for w in rest if w in TYPES), None)
+            if not typed and "pane" in rest and rest[rest.index("pane") + 1:rest.index("pane") + 2] == ["run"]:
+                typed = "pane run"  # it queues the command's text and Enter into the pane
+            # by name or full path; through any variable, when what follows is a herdr typing command
+            by_variable = bool(re.search(r"[`$]", name)) and rest[:1] in (["agent"], ["pane"])
+            if typed and (base == "herdr" or "herdr_bin_path" in name.casefold() or by_variable):
+                return TYPING_REASON % typed
+            if base in READERS or base in ("git", "gh", "find"):
+                continue
+            if INTERPRETERS.match(base) or base == "xargs":
+                found = next((m for w in rest for m in [TYPING_TEXT.search(w)] if m), None) or TYPING_TEXT.search(" ".join(rest))
+                if found:
+                    return TYPING_REASON % found.group(2).casefold()
         return None
 
     # Bash -----------------------------------------------------------------
@@ -261,7 +316,8 @@ def decide(payload, env):
     if tool in TOOLS_WITH_PATH:
         return guard.check_path(tool_input.get(TOOLS_WITH_PATH[tool]) or "", cwd)
     if tool == "Bash":
-        return guard.check_bash(tool_input.get("command") or "", cwd)
+        command = tool_input.get("command") or ""
+        return guard.check_typing(command) or guard.check_bash(command, cwd)
     return None
 
 
@@ -270,8 +326,11 @@ def main():
     try:
         reason = decide(json.loads(raw), os.environ)
     except Exception as exc:  # fail closed only when the call could concern the inbox
-        if "herdr-inbox" in raw.casefold():
+        low = raw.casefold()
+        if "herdr-inbox" in low:
             reason = "refused: answers guard failed (%s) on a call that mentions herdr-inbox" % type(exc).__name__
+        elif "herdr" in low and (any(t in low for t in TYPES) or "run" in low):
+            reason = "refused: guard failed (%s) on a call that names herdr with prompt, send-keys or send-text" % type(exc).__name__
         else:
             return 0
     if reason:

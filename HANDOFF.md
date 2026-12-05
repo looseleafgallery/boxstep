@@ -19,13 +19,14 @@ Updated 2026-12-05T06:11Z.
   with `boxstep propose`, `context`, `outcome`, `drop`, `blocked`, `list`, `show`, `threads`.
   `herdr-inbox-ingest --agent` now reads and writes the caller's instance. The first command after
   this is pulled imports every existing list; `agent-<handle>/cards.json` becomes a derived view.
-  Not built: rulings observed from the operator's prompt, so no thread is `decided` yet.
+  Rulings are observed from the operator's prompt (2026-12-05T06:24Z): `go 3`, `no 3`, `3: text` and
+  `drop #3` typed to a session are recorded on its instance's threads (`core/answers.py`).
   - Not live until `install.sh` is re-run (it links `~/.local/bin/boxstep`) and the hook is
     registered in Claude Code's settings (`adapters/claude-code/HANDOFF.md`).
   - 2026-12-05, the fork link: a forked or cleared session keeps its instance, a session run from
     inside another is never placed, and nothing is decided by pane. A copy of a session
     (`--fork-session`) is a new instance. Not seen live: a session moved to the background.
-  - Next steps: rulings observed from the prompt; the views; grants.
+  - Next steps: the views; grants.
 - Area handoffs: `core/HANDOFF.md`, `adapters/herdr/pick/HANDOFF.md`,
   `adapters/claude-code/HANDOFF.md`.
 

@@ -175,9 +175,27 @@ written: <why>` and changes nothing; a malformed call exits 2.
 Every event in a log has `at`, `by` (`agent`, `operator`, `import` or `adopt`) and `session`, the
 acting session's id or null. `ThreadBlocked` names what it waits on as `on`.
 
-A thread's `state` is `proposed`, `decided` (ruled; nothing records a ruling yet), `done` or
+A thread's `state` is `proposed`, `decided` (ruled), `done` or
 `dropped`. Proposed and decided threads are open and on the list. `dropped_by` is `agent`,
 `operator`, `import` (it had closed before its list was imported) or `adopt`.
+
+### Rulings
+
+`boxstep hook <adapter>` records a ruling when the operator's prompt to a session answers one of
+its instance's open threads. A line answers only when the whole line is in one of these forms,
+verbs in any case, `#` optional, several joined by `,` or `;`:
+
+| Line | Recorded |
+|------|----------|
+| `go 3`, `no 3`, `go 1, 4 and 6` | `ThreadRuled`, `choice` `go` or `no`. |
+| `3: text` | `ThreadRuled`, `choice` the text. |
+| `drop #3: reason` | `ThreadDropped`, `by` `operator`. |
+| `discuss #3: text` | Nothing. |
+
+A thread's `ruling` is `{at, version, choice, said, session}`: `version` is the version current
+when it was typed, `said` the answering line as typed. Only the first ruling on a thread is
+recorded, and only from the session that holds the instance. An adapter passes on only what the
+operator typed: never a message from another session, never pasted text it can tell apart. `core/answers.py` is the grammar.
 
 A row of `agents`:
 
