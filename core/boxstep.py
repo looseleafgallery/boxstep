@@ -131,7 +131,7 @@ def _settled(idx, ev):
     if ev["event"] == "SessionEnded":
         return not session or bool(session.get("ended_at"))
     if not session:
-        return ev["event"] != "SessionStarted" or not (ev.get("role") or ev.get("source") == "fork")
+        return ev["event"] != "SessionStarted" or not (ev.get("role") or ev.get("source") in ("fork", "clear"))
     if index.unplaced(idx, ev["session_id"]):
         return False
     if ev["event"] == "SessionRenamed":

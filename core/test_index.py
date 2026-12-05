@@ -490,6 +490,13 @@ def panes(env):
         with open(os.path.join(self.env["XDG_STATE_HOME"], "boxstep", "hook-errors.log")) as f:
             self.assertIn("session m was taken at its start for a child of session a (source startup)", f.read())
 
+    def test_a_clear_with_no_role_of_its_own_is_indexed_by_its_process(self):
+        self.env["CLAUDE_PID"] = "999991"
+        self.hook(hook_event_name="SessionStart", session_id="a", source="startup", agent_type="dev")
+        self.hook(hook_event_name="SessionEnd", session_id="a", reason="clear")
+        self.hook(hook_event_name="SessionStart", session_id="b", source="clear")
+        self.assertEqual(self.boxstep("whoami", CLAUDE_CODE_SESSION_ID="b").stdout, "dev\n")
+
     def test_usage_for_anything_else(self):
         self.assertEqual(self.boxstep("agents").returncode, 2)
 
