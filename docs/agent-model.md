@@ -267,13 +267,22 @@ Threads and rulings are built; grants are not. What is observed, and what is not
 
 - **Only the prompt typed into a session rules on that session's threads.** An answer typed
   elsewhere, or relayed by another session, records nothing.
+- **Text nobody typed is not the operator's.** Claude Code 2.1.337, measured 2026-12-05, runs
+  the prompt hook for a message from another session (the prompt begins
+  `<cross-session-message ...>`) and for a paste (a long one arrives inside
+  `<pasted_content id="x">` ... `</pasted_content id="x">`). The adapter passes on nothing of a
+  prompt that begins with a tag, and cuts pasted blocks out.
+- **What can't be told from typing counts as typed:** a short paste, which arrives as bare text;
+  a suggested prompt the operator accepts; and keys another program sends to the session's
+  terminal. The last is a matter for whoever sets the rules for sessions.
 - **Only the instance's writer has a ruling recorded.** An answer typed to a session that does not
   hold its instance is not recorded, and that session is told so.
 - **Only a line wholly in answer form counts,** and only for a number that is open. Of the prompt,
   boxstep keeps the answering line and nothing else.
 - **A ruling names the version it was given on.** A ruled thread can't be revised; a change is a
   new thread.
-- **The first ruling stands.** A later answer to a decided thread records nothing.
+- **The first ruling stands.** A later answer to a decided thread records nothing, and the
+  session is told so: a change after a ruling is a new item.
 
 ## What this replaces
 

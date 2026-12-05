@@ -194,7 +194,8 @@ verbs in any case, `#` optional, several joined by `,` or `;`:
 
 A thread's `ruling` is `{at, version, choice, said, session}`: `version` is the version current
 when it was typed, `said` the answering line as typed. Only the first ruling on a thread is
-recorded, and only from the session that holds the instance. `core/answers.py` is the grammar.
+recorded, and only from the session that holds the instance. An adapter passes on only what the
+operator typed: never a message from another session, never pasted text it can tell apart. `core/answers.py` is the grammar.
 
 A row of `agents`:
 

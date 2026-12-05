@@ -341,6 +341,10 @@ def observe(idx, sid, text):
             event = threads.rule(state, number, said if verb == "answer" else verb, line, now, sid)
             if event:
                 events.append(event)
+            else:  # the first ruling stands, and the session is told, so nobody thinks it changed
+                ruling = state["threads"][number]["ruling"] or {}
+                print("boxstep: #%s was already ruled %s at %s; nothing recorded. A change after a ruling is a new item." % (
+                    number, json.dumps(ruling.get("choice")), ruling.get("at")))
     if events:
         threads.append(handle, events)
         derive(handle)

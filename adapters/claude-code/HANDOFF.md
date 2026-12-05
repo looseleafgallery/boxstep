@@ -1,6 +1,6 @@
 # Claude Code adapter handoff
 
-Updated 2026-12-05T06:24Z. Moved here with the script.
+Updated 2026-12-05T06:33Z. Moved here with the script.
 
 ## adapter.py: the index hook
 
@@ -8,7 +8,14 @@ Turns Claude Code's hook input into `SessionStarted`, `SessionRenamed` and `Sess
 boxstep's index, and a prompt into `OperatorSaid`. `boxstep hook claude-code` is its entry. It reads `session_id`, `source`,
 `reason`, `session_title`, `agent_type`, `transcript_path` and `prompt`. The prompt is passed to
 boxstep, which keeps only a line that answers one of the session's items (`core/CARD.md`,
-"Rulings") and writes the rest nowhere. It also reads
+"Rulings") and writes the rest nowhere.
+`typed()` decides what of a prompt is the operator's own. Measured on 2.1.337, 2026-12-05, with a
+hook that logged `prompt`: typed text arrives bare; a 2-character-line paste arrives bare too; a
+42-line paste arrives as `\n\n<pasted_content id="eab9">\n…\n</pasted_content id="eab9">\n`; a
+message from another session fires the hook with
+`<cross-session-message from="…" from-name="…" from-mode="…">\n…\n</cross-session-message>`.
+Not measured: where the paste threshold is, and whether a background task's notification fires
+the hook (a prompt that begins with any tag is dropped, so it would record nothing). It also reads
 `CLAUDE_PID` and the pids above it (`ps`), once per session, and the `derived-from` record near the
 top of a session's transcript, to tell a child, a `/clear` and a fork, and `continued-in` in the
 earlier session's transcript, to tell a move from a copy.
