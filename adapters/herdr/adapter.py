@@ -42,14 +42,26 @@ def rows(agents, workspaces, tabs):
     } for a in agents]
 
 
+NO_AGENT = "agent_not_found"  # herdr's answer when a pane holds no agent: a terminal
+
+
+def _tab_of(binary, pane):
+    return next((p.get("tab_id") for p in _call(binary, "pane", "list")["panes"] if p.get("pane_id") == pane), None)
+
+
 def focus(env, pane):
-    """Shows a pane. Returns None, or why it couldn't."""
+    """Shows a pane. Returns None, or why it couldn't. herdr goes to a pane with no agent by its
+    tab, so in a tab of several panes the one shown is the one last used there."""
     binary = _binary(env)
     if not binary:
         return "herdr can't be found"
     try:
         out = subprocess.run([binary, "agent", "focus", pane], capture_output=True, text=True, timeout=5)
-    except (OSError, subprocess.SubprocessError) as exc:
+        if out.returncode and NO_AGENT in out.stderr + out.stdout:
+            tab = _tab_of(binary, pane)
+            if tab:
+                out = subprocess.run([binary, "tab", "focus", tab], capture_output=True, text=True, timeout=5)
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as exc:
         return "herdr could not go to %s: %s" % (pane, exc)
     if out.returncode:
         return "herdr could not go to %s: %s" % (pane, (out.stderr or out.stdout).strip()[:120] or "exit %d" % out.returncode)
@@ -79,8 +91,10 @@ def read(env, pane, lines=200):
     if not binary:
         return None, "herdr can't be found"
     try:
-        out = subprocess.run([binary, "agent", "read", pane, "--source", "recent", "--lines", str(int(lines)), "--format", "text"],
-                             capture_output=True, text=True, timeout=5)
+        asked = [pane, "--source", "recent", "--lines", str(int(lines)), "--format", "text"]
+        out = subprocess.run([binary, "agent", "read", *asked], capture_output=True, text=True, timeout=5)
+        if out.returncode and NO_AGENT in out.stderr + out.stdout:
+            out = subprocess.run([binary, "pane", "read", *asked], capture_output=True, text=True, timeout=5)
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         return None, "herdr could not read %s: %s" % (pane, exc)
     if out.returncode:
@@ -123,6 +137,44 @@ def pane_commands(env, panes):
         if isinstance(argv, list) and all(isinstance(a, str) for a in argv):
             found[pane] = argv
     return found
+
+
+def terminals(env):
+    """Every pane with no agent in it, but the caller's own, or None when herdr can't be asked."""
+    binary = _binary(env)
+    if not binary:
+        return None
+    try:
+        panes = _call(binary, "pane", "list")["panes"]
+        ws = {w["workspace_id"]: w.get("label") for w in _call(binary, "workspace", "list")["workspaces"]}
+        tab = {}
+        for w in {p.get("workspace_id") for p in panes if not p.get("agent")}:
+            tab.update({t["tab_id"]: t.get("label") for t in _call(binary, "tab", "list", "--workspace", w)["tabs"]})
+        return [{
+            "pane": p["pane_id"],
+            "title": p.get("terminal_title") or None,
+            "place": "%s / %s" % (ws.get(p.get("workspace_id")) or p.get("workspace_id"),
+                                  tab.get(p.get("tab_id")) or p.get("tab_id")),
+            "dir": os.path.basename(p.get("foreground_cwd") or p.get("cwd") or ""),
+        } for p in panes if not p.get("agent") and p["pane_id"] != env.get("HERDR_PANE_ID")]
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError):
+        return None
+
+
+def open_terminal(env):
+    """A new terminal in a workspace of its own, shown. Returns (its pane, None), or (None, why
+    it couldn't)."""
+    binary = _binary(env)
+    if not binary:
+        return None, "herdr can't be found"
+    try:
+        out = subprocess.run([binary, "workspace", "create", "--cwd", env.get("HOME") or os.path.expanduser("~"), "--focus"],
+                             capture_output=True, text=True, timeout=5)
+        if out.returncode:
+            return None, "herdr could not open a terminal: %s" % ((out.stderr or out.stdout).strip()[:120] or "exit %d" % out.returncode)
+        return json.loads(out.stdout)["result"]["root_pane"]["pane_id"], None
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as exc:
+        return None, "herdr could not open a terminal: %s" % exc
 
 
 def pane_ids(env):

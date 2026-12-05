@@ -657,6 +657,10 @@ def cmd_ui(kind, paint_once):
             return "nothing here can go to a pane on %s" % (row.get("surface") or "an unknown surface")
         return mod.focus(os.environ, row["pane"])
 
+    def new():
+        mod = next((m for m in mods if hasattr(m, "open_terminal")), None)
+        return mod.open_terminal(os.environ)[1] if mod else "nothing here can open a terminal"
+
     def read(row):
         mod = surface(row, "read")
         if not mod:
@@ -666,7 +670,7 @@ def cmd_ui(kind, paint_once):
     try:
         return ui.main(lambda kind: thread_rows(mods) if kind == "threads" else agent_rows(mods), focus, read, copy_text,
                        lambda row, verb: tell(mods, row, verb),
-                       lambda row, version, answer: rule_and_watch(mods, row, version, answer), kind, paint_once)
+                       lambda row, version, answer: rule_and_watch(mods, row, version, answer), kind, paint_once, new)
     except ValueError as e:
         print("boxstep: %s" % e, file=sys.stderr)
         return 2
@@ -723,7 +727,8 @@ def thread_rows(mods, now=None):
 
 
 def agent_rows(mods):
-    """Every instance and every agent pane, one row each, with the surface that was asked."""
+    """Every instance and every agent pane, one row each, with the surface that was asked, and
+    under `terminals` the surface's panes that hold no agent."""
     panes, surface = None, None
     for mod in mods:
         if hasattr(mod, "panes"):
@@ -805,7 +810,12 @@ def agent_rows(mods):
             "task": pane["title"], "surface": surface.NAME, "pane": pane["pane"],
             "place": pane["place"], "dir": pane["dir"],
         })
-    return {"agents": rows, "surface": surface.NAME if panes is not None else None}
+    terminals = surface.terminals(os.environ) if panes is not None and hasattr(surface, "terminals") else None
+    return {"agents": rows, "surface": surface.NAME if panes is not None else None, "terminals": [{
+        "handle": None, "role": None, "state": "terminal", "session_id": None,
+        "title": t.get("title") or t.get("dir") or "terminal", "observed": None, "waiting": 0, "oldest_waiting": None,
+        "task": None, "surface": surface.NAME, "pane": t["pane"], "place": t.get("place"), "dir": t.get("dir"),
+    } for t in terminals or []]}
 
 
 def cmd_item_hash(handle, number, version):

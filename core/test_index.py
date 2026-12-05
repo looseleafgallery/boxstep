@@ -270,6 +270,12 @@ class LifecycleTest(unittest.TestCase):
         index.reconcile(self.idx, "s", ["p9"], alive=lambda s: True, reported={"p9": "a"})
         self.assertEqual(self.idx["sessions"]["a"]["placement"], {"surface": "s", "pane": "p9"})
 
+    def test_a_session_whose_pane_was_given_a_new_id_follows_the_surfaces_report(self):
+        start(self.idx, "a", placement=PANE, pid=10)  # the surface moved its pane: p1 is gone, p7 holds it
+        index.reconcile(self.idx, "s", ["p7"], alive=lambda s: True, reported={"p7": "a"})
+        session = self.idx["sessions"]["a"]
+        self.assertEqual((session["ended_at"], session["placement"]), (None, {"surface": "s", "pane": "p7"}))
+
     def test_when_two_sessions_claim_one_pane_the_surfaces_report_wins(self):
         start(self.idx, "a", placement=PANE, pid=10)
         start(self.idx, "b", placement=PANE, pid=11)
@@ -508,6 +514,25 @@ def panes(env):
                                ("dev.3", "live", None, None), (None, "unindexed", "p3", "idle")])
         self.assertEqual(self.index()["sessions"]["d"]["instance"], "dev.3")
         self.assertEqual(self.index()["sessions"]["c"]["end_reason"], "pane-gone")
+
+    def test_agents_lists_the_surfaces_terminals_apart_from_the_agents(self):
+        fake = os.path.join(self.tmp.name, "adapters")
+        os.makedirs(os.path.join(fake, "surf"))
+        with open(os.path.join(fake, "surf", "adapter.py"), "w") as f:
+            f.write("""NAME = 'surf'
+def pane_ids(env):
+    return ['p1', 'p2', 'p3']
+def panes(env):
+    return [{'pane': 'p1', 'session_id': None, 'status': 'idle', 'title': 't1', 'place': 'x', 'dir': 'd'}]
+def terminals(env):
+    return [{'pane': 'p2', 'title': None, 'place': 'repo / 1', 'dir': 'repo'},
+            {'pane': 'p3', 'title': 'nvim', 'place': 'y', 'dir': ''}]
+""")
+        doc = json.loads(self.boxstep("agents", "--json", BOXSTEP_ADAPTERS=fake).stdout)
+        self.assertEqual([(r["state"], r["pane"]) for r in doc["agents"]], [("unindexed", "p1")])
+        self.assertEqual([(r["state"], r["title"], r["pane"], r["place"], r["surface"], r["handle"], r["waiting"]) for r in doc["terminals"]],
+                         [("terminal", "repo", "p2", "repo / 1", "surf", None, 0), ("terminal", "nvim", "p3", "y", "surf", None, 0)])
+        self.assertEqual(json.loads(self.boxstep("agents", "--json").stdout)["terminals"], [])  # no surface: none
 
     def test_a_pane_is_joined_to_its_session_through_the_attach_client_it_holds(self):
         fake = os.path.join(self.tmp.name, "adapters")

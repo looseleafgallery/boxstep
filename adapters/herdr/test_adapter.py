@@ -72,6 +72,48 @@ class SurfaceTest(unittest.TestCase):
         self.assertEqual(adapter.focus(env, "w9:p9"), "herdr could not go to w9:p9: no such pane")
         self.assertEqual(adapter.focus({"PATH": "/nonexistent", "HOME": "/nonexistent"}, "w1:p2"), "herdr can't be found")
 
+    LISTS = """case "$1 $2" in
+"pane list") echo '{"result": {"panes": [{"pane_id": "w1:p1", "tab_id": "w1:t1", "workspace_id": "w1", "agent": "claude", "cwd": "/home/u"}, {"pane_id": "w3:p1", "tab_id": "w3:t1", "workspace_id": "w3", "agent": null, "cwd": "/home/u", "foreground_cwd": "/home/u/repo", "terminal_title": null}, {"pane_id": "w4:p2", "tab_id": "w4:t9", "workspace_id": "w4", "agent": null, "cwd": "/tmp", "terminal_title": "nvim"}, {"pane_id": "w5:p1", "tab_id": "w5:t1", "workspace_id": "w5", "agent": null, "cwd": "/home/u"}]}}' ;;
+"workspace list") echo '{"result": {"workspaces": [{"workspace_id": "w1", "label": "~"}, {"workspace_id": "w3", "label": "repo"}, {"workspace_id": "w4"}, {"workspace_id": "w5", "label": "view"}]}}' ;;
+"tab list") echo "$4" >> "$(dirname "$0")/asked"; echo '{"result": {"tabs": [{"tab_id": "w3:t1", "label": "1"}]}}' ;;
+"agent focus") echo '{"error":{"code":"agent_not_found"}}'; exit 1 ;;
+"tab focus") echo "$@" > "$(dirname "$0")/args" ;;
+esac"""
+
+    def test_terminals_are_the_panes_with_no_agent_but_the_callers_own(self):
+        env, tmp = self.herdr(self.LISTS)
+        self.assertEqual(adapter.terminals(dict(env, HERDR_PANE_ID="w5:p1")), [
+            {"pane": "w3:p1", "title": None, "place": "repo / 1", "dir": "repo"},
+            {"pane": "w4:p2", "title": "nvim", "place": "w4 / w4:t9", "dir": "tmp"}])
+        with open(os.path.join(tmp, "asked")) as f:
+            self.assertNotIn("w1", f.read().split())  # a workspace of agents only is not asked about
+        self.assertIsNone(adapter.terminals({"PATH": "/nonexistent", "HOME": "/nonexistent"}))
+
+    def test_focus_goes_to_a_terminal_by_its_tab(self):
+        env, tmp = self.herdr(self.LISTS)
+        self.assertIsNone(adapter.focus(env, "w4:p2"))
+        with open(os.path.join(tmp, "args")) as f:
+            self.assertEqual(f.read(), "tab focus w4:t9\n")
+        self.assertEqual(adapter.focus(env, "w9:p9"), 'herdr could not go to w9:p9: {"error":{"code":"agent_not_found"}}')
+
+    def test_read_reads_a_terminal_as_a_pane(self):
+        env, tmp = self.herdr("""case "$1" in
+agent) echo '{"error":{"code":"agent_not_found"}}' >&2; exit 1 ;;
+pane) echo "$@" > "$(dirname "$0")/args"; echo "a prompt" ;;
+esac""")
+        self.assertEqual(adapter.read(env, "w3:p1", 50), ("a prompt\n", None))
+        with open(os.path.join(tmp, "args")) as f:
+            self.assertEqual(f.read(), "pane read w3:p1 --source recent --lines 50 --format text\n")
+
+    def test_open_terminal_makes_a_workspace_of_its_own_and_shows_it(self):
+        env, tmp = self.herdr("""echo "$@" > "$(dirname "$0")/args"; echo '{"result": {"root_pane": {"pane_id": "w7:p1"}}}'""")
+        self.assertEqual(adapter.open_terminal(env), ("w7:p1", None))
+        with open(os.path.join(tmp, "args")) as f:
+            self.assertEqual(f.read(), "workspace create --cwd %s --focus\n" % tmp)
+        env, _ = self.herdr('echo "server is not running" >&2; exit 1')
+        self.assertEqual(adapter.open_terminal(env), (None, "herdr could not open a terminal: server is not running"))
+        self.assertEqual(adapter.open_terminal({"PATH": "/nonexistent", "HOME": "/nonexistent"}), (None, "herdr can't be found"))
+
     def test_pane_sessions_are_every_pane_with_the_session_herdr_reports_for_it(self):
         listing = ('{"result": {"panes": [{"pane_id": "w1:p1", "agent_session": {"value": "s1"}}, '
                    '{"pane_id": "w1:p2", "agent_session": null}, {"pane_id": "w1:p3"}]}}')

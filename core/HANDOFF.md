@@ -1,6 +1,6 @@
 # Inbox handoff
 
-Updated 2026-12-05T08:43Z.
+Updated 2026-12-05T18:41Z.
 
 ## State
 
@@ -70,6 +70,14 @@ Updated 2026-12-05T08:43Z.
   `item_hashes`, described in `CARD.md`. Something outside this repo reads them straight from
   `cards.json` today, to check an answer given by number against the item's text. Any redesign of
   the store must keep them, or an equivalent that check can read.
+- Terminals in the view (2026-12-05T18:41Z): `agent_rows` also returns `terminals`, the surface's
+  panes with no agent (`terminals` in a surface adapter). `:agents` lists them after the agents;
+  enter and `l` work on them, and `n` opens a new one (`open_terminal`). It is for running with
+  one agent or terminal to a place and the view as the only way between them. Seen against a
+  running herdr 0.9.5: listing, going to one, reading one, opening one. Not seen: the keys
+  pressed in the view inside herdr. Gap: when the surface moves an agent's pane to a new id and
+  reports an earlier session id for it, the session is live with no pane and the pane is listed
+  as unindexed.
 
 ## Next
 

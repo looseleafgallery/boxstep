@@ -1,6 +1,7 @@
 """boxstep ui: one full-screen view of boxstep's kinds, a list at a time.
 
-  :agents    every instance and every agent pane; enter goes to its pane, l shows its screen
+  :agents    every instance, every agent pane and every terminal; enter goes to its pane,
+             l shows its screen, n opens a new terminal
   :threads   what waits on the operator, ranked; enter opens a thread, y copies its answer,
              a answers it, p asks its agent for a printout, c asks it to explain again,
              d drops it
@@ -8,7 +9,8 @@
 Keys: j/k or the arrows move, g/G jump to the ends, / filters, : switches kind, r reloads,
 ? shows the keys, esc goes back, q quits.
 
-This file draws and reads keys. Its caller gives it six functions: `load(kind)` returns the
+This file draws and reads keys. Its caller gives it seven functions: `new()` opens a terminal
+and returns None or why it couldn't, `load(kind)` returns the
 kind's rows, `focus(row)` shows a row's pane, `read(row)` returns the recent screen of a row's
 pane, `copy(text)` puts text on the clipboard, `tell(row, verb)` sends printout, discuss or drop
 about a thread to its agent, and `rule(row, version, answer)` sends the operator's answer, giving (what to say, a check for
@@ -38,6 +40,7 @@ KEYS = [
     ("space / b", "a page down / up, in an open thread or screen"),
     ("enter", ":agents go to the agent's pane.  :threads open the thread; again, go to its agent's pane"),
     ("l", ":agents the agent's recent screen.  :threads open the thread"),
+    ("n", ":agents open a new terminal, in a place of its own, and go to it"),
     ("a", ":threads answer the thread: g or n on a go item, or type your answer to a decision; it is sent"),
     ("", "  to the agent's session for the version on screen, and recorded there"),
     ("y", ":threads copy the answer to type in the agent's session"),
@@ -48,8 +51,7 @@ KEYS = [
     ("v", "in an open thread: show or fold its earlier versions"),
     ("/", "filter this list; enter keeps it, esc clears it"),
     (":", "switch kind: agents, threads"),
-    ("r", "reload now"),
-    ("?", "these keys"),
+    ("r / ?", "reload now / these keys"),
     ("esc", "back: close this, clear the filter, then quit"),
     ("q", "quit"),
 ]
@@ -372,6 +374,8 @@ class State:
         list closes, and the view says so."""
         before = self.index(self.visible(now))
         self.data[self.kind] = list((data or {}).get(self.kind) or [])
+        if self.kind == "agents":
+            self.data[self.kind] += list((data or {}).get("terminals") or [])  # after the agents
         self.surface = (data or {}).get("surface")
         visible = self.visible(now)
         keys = [self.key(row) for row, _ in visible]
@@ -533,7 +537,7 @@ def _in_detail(state, key, again=None):
 
 def press(state, key, now):
     """One key. `key` is a character, or a name: UP, DOWN, LEFT, PGUP, PGDN, ENTER, ESC, BACKSPACE.
-    Returns None, "quit", "reload", ("focus", row), ("read", row), ("copy", text, what to say),
+    Returns None, "quit", "reload", ("new",), ("focus", row), ("read", row), ("copy", text, what to say),
     ("tell", row, verb) or ("rule", row, version, answer)."""
     if state.confirm is not None:
         (_, results), state.confirm = state.confirm, None
@@ -597,6 +601,8 @@ def press(state, key, now):
         state.entry = ("/", state.filter)
     elif key == "r":
         return "reload"
+    elif state.kind == "agents" and key == "n":
+        return ("new",)
     elif key in ("j", "DOWN", "k", "UP", "g", "G") and visible:
         at = {"j": at + 1, "DOWN": at + 1, "k": at - 1, "UP": at - 1, "g": 0, "G": len(visible) - 1}[key]
         state.selected = state.key(visible[max(0, min(at, len(visible) - 1))][0])
@@ -636,7 +642,7 @@ def show_screen(state, row, text):
 # ── drawing ──────────────────────────────────────────────────────────────────
 
 FOOT = {
-    "agents": "enter go to pane   l its screen   / filter   : kind   ? keys   q quit",
+    "agents": "enter go to pane   l its screen   n new terminal   / filter   : kind   ? keys   q quit",
     "threads": "enter open   a answer   y copy   p printout   c discuss   d drop   / filter   : kind   ? keys   q quit",
     "thread": "a answer   y/Y copy   p printout   c discuss   d drop   enter go to pane   v versions   esc back",
     "pick": "enter copy it   j/k move   esc back",
@@ -764,7 +770,7 @@ def watch(check, late, wait=WATCH_S, clock=time.time, sleep=time.sleep):
         sleep(0.2)
 
 
-def run(stdscr, load, focus, read, copy, tell, rule, kind="agents", paint_once=False):
+def run(stdscr, load, focus, read, copy, tell, rule, kind="agents", paint_once=False, new=None):
     curses.curs_set(0)
     try:
         curses.use_default_colors()
@@ -810,6 +816,11 @@ def run(stdscr, load, focus, read, copy, tell, rule, kind="agents", paint_once=F
             return 0
         if result == "reload":
             reload()
+        elif result and result[0] == "new":
+            why = new() if new else "nothing here can open a terminal"
+            if not why:
+                return 0
+            state.message = why
         elif result and result[0] == "focus":
             why = focus(result[1])
             if not why:
@@ -837,8 +848,8 @@ def run(stdscr, load, focus, read, copy, tell, rule, kind="agents", paint_once=F
             state.message = said
 
 
-def main(load, focus, read, copy, tell, rule, kind="agents", paint_once=False):
+def main(load, focus, read, copy, tell, rule, kind="agents", paint_once=False, new=None):
     if kind not in KINDS:
         raise ValueError("no kind called %s; there is: %s" % (kind, ", ".join(KINDS)))
     locale.setlocale(locale.LC_ALL, "")  # so the terminal's characters are read whole
-    return curses.wrapper(run, load, focus, read, copy, tell, rule, kind, paint_once)
+    return curses.wrapper(run, load, focus, read, copy, tell, rule, kind, paint_once, new)

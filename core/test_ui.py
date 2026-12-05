@@ -230,6 +230,34 @@ class Keys(unittest.TestCase):
         result = keys(state, "j", "ENTER")
         self.assertEqual((result[0], result[1]["pane"]), ("focus", "w1:p2"))
 
+    def terminal(self, pane="w3:p1", title="repo"):
+        return row(None, state="terminal", pane=pane, title=title, role=None, observed=None, task=None, session_id=None,
+                   place="repo / 1")
+
+    def test_terminals_are_listed_after_the_agents_and_enter_goes_to_one(self):
+        state = ui.State()
+        state.loaded({"agents": [row("dev", pane="w1:p2")], "terminals": [self.terminal()], "surface": "herdr"}, NOW)
+        self.assertEqual([cells for _, cells in state.visible(NOW)][1], ["repo", "-", "terminal", "-", "-", "-", "-", "repo / 1"])
+        result = keys(state, "G", "ENTER")
+        self.assertEqual((result[0], result[1]["pane"]), ("focus", "w3:p1"))
+        self.assertEqual(keys(state, "l")[0], "read")
+        keys(state, "/", "t", "e", "r", "m", "ENTER")
+        self.assertEqual([r["pane"] for r, _ in state.visible(NOW)], ["w3:p1"])  # the filter finds terminals by their state
+
+    def test_two_terminals_with_one_title_are_two_rows(self):
+        state = ui.State()
+        state.loaded({"agents": [], "terminals": [self.terminal("w3:p1"), self.terminal("w4:p1")], "surface": "herdr"}, NOW)
+        keys(state, "j")
+        self.assertEqual(keys(state, "ENTER")[1]["pane"], "w4:p1")
+
+    def test_n_asks_for_a_new_terminal_from_the_agents_list_only(self):
+        self.assertEqual(keys(self.three(), "n"), ("new",))
+        self.assertEqual(keys(loaded(), "n"), ("new",))  # with nothing listed too
+        self.assertIsNone(keys(threads(trow("dev", 3)), "n"))
+        state = self.three()
+        keys(state, "/", "n")
+        self.assertEqual(state.filter, "n")  # typed into a filter, it is a letter
+
     def test_enter_on_a_row_with_no_pane_says_why_and_goes_nowhere(self):
         state = self.three()
         self.assertIsNone(keys(state, "G", "ENTER"))
@@ -664,6 +692,11 @@ class Program(unittest.TestCase):
         self.assertIn("\u00e9", out)  # each key is painted as it is typed
         self.assertNotIn("\u00c3", out)
         self.assertNotIn("\u0105", out)
+
+    def test_n_says_why_when_no_terminal_can_be_opened_and_the_view_stays(self):
+        code, out = self.run_ui(send=b"nq")
+        self.assertEqual(code, 0)
+        self.assertIn("herdr can't be found", out)
 
     def test_paint_once_draws_and_exits(self):
         code, out = self.run_ui("--paint-once")
