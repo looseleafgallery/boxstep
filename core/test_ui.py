@@ -52,6 +52,10 @@ def threads(*rows, surface="herdr"):
     return state
 
 
+def thread_key_of(row):
+    return (row["handle"], row["number"])
+
+
 def text_of(state, width=100, height=40):
     return "\n".join(t for t, _ in ui.screen(state, NOW, width, height))
 
@@ -622,6 +626,46 @@ class Threads(unittest.TestCase):
         self.assertEqual(state.message, "dev#3 is closed or gone")
         self.assertIn("dev#3 is closed or gone", ui.screen(state, NOW, 100, 10)[-1][0])
 
+    def test_g_on_a_go_item_in_the_list_sends_go_at_once_for_the_version_on_screen(self):
+        state = threads(trow("dev", 3, kind="go", headline="push", version=2), trow("dev", 4))
+        result = keys(state, "g")
+        self.assertEqual((result[0], thread_key_of(result[1]), result[2], result[3]), ("rule", ("dev", "3"), 2, "go"))
+        self.assertEqual((state.confirm, state.message), (None, ""))
+
+    def test_g_sends_nothing_to_a_decision_a_ruled_or_closed_thread_or_one_with_no_pane(self):
+        for thread, why in (
+                (trow("dev", 4), "dev#4 is a decision, not a go item: a answers it"),
+                (trow("dev", 5, kind="go", group="ruled", ruling={"choice": "go"}), "dev#5 is already ruled; a change after a ruling is a new item"),
+                (trow("dev", 6, kind="go", group="closed", closed_at="2025-12-05T01:00:00Z"), "nothing sent: dev#6 is closed"),
+                (trow("ops", 2, kind="go", pane=None), "nothing sent: no session that holds ops is shown in a pane (no session holds it)")):
+            state = threads(thread)
+            self.assertIsNone(keys(state, "g"), why)
+            self.assertEqual((state.confirm, state.message), (None, why))
+
+    def test_g_only_says_so_when_a_reload_has_just_moved_the_selection_to_another_go_item(self):
+        first, second = trow("dev", 3, kind="go", headline="push one"), trow("dev", 7, kind="go", headline="push two")
+        state = threads(first, second)
+        state.loaded({"threads": [second], "surface": "herdr"}, NOW)  # dev#3 was closed elsewhere
+        self.assertEqual(state.selected, ("dev", "7"))
+        self.assertIsNone(keys(state, "g"))
+        self.assertEqual(state.message, "the list changed and dev#7 is now selected: g again sends go to it")
+        self.assertEqual(keys(state, "g")[3], "go")
+        state = threads(first, second)
+        state.loaded({"threads": [second], "surface": "herdr"}, NOW)
+        keys(state, "j")  # any key of the operator's shows they have looked again
+        self.assertEqual(keys(state, "g")[3], "go")
+        state = threads(first, second)
+        state.loaded({"threads": [first, second], "surface": "herdr"}, NOW)  # a reload that moves nothing
+        self.assertEqual(keys(state, "g")[3], "go")
+
+    def test_g_is_still_first_in_agents_and_in_an_open_thread_it_scrolls(self):
+        state = loaded(row("architect", pane="w1:p1"), row("dev", pane="w1:p2"))
+        keys(state, "G", "g")
+        self.assertEqual(state.selected[0], "architect")
+        state = threads(trow("dev", 3, kind="go", headline="push"))
+        self.assertIsNone(keys(state, "ENTER", "g"))
+        self.assertIsNotNone(state.detail)
+
     def test_a_on_a_go_item_asks_g_or_n_and_sends_for_the_version_on_screen(self):
         for opened in ((), ("ENTER",)):
             for key, want in (("g", "go"), ("n", "no")):
@@ -696,7 +740,7 @@ class Threads(unittest.TestCase):
         state = threads(trow("ops", 2, pane=None),
                         trow("dev", 6, group="closed", closed_at="2025-12-05T01:00:00Z"))
         for key in "pcd":
-            self.assertIsNone(keys(state, "g", key))
+            self.assertIsNone(keys(state, "k", key))  # back to the first row; g is no longer "first" in this list
             self.assertEqual(state.message, "nothing sent: no session that holds ops is shown in a pane (no session holds it)")
             self.assertIsNone(keys(state, "G", key))
             self.assertEqual(state.message, "nothing sent: dev#6 is closed")

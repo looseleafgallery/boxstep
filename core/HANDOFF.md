@@ -1,6 +1,6 @@
 # Inbox handoff
 
-Updated 2026-12-05T19:15Z.
+Updated 2026-12-05T20:20Z.
 
 ## State
 
@@ -92,6 +92,12 @@ Updated 2026-12-05T19:15Z.
   are still listed, and it is shown again when a session is placed in it or one of its own
   comes back (`_shown`). An instance with threads waiting, or a live session with no pane, is
   left alone. Tested through the view in a terminal of its own; not seen in herdr.
+- Go in one key (2026-12-05T20:20Z): in the `:threads` list, `g` on a go item sends go at once for the version
+  on screen (`_go_now`), with no second key; the operator asked for it. `g` is therefore no
+  longer "first" in that list (it still is in `:agents`, and it still scrolls an open thread).
+  When a reload took the selected row away and chose another, the first `g` only says which
+  row is now selected (`State.shifted`); any key clears that. `a` then `g` or `n` is unchanged.
+  Not seen: a go sent this way to a live session.
 
 ## Next
 
