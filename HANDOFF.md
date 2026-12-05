@@ -1,6 +1,6 @@
 # boxstep handoff
 
-Updated 2026-12-05T22:46Z.
+Updated 2026-12-05T22:54Z.
 
 ## State
 
@@ -14,7 +14,7 @@ Updated 2026-12-05T22:46Z.
   3. The old homes delete their copies.
 - **The index of instances and sessions is built** (2026-12-05), step 1 of four toward threads
   and views: `boxstep whoami`, `boxstep agents --json`, `boxstep hook claude-code`, `boxstep item-hash`. What it is and
-  where it departs from its brief: `docs/agent-model.md`.
+  where it departs from its brief: `docs/design-record.md`.
 - **Threads are built** (2026-12-05), step 2: each instance's items are threads in its own log,
   with `boxstep propose`, `context`, `outcome`, `drop`, `blocked`, `list`, `show`, `threads`.
   `herdr-inbox-ingest --agent` now reads and writes the caller's instance. The first command after
@@ -29,10 +29,15 @@ Updated 2026-12-05T22:46Z.
   - The view, step 3 (2026-12-05T07:44Z): `boxstep ui` shows `:agents` (enter goes to a pane, `l` shows its
     recent screen) and `:threads` (what waits on the operator, ranked; a thread opens with its
     context; `y` copies the answer to type; `p` asks its agent for a printout, `c` to explain
-    again, `d` drops it, each sent to the agent's session). herdr plugin `signal426.ui` opens either.
+    again, `d` drops it, each sent to the agent's session). herdr plugin `boxstep.ui` opens either.
     Not live until `install.sh` is re-run, and it has no key yet.
   - Terminals in the view (2026-12-05T20:37Z): `:terminals` lists the surface's panes with no agent, and `n`
     there opens a new terminal in a place of its own. Detail: `core/HANDOFF.md`.
+  - 2026-12-05T22:53Z: the view's herdr plugin is `boxstep.ui`, not `signal426.ui`. herdr reads the
+    id from the manifest, so a pull renames it with no install step; a key bound to the old id
+    opens nothing until it names the new one.
+  - 2026-12-05T22:54Z: `docs/agent-model.md` is rewritten for a reader new to boxstep; what it held
+    before (decisions, measurements, design changes) is `docs/design-record.md`, word for word.
   - Starting an agent from the view (2026-12-05T22:46Z): `n` in `:agents` lists the harness's roles, then
     asks for a folder on a line that begins as home, and starts a session there in a place of
     its own. Detail: `core/HANDOFF.md`.

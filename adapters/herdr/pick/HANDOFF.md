@@ -4,7 +4,7 @@ Updated 2026-12-05T07:44Z.
 
 ## State
 
-- `boxstep ui` (`core/ui.py`, plugin `signal426.ui` in `adapters/herdr/ui/`) shows the same rows
+- `boxstep ui` (`core/ui.py`, plugin `boxstep.ui` in `adapters/herdr/ui/`) shows the same rows
   and goes to a pane. It is meant to take this picker's place once the operator has used it; the
   picker is unchanged until then. In the view `l` shows the selected agent's recent screen.
 

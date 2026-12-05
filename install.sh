@@ -5,7 +5,7 @@
 #   ~/.local/bin/herdr-inbox-ingest          the writer and reader of lists and cards
 #   ~/.local/bin/herdr-agent-focus.sh        jumps to a session's pane by name
 #   ~/.claude/hooks/herdr-answers-guard.py   the Claude Code hook; registering it is the settings' job
-#   herdr plugins signal426.inbox, signal426.pick and signal426.ui
+#   herdr plugins signal426.inbox, signal426.pick and boxstep.ui
 #
 # A link or plugin that points somewhere else is yours and is left alone. To take one over from a
 # checkout these files used to live in, name that checkout: --replace-from DIR, as often as needed.
@@ -91,7 +91,7 @@ herdr=$(command -v herdr || echo "$BIN/herdr")
 if [ -x "$herdr" ]; then
     plugin signal426.inbox "$HERE/adapters/herdr/inbox"
     plugin signal426.pick "$HERE/adapters/herdr/pick"
-    plugin signal426.ui "$HERE/adapters/herdr/ui"
+    plugin boxstep.ui "$HERE/adapters/herdr/ui"
 else
     say "skipped" "herdr not found, so the inbox, picker and view plugins aren't linked"
 fi
