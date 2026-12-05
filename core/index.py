@@ -139,10 +139,16 @@ def continue_or_new(idx, role, now):
     return handle, open_
 
 
+def _shown(idx, handle):
+    """An instance a session runs in is on the list again."""
+    (idx["instances"].get(handle) or {}).pop("hidden_at", None)
+
+
 def _live(idx, session):
     idx["seq"] += 1
     session["live_seq"] = idx["seq"]
     session["ended_at"] = session["end_reason"] = None
+    _shown(idx, session.get("instance"))
 
 
 def _end(session, reason, now):
@@ -156,6 +162,7 @@ def _placed(idx, sid, handle):
     if session.get("instance") not in (None, handle):
         raise ValueError("session %s is already in %s" % (sid, session["instance"]))
     session["instance"] = handle
+    _shown(idx, handle)
     session.pop("pending", None)
     session.pop("child_of", None)
 
@@ -292,6 +299,21 @@ def session_ended(idx, sid, reason, now=None):
     session = idx["sessions"].get(sid)
     if session and not session.get("ended_at"):
         _end(session, reason or "other", now or now_iso())
+
+
+def instance_hidden(idx, handle, now=None):
+    """InstanceHidden: the operator put an instance with no running session out of sight. It keeps
+    its handle, its sessions and its threads, and is shown again when a session runs in it.
+    INVARIANT: I3, I6. Nothing is deleted, so no handle or thread number is ever given twice."""
+    if handle not in idx["instances"]:
+        raise ValueError("there is no instance called %s" % handle)
+    if writer(idx, handle):
+        raise ValueError("a session is running in %s" % handle)
+    idx["instances"][handle]["hidden_at"] = now or now_iso()
+
+
+def hidden(idx, handle):
+    return bool(idx["instances"][handle].get("hidden_at"))
 
 
 def reconcile(idx, surface, pane_ids, now=None, alive=None, reported=None):

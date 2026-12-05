@@ -1,6 +1,6 @@
 # Inbox handoff
 
-Updated 2026-12-05T19:04Z.
+Updated 2026-12-05T19:15Z.
 
 ## State
 
@@ -85,6 +85,13 @@ Updated 2026-12-05T19:04Z.
   (`State.only`), and `f` again or esc lists all. Seen against a running herdr 0.9.5: the
   adapter's `close` on a throwaway workspace, which went with its only pane. Not seen: the keys
   pressed in the view inside herdr, or a running agent's pane closed this way.
+- Taking an instance off the list (2026-12-05T19:15Z): in `:agents`, `d` and `y` on an instance with no
+  session and nothing waiting hide it (`index.instance_hidden`, `hidden_at` on the instance).
+  The operator's case: the rows he wanted gone had no pane, so closing a pane did nothing for
+  them. Nothing is deleted: the instance keeps its handle, sessions and threads, its threads
+  are still listed, and it is shown again when a session is placed in it or one of its own
+  comes back (`_shown`). An instance with threads waiting, or a live session with no pane, is
+  left alone. Tested through the view in a terminal of its own; not seen in herdr.
 
 ## Next
 

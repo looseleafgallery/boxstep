@@ -667,6 +667,14 @@ def cmd_ui(kind, paint_once):
             return "nothing here can close a pane on %s" % (row.get("surface") or "an unknown surface")
         return mod.close(os.environ, row["pane"])
 
+    def hide(row):
+        try:
+            with index.changing() as idx:
+                index.instance_hidden(idx, row.get("handle"))
+        except ValueError as e:
+            return str(e)
+        return None
+
     def read(row):
         mod = surface(row, "read")
         if not mod:
@@ -676,7 +684,7 @@ def cmd_ui(kind, paint_once):
     try:
         return ui.main(lambda kind: thread_rows(mods) if kind == "threads" else agent_rows(mods), focus, read, copy_text,
                        lambda row, verb: tell(mods, row, verb),
-                       lambda row, version, answer: rule_and_watch(mods, row, version, answer), kind, paint_once, new, close)
+                       lambda row, version, answer: rule_and_watch(mods, row, version, answer), kind, paint_once, new, close, hide)
     except ValueError as e:
         print("boxstep: %s" % e, file=sys.stderr)
         return 2
@@ -733,8 +741,8 @@ def thread_rows(mods, now=None):
 
 
 def agent_rows(mods):
-    """Every instance and every agent pane, one row each, with the surface that was asked, and
-    under `terminals` the surface's panes that hold no agent."""
+    """Every instance the operator has not hidden and every agent pane, one row each, with the
+    surface that was asked, and under `terminals` the surface's panes that hold no agent."""
     panes, surface = None, None
     for mod in mods:
         if hasattr(mod, "panes"):
@@ -753,6 +761,8 @@ def agent_rows(mods):
     by_pane = {p["pane"]: p for p in panes or []}
     rows, shown = [], set()
     for handle in sorted(idx["instances"]):
+        if index.hidden(idx, handle):
+            continue  # put out of sight by the operator; its threads are still listed
         sid = index.last_session(idx, handle)
         session = idx["sessions"].get(sid) or {}
         live = index.writer(idx, handle) is not None

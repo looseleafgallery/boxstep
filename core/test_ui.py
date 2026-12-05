@@ -272,9 +272,9 @@ class Keys(unittest.TestCase):
 
     def test_d_on_a_terminal_names_it_and_a_row_with_no_pane_is_left_alone(self):
         state = ui.State()
-        state.loaded({"agents": [row("dev.2", state="idle", pane=None)], "terminals": [self.terminal()], "surface": "herdr"}, NOW)
+        state.loaded({"agents": [row("dev.2", pane=None)], "terminals": [self.terminal()], "surface": "herdr"}, NOW)
         self.assertIsNone(keys(state, "d"))
-        self.assertEqual((state.confirm, state.message), (None, "dev.2 has no pane to close (idle)"))
+        self.assertEqual((state.confirm, state.message), (None, "dev.2 has no pane to close (live)"))
         keys(state, "j", "d")
         self.assertEqual(state.confirm[0], "close the terminal repo? y to confirm, any other key cancels")
         self.assertEqual(keys(state, "y")[1]["pane"], "w3:p1")
@@ -289,6 +289,24 @@ class Keys(unittest.TestCase):
         ui.show_screen(state, state.rows[0], "its screen")
         keys(state, "d")
         self.assertIsNone(state.confirm)
+
+    def test_d_on_an_instance_with_no_session_asks_to_take_it_off_the_list(self):
+        state = self.three()
+        self.assertIsNone(keys(state, "G", "d"))
+        self.assertEqual(state.confirm[0], "take dev.2 off this list? No session runs in it; it is back when one does. "
+                                           "y to confirm, any other key cancels")
+        result = keys(state, "y")
+        self.assertEqual((result[0], result[1]["handle"]), ("hide", "dev.2"))
+        state = self.three()
+        self.assertIsNone(keys(state, "G", "d", "n"))
+        self.assertEqual((state.confirm, state.message), (None, "cancelled: nothing changed"))
+
+    def test_d_leaves_a_row_with_threads_waiting_or_a_live_session_with_no_pane(self):
+        state = loaded(row("qa", state="orphan", pane=None, waiting=2), row("dev", pane=None))
+        keys(state, "d")
+        self.assertEqual((state.confirm, state.message), (None, "qa has no session but 2 waiting on you: answer or drop those first"))
+        keys(state, "j", "d")
+        self.assertEqual((state.confirm, state.message), (None, "dev has no pane to close (live)"))
 
     def test_enter_on_a_row_with_no_pane_says_why_and_goes_nowhere(self):
         state = self.three()
@@ -727,11 +745,11 @@ class Threads(unittest.TestCase):
 class Program(unittest.TestCase):
     """`boxstep ui` in a terminal of its own, against an empty store and no surface."""
 
-    def run_ui(self, *args, send=b"", wait=1.5, locale=None):
+    def run_ui(self, *args, send=b"", wait=1.5, locale=None, env=None, then=b""):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        env = {"HOME": tmp.name, "PATH": "/usr/bin:/bin", "TERM": "xterm-256color",
-               "XDG_STATE_HOME": os.path.join(tmp.name, "state"), "XDG_CACHE_HOME": os.path.join(tmp.name, "cache")}
+        env = dict(env or {"HOME": tmp.name, "PATH": "/usr/bin:/bin", "TERM": "xterm-256color",
+                           "XDG_STATE_HOME": os.path.join(tmp.name, "state"), "XDG_CACHE_HOME": os.path.join(tmp.name, "cache")})
         if locale:
             env["LC_ALL"] = locale
         pid, fd = pty.fork()
@@ -753,6 +771,9 @@ class Program(unittest.TestCase):
                 time.sleep(0.1)
                 os.write(fd, send)
                 sent = True
+            elif sent and then and b"off the list" in out:
+                os.write(fd, then)
+                then = b""
         _, status = os.waitpid(pid, 0)
         os.close(fd)
         return os.waitstatus_to_exitcode(status), out.decode("utf-8", "replace")
@@ -775,6 +796,23 @@ class Program(unittest.TestCase):
         code, out = self.run_ui(send=b"nq")
         self.assertEqual(code, 0)
         self.assertIn("herdr can't be found", out)
+
+    def test_d_and_y_take_an_instance_with_no_session_off_the_list_and_it_stays_off(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        env = {"HOME": tmp.name, "PATH": "/usr/bin:/bin", "TERM": "xterm-256color",
+               "XDG_STATE_HOME": os.path.join(tmp.name, "state"), "XDG_CACHE_HOME": os.path.join(tmp.name, "cache")}
+        boxstep = lambda *args, **kw: subprocess.run([sys.executable, os.path.join(HERE, "boxstep.py"), *args],
+                                                     capture_output=True, text=True, env=env, **kw)
+        for event, more in (("SessionStart", '"source": "startup", "agent_type": "dev"'), ("SessionEnd", '"reason": "other"')):
+            boxstep("hook", "claude-code", input='{"hook_event_name": "%s", "session_id": "s1", %s}' % (event, more))
+        self.assertIn('"handle": "dev"', boxstep("agents", "--json").stdout)
+        code, out = self.run_ui(send=b"dy", env=env, then=b"q")
+        self.assertEqual(code, 0)
+        self.assertIn("dev is off the list until a session runs in it", out)
+        self.assertNotIn('"handle": "dev"', boxstep("agents", "--json").stdout)
+        boxstep("hook", "claude-code", input='{"hook_event_name": "SessionStart", "session_id": "s2", "source": "startup", "agent_type": "dev"}')
+        self.assertIn('"handle": "dev"', boxstep("agents", "--json").stdout)  # back, under the same handle
 
     def test_paint_once_draws_and_exits(self):
         code, out = self.run_ui("--paint-once")
