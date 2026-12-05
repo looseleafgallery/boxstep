@@ -1,6 +1,6 @@
 # Agent model
 
-Written 2026-12-01T23:09Z, updated 2026-12-05T08:22Z. The index of instances and sessions, threads and
+Written 2026-12-01T23:09Z, updated 2026-12-05T08:33Z. The index of instances and sessions, threads and
 rulings are built ("What is built"); grants and the views are not.
 
 ## Decisions
@@ -197,6 +197,13 @@ Where the build departs from the architect's brief of 2026-12-05, and why.
   The plan had a thread's option keys rule directly, with `g` and `n` on a go item. Those keys
   are the view's own (b, c, d, g, j, k, l, p, q, r, v, y), so `a` opens answering: `g` or `n`
   on a go item, a typed line on a decision. The typed line also carries a note or a free answer.
+- **A note sent from the view records what arrived, and the view reads it back** (2026-12-05).
+  Observed: two delivered lines arrived without their final full stop. One was typed in the
+  view by the operator, who is unsure the stop was typed; the same text sent again arrived
+  whole, as did `b, ok?` and `b, x. y`. The other, `drop #42: dropped from the view.`, was a
+  shell argument and is unexplained. The view shows what was recorded after every send; that
+  is the standing check. An answer holding a control or format character is refused before
+  sending, since a pane can take one as a key.
 - **`boxstep hook` takes the adapter's name** (`boxstep hook claude-code`). The brief had no
   argument. `core/` may not name a harness, so the caller does.
 - **A session the index has never seen is indexed at its next SessionStart or prompt,** by the

@@ -184,7 +184,8 @@ acting session's id or null. `ThreadBlocked` names what it waits on as `on`.
 | `c` | `discuss #3: explain it again from scratch, as if I had not seen it.` | Nothing. |
 | `d` | `drop #3: dropped from the view.` | `ThreadDropped`, `by` `operator`, by the session's prompt hook when the line arrives; the reason is kept as `drop_reason`. |
 
-An answer sent with `a` passes through the surface, which was seen dropping a trailing full
+An answer holding a control or format character (a pasted escape, a zero-width or
+direction mark) is not sent. An answer sent with `a` passes through the surface, which was seen dropping a trailing full
 stop (2026-12-05, twice): `said` and `note` record what arrived, not what was typed. The number,
 version and choice are what bind a ruling. After sending, the view watches the thread for up to
 5 seconds and says what was recorded (`recorded dev#3@2: b, note "fine"`), marks a recorded

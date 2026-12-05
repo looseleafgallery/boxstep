@@ -477,6 +477,16 @@ class Commands(unittest.TestCase):
         self.assertEqual(self.sent(), [])
         self.assertEqual(self.rule("dev", 4, 1, "one line\nnot two"), "sent to dev: 4@1: one line not two")
 
+    def test_an_answer_holding_a_control_or_format_character_is_not_sent(self):
+        self.held_in_a_pane()
+        self.boxstep("propose", stdin='{"question": "Which?", "options": [{"key": "a"}, {"key": "b"}]}', session="s1")  # 4
+        for ch in ("\x7f", "\x9b", "\u202e", "\u200b", "\x1b"):
+            self.assertEqual(self.rule("dev", 4, 1, "b, fi%sne" % ch),
+                             "nothing sent: the answer holds a control character (U+%04X); type it without" % ord(ch), repr(ch))
+        self.assertEqual(self.sent(), [])
+        self.assertEqual(self.rule("dev", 4, 1, 'b, "quoted" (paren) \u00e9'), 'sent to dev: 4@1: b, "quoted" (paren) \u00e9')
+        self.assertEqual(self.sent(), ['p1|4@1: b, "quoted" (paren) \u00e9'])
+
     def test_a_ruling_is_not_sent_to_a_session_that_does_not_hold_its_instance(self):
         self.held_in_a_pane()
         self.boxstep("hook", "claude-code", stdin=json.dumps({"hook_event_name": "SessionEnd", "session_id": "s1", "reason": "other"}))

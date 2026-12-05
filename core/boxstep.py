@@ -33,6 +33,7 @@ import subprocess
 import sys
 import time
 import traceback
+import unicodedata
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 sys.path.insert(0, HERE)
@@ -546,8 +547,8 @@ def rule_from_view(mods, row, version, answer):
     """Sends the operator's answer to a thread, bound to the version they were shown, to the
     session that holds its instance: `go 3@2`, `no 3@2` or `3@2: <their words>`. The thread is
     read again first: nothing is sent when it is closed, already ruled, or at another version,
-    or when the answer is one the thread can't take or would read as more than one answer. The
-    session's prompt hook records the ruling when the line arrives. Returns what to say."""
+    or when the answer is one the thread can't take, holds a control or format character, or
+    would read as more than one answer. The session's prompt hook records the ruling when the line arrives. Returns what to say."""
     handle, number = row.get("handle") or "", str(row.get("number") or "")
     if not number.isdigit() or not threads.HANDLE.fullmatch(handle) or not isinstance(version, int):
         return "nothing sent: this row names no thread"
@@ -561,6 +562,9 @@ def rule_from_view(mods, row, version, answer):
     if at != version:
         return "nothing sent: %s is at version %d now; you saw version %d. Read it again" % (name, at, version)
     answer = " ".join(str(answer or "").split())
+    odd = next((ch for ch in answer if unicodedata.category(ch).startswith("C")), None)
+    if odd:  # the line is typed into a pane, where such a character can act as a key
+        return "nothing sent: the answer holds a control character (U+%04X); type it without" % ord(odd)
     verb = answer if answer in ("go", "no") else "answer"
     try:
         threads.choice_of(thread, verb, answer)
