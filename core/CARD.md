@@ -132,3 +132,26 @@ No Claude session may write under any `answers/` folder. `adapters/claude-code/h
 allows reads, and moves from `answers/` into that same `answers/applied/` or `answers/failed/`.
 
 `y` on a go card copies `go <id> @ <marker>`. The operator pastes it into the acting session.
+
+## The index: `boxstep`
+
+Instances and sessions, kept apart from lists and cards: see `docs/agent-model.md` and
+`invariants.md`. The store is `$XDG_STATE_HOME/boxstep` (default `~/.local/state/boxstep`). Nothing
+but `boxstep` reads or writes it.
+
+| Command | What it does |
+|---|---|
+| `boxstep whoami` | Prints the handle of the instance the calling session belongs to. Exits 1 when the caller is not an indexed session. `--json` gives `handle`, `role`, `session_id`, `writer` and `others`, the role's other instances. |
+| `boxstep agents --json` | `{"agents": [...], "surface": <name or null>}`: one row per instance, then one per agent pane the index doesn't know. |
+| `boxstep hook <adapter>` | A harness adapter's hook entry, with the hook's input on stdin. Always exits 0; errors go to `hook-errors.log` in the store. Prints one line when it makes a new instance while earlier ones of the role have no live session. |
+
+A row of `agents`:
+
+| Field | Meaning |
+|---|---|
+| `handle`, `role` | the instance; both null for an unindexed pane |
+| `state` | `live`, `orphan` (no live session, items waiting), `idle` (no live session, nothing waiting) or `unindexed` |
+| `session_id`, `title` | the instance's live session, else its last one |
+| `observed` | the status the surface reports for the pane; null without one |
+| `waiting`, `oldest_waiting` | open items on the list kept under `title`, and the oldest one's `created_at`. A stand-in until threads exist |
+| `task`, `surface`, `pane`, `place`, `dir` | from the surface: the pane's title, the surface's name, the pane id, where it is, and its folder |

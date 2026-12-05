@@ -10,17 +10,22 @@ it, and when, is not decided here; whoever uses it decides that.
 
 | Path | What it is |
 |---|---|
+| `core/boxstep.py` | the command line, installed as `boxstep`: the index of instances and sessions |
+| `core/index.py` | the index and its lifecycle rules ([`docs/agent-model.md`](docs/agent-model.md), [`invariants.md`](invariants.md)) |
 | `core/ingest.py` | the command line, installed as `herdr-inbox-ingest`: writes and reads lists and cards |
 | `core/inbox.py` | the pane the operator reads and answers in |
 | [`core/CARD.md`](core/CARD.md) | the contract: card fields, sources, an agent's list, answers, and the command line |
 | [`docs/agent-model.md`](docs/agent-model.md) | design, not built: roles, instances, sessions and how a list follows them |
 | `adapters/herdr/inbox/` | herdr plugin `signal426.inbox`, which opens the pane as a popup |
 | `adapters/herdr/pick/` | herdr plugin `signal426.pick`, the agent picker, which shows each agent's open count |
+| `adapters/herdr/adapter.py` | herdr as a surface: where a session is shown, and each agent pane's status |
+| `adapters/claude-code/adapter.py` | Claude Code as a harness: its hook input as session events |
 | `adapters/herdr/agent-focus.sh` | jumps to the pane running a named session |
 | `adapters/claude-code/herdr-answers-guard.py` | Claude Code hook that keeps sessions from writing answers |
 
-The store is `~/.cache/herdr-inbox` (or `$XDG_CACHE_HOME/herdr-inbox`). Nothing outside this repo
-reads or writes its files: use `herdr-inbox-ingest`.
+Lists and cards are stored in `~/.cache/herdr-inbox` (or `$XDG_CACHE_HOME/herdr-inbox`), the index
+in `~/.local/state/boxstep` (or `$XDG_STATE_HOME/boxstep`). Nothing outside this repo reads or
+writes their files: use `herdr-inbox-ingest` and `boxstep`.
 
 Code that names a multiplexer or an agent harness belongs under `adapters/`. `core/` still calls
 herdr and reads Claude Code's session id in a few places; those move out in later steps.
@@ -32,7 +37,7 @@ herdr and reads Claude Code's session id in a few places; those move out in late
 
 `install.sh` makes these, and changes nothing that isn't its own:
 
-- `~/.local/bin/herdr-inbox-ingest` and `~/.local/bin/herdr-agent-focus.sh`
+- `~/.local/bin/boxstep`, `~/.local/bin/herdr-inbox-ingest` and `~/.local/bin/herdr-agent-focus.sh`
 - `~/.claude/hooks/herdr-answers-guard.py`
 - the herdr plugins `signal426.inbox` and `signal426.pick`, when herdr is installed
 
@@ -40,13 +45,14 @@ A link or plugin that points somewhere else is left alone. To take one over from
 files used to live in, name it: `./install.sh --replace-from <that checkout>`, as often as needed.
 
 Not done here, because it belongs to the machine's own setup: key bindings for the plugins and the
-jump script, registering the hook in Claude Code's settings (the entry is in
+jump script, registering the two hooks in Claude Code's settings (the entries are in
 [`adapters/claude-code/HANDOFF.md`](adapters/claude-code/HANDOFF.md)), and installing `fzf` and `jq`
-for the picker.
+for the picker. Until the index hook is registered the index stays empty, and the picker shows
+each pane by its title.
 
 The links point into this checkout, so a pull installs the new version, and checking out a branch
 without a file removes it.
 
 ## Tests
 
-    python3 -m unittest core/test_inbox.py adapters/claude-code/test_herdr_answers_guard.py test_install.py
+    python3 -m unittest core/test_inbox.py core/test_index.py adapters/claude-code/test_herdr_answers_guard.py adapters/claude-code/test_adapter.py adapters/herdr/test_adapter.py test_install.py

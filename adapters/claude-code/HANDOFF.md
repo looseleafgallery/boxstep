@@ -1,6 +1,35 @@
-# Answers guard handoff
+# Claude Code adapter handoff
 
-Updated 2026-12-01T20:15Z. Moved here with the script.
+Updated 2026-12-05T05:03Z. Moved here with the script.
+
+## adapter.py: the index hook
+
+Turns Claude Code's hook input into `SessionStarted`, `SessionRenamed` and `SessionEnded` for
+boxstep's index. `boxstep hook claude-code` is its entry. It reads `session_id`, `source`,
+`reason`, `session_title`, `agent_type` and `transcript_path`, and never the prompt.
+
+To register it, add this group to each of `SessionStart`, `UserPromptSubmit` and `SessionEnd` in
+`hooks` in `~/.claude/settings.json`:
+
+```json
+{
+  "hooks": [
+    {
+      "type": "command",
+      "command": "f=\"$HOME/.local/bin/boxstep\"; [ -x \"$f\" ] || exit 0; exec \"$f\" hook claude-code",
+      "timeout": 10
+    }
+  ]
+}
+```
+
+- The hook always exits 0. What goes wrong is written to `hook-errors.log` in the store.
+- On SessionStart it prints one line when it makes a new instance while earlier ones of the role
+  have no live session. Claude Code adds a SessionStart hook's output to the session's context.
+- Not registered anywhere yet (2026-12-05). Run by real headless sessions through a scratch
+  settings file only.
+
+Tests: `python3 -m unittest adapters/claude-code/test_adapter.py`.
 
 ## herdr-answers-guard.py
 
