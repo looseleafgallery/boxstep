@@ -1,0 +1,14 @@
+id = "signal426.ui"
+name = "boxstep"
+version = "0.1.0"
+min_herdr_version = "0.7.4"
+description = "The full-screen view of agents: every instance and pane, and a jump to one"
+platforms = ["macos", "linux"]
+
+[[panes]]
+id = "agents"
+title = "Agents"
+# Fills the window over the active pane (the operator's choice, 2026-12-05).
+placement = "zoomed"
+# Runs from this plugin's folder. Enter goes to the agent's pane, q closes.
+command = ["python3", "boxstep.py", "ui", "--kind", "agents"]
