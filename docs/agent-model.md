@@ -1,6 +1,6 @@
 # Agent model
 
-Written 2026-12-01T23:09Z, updated 2026-12-05T08:06Z. The index of instances and sessions, threads and
+Written 2026-12-01T23:09Z, updated 2026-12-05T08:12Z. The index of instances and sessions, threads and
 rulings are built ("What is built"); grants and the views are not.
 
 ## Decisions
@@ -198,6 +198,31 @@ Where the build departs from the architect's brief of 2026-12-05, and why.
   pane is not used: after a fork herdr went on reporting the old id. So `boxstep agents` matches a
   pane to a live session by its id, else by the pane the session started in.
 - **A subagent's hook input is ignored:** it carries its parent's session id.
+- **A session's life is its process, not its pane** (2026-12-05). A running background session's
+  pane was closed and the session shown again in another pane; boxstep ended it as `pane-gone`,
+  its instance lost its writer, and its next prompt started it again in the gone pane. Now a
+  session whose pane is gone ends only when its process is not running: the harness adapter says
+  whether the recorded pid is still that Claude Code process, by when it began. A running one
+  stays live, keeps its instance, and has no placement. An unplaced session ends
+  (`process-gone`) once its process is gone. I1 means what it meant; how "live" is told changed.
+- **Where a session is shown comes from the surface, never from a spare process's environment.**
+  Claude Code starts background processes ahead of time (`claude bg-spare` under
+  `claude bg-pty-host`); a session that later runs in one inherits the environment of whatever
+  started the spare, so its pane id there says nothing. For such a session the environment is
+  ignored. A session with no placement takes the pane herdr itself reports for its id. A report
+  naming another live session takes the pane from a session recorded there; a report naming an
+  ended session moves nothing (after a fork herdr went on reporting the old id).
+  Measured 2026-12-05: herdr reports no session for a pane holding `claude attach <id>`. So
+  where the surface reports none, the command a pane holds is asked for (one call to herdr for
+  each such agent pane, 3 ms each here), and a harness's attach client names the start of its
+  session's id. That joins the pane to a session only when it is the start of exactly one
+  session id in the index. An attach by name (`claude attach dev`) joins nothing, so that
+  session's row says it isn't shown in a pane boxstep can find. If herdr comes to report a
+  session for attach clients, no pane is left to ask about and this path goes quiet on its own.
+- **A live session with no recorded process and no placement is never ended by a check:**
+  nothing is there to judge it by. Sessions indexed before processes were recorded can be in
+  that state and go on holding their instance. Ending the session (its SessionEnd, or `/exit`
+  in it) clears it.
 - **A session killed with SIGKILL in a pane that stays open counts as live** until the pane closes.
   Candidate fix, not built: Claude Code lists its running sessions with their pids
   (`claude agents --json`), which the adapter could use to tell a dead session without the pane.

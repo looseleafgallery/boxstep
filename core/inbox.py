@@ -243,7 +243,36 @@ def card_agent(card):
     return clean(card.get("session") or card.get("agent"))
 
 
+def index_panes(doc):
+    """{name: pane} from what `boxstep agents --json` prints: an instance's handle to the pane of
+    the live session that holds it, and a pane the index doesn't know to its title. A handle
+    wins over a title, and a contended session's pane is nobody's."""
+    names = {}
+    for row in doc.get("agents") or []:
+        if row.get("pane") and row.get("state") == "unindexed" and row.get("title"):
+            names.setdefault(row["title"], row["pane"])
+    for row in doc.get("agents") or []:
+        if row.get("pane") and row.get("state") == "live" and row.get("handle"):
+            names[row["handle"]] = row["pane"]
+    return names
+
+
 def session_panes(herdr):
+    """Map an agent's name to its pane id. boxstep's index is asked first: it knows where a
+    session is shown even when the surface reports no session for the pane. When it can't be
+    asked, the names come from the transcripts of the sessions the surface reports."""
+    try:
+        out = subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.realpath(__file__)), "boxstep.py"),
+                              "agents", "--json"], capture_output=True, text=True, timeout=10)
+        doc = json.loads(out.stdout) if out.returncode == 0 else None
+    except (OSError, ValueError, subprocess.SubprocessError):
+        doc = None
+    if isinstance(doc, dict) and doc.get("surface"):
+        return index_panes(doc)
+    return transcript_panes(herdr)
+
+
+def transcript_panes(herdr):
     """Map Claude session name to herdr pane id; `agent focus` takes pane ids, not terminal ids.
 
     herdr knows each pane's Claude session id, not its /rename name. The name

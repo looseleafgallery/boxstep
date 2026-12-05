@@ -88,15 +88,47 @@ def read(env, pane, lines=200):
     return out.stdout, None
 
 
-def pane_ids(env):
-    """Every pane herdr has, agent or not, or None when herdr can't be asked."""
+_AGENT_PANES = None  # the panes the last listing said hold an agent
+
+
+def pane_sessions(env):
+    """{pane: the session id herdr itself reports for it, or None}, for every pane herdr has,
+    agent or not. None when herdr can't be asked."""
+    global _AGENT_PANES
     binary = _binary(env)
     if not binary:
         return None
     try:
-        return [p["pane_id"] for p in _call(binary, "pane", "list")["panes"]]
-    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+        panes = _call(binary, "pane", "list")["panes"]
+        found = {p["pane_id"]: (p.get("agent_session") or {}).get("value") or None for p in panes}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError):
         return None
+    _AGENT_PANES = {p["pane_id"] for p in panes if p.get("agent")}
+    return found
+
+
+def pane_commands(env, panes):
+    """{pane: the command line of its foreground process}, for those of `panes` that hold an
+    agent. One call to herdr for each, so ask only about panes herdr reports no session for."""
+    binary = _binary(env)
+    found = {}
+    for pane in panes if binary else []:
+        if _AGENT_PANES is not None and pane not in _AGENT_PANES:
+            continue
+        try:
+            procs = _call(binary, "pane", "process-info", "--pane", pane)["process_info"]["foreground_processes"]
+            argv = procs[0]["argv"]
+        except (OSError, ValueError, KeyError, TypeError, IndexError, subprocess.SubprocessError):
+            continue
+        if isinstance(argv, list) and all(isinstance(a, str) for a in argv):
+            found[pane] = argv
+    return found
+
+
+def pane_ids(env):
+    """Every pane herdr has, agent or not, or None when herdr can't be asked."""
+    found = pane_sessions(env)
+    return None if found is None else list(found)
 
 
 def panes(env):
