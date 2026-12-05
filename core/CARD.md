@@ -197,7 +197,10 @@ current when it was typed, `said` the answering line as typed. `choice` is `go`,
 key, or the text of a free answer. On a decision, `3: b` or `3: b, because it is cheaper` chooses option `b`
 and `note` is `because it is cheaper`: the key must be the whole answer or be followed by `,` `.`
 `:` `;` or ` - `. Any other text is a free answer, so `3: a mix of both` does not choose `a`. A go
-item takes only `go` and `no`: a text answer to one records nothing and the session is told. Only the first ruling on a thread is
+item takes only `go` and `no`: a text answer to one records nothing and the session is told.
+A line that is not in answer form but names a thread still waiting for its answer after `go`,
+`no` or `drop` ("ah yes sorry, go 3") records nothing, and the hook prints
+`boxstep: #3 looks answered in prose; nothing recorded. Type go 3 on its own line.` Only the first ruling on a thread is
 recorded, and only from the session that holds the instance. An adapter passes on only what the
 operator typed: never a message from another session, never pasted text it can tell apart. `core/answers.py` is the grammar.
 

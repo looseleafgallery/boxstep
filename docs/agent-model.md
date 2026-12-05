@@ -1,6 +1,6 @@
 # Agent model
 
-Written 2026-12-01T23:09Z, updated 2026-12-05T07:19Z. The index of instances and sessions, threads and
+Written 2026-12-01T23:09Z, updated 2026-12-05T07:35Z. The index of instances and sessions, threads and
 rulings are built ("What is built"); grants and the views are not.
 
 ## Decisions
@@ -59,6 +59,12 @@ architect relayed them; the answers were read from that session's record.
   prompt and send-keys)?"
   Answer (06:28:37Z): "go 19". The Claude Code guard refuses a tool call that has herdr type into
   a pane. It stops mistakes and casual forgery, not a script written to a file and run later.
+- **#23.** Question: "boxstep: when you answer in prose ("ah yes sorry, go 31"), should it record
+  a ruling, or record nothing and tell you so?"
+  Answer (07:32:05Z): "23: strict". Only a line wholly in answer form rules. Prose that names a
+  thread still waiting for its answer after go, no or drop records nothing, and the session is
+  told to type the answer on its own line. The notice only informs, so "don't go 31 yet" gets it
+  too.
 
 ## The model
 
