@@ -1,7 +1,8 @@
 """boxstep ui: one full-screen view of boxstep's kinds, a list at a time.
 
   :agents    every instance, every agent pane and every terminal; enter goes to its pane,
-             l shows its screen, n opens a new terminal, d closes its pane
+             l shows its screen, n opens a new terminal, d closes its pane, or takes a row
+             with no session off the list
   :threads   what waits on the operator, ranked; enter opens a thread, y copies its answer,
              a answers it, p asks its agent for a printout, c asks it to explain again,
              d drops it, f shows only the selected thread's agent
@@ -9,8 +10,9 @@
 Keys: j/k or the arrows move, g/G jump to the ends, / filters, : switches kind, r reloads,
 ? shows the keys, esc goes back, q quits.
 
-This file draws and reads keys. Its caller gives it eight functions: `new()` opens a terminal
-and `close(row)` closes a row's pane, each returning None or why it couldn't, `load(kind)` returns the
+This file draws and reads keys. Its caller gives it nine functions: `new()` opens a terminal,
+`close(row)` closes a row's pane and `hide(row)` takes a row with no session off the list, each
+returning None or why it couldn't, `load(kind)` returns the
 kind's rows, `focus(row)` shows a row's pane, `read(row)` returns the recent screen of a row's
 pane, `copy(text)` puts text on the clipboard, `tell(row, verb)` sends printout, discuss or drop
 about a thread to its agent, and `rule(row, version, answer)` sends the operator's answer, giving (what to say, a check for
@@ -46,7 +48,7 @@ KEYS = [
     ("Y", "in an open thread: copy a command or a line of its text, whole; with several, pick one"),
     ("p", ":threads ask the thread's agent to write what you need to decide it; it appears under context"),
     ("c", ":threads ask the thread's agent to explain it again in its session"),
-    ("d", ":threads drop the thread.  :agents close the row's pane, ending its session; y confirms"),
+    ("d", ":threads drop it.  :agents close the pane, or remove a row with no session (y)"),
     ("v", "in an open thread: show or fold its earlier versions"),
     ("f", ":threads only the selected thread's agent; again, or esc, every agent"),
     ("/", "filter this list; enter keeps it, esc clears it"),
@@ -475,10 +477,16 @@ END = 10 ** 9  # a scroll past any text: drawing brings it back to the last page
 
 
 def _close(state, row):
-    """d on an agent or a terminal: asks for a y, then its pane is closed. A row with no pane is
+    """d on an agent or a terminal: asks for a y, then its pane is closed. An instance with no
+    session and nothing waiting is taken off the list instead. Any other row with no pane is
     left as it is."""
     name = clean(row.get("handle") or row.get("title")) or "it"
-    if not row.get("pane"):
+    if not row.get("pane") and row.get("state") == "idle" and row.get("handle"):
+        state.confirm = ("take %s off this list? No session runs in it; it is back when one does. y to confirm, any other key cancels" % name,
+                         {"y": ("hide", row)}, "cancelled: nothing changed")
+    elif not row.get("pane") and row.get("state") == "orphan":
+        state.message = "%s has no session but %s waiting on you: answer or drop those first" % (name, row.get("waiting") or "threads")
+    elif not row.get("pane"):
         state.message = "%s has no pane to close (%s)" % (name, clean(row.get("state")) or "not shown")
     elif row.get("state") == "terminal":
         state.confirm = ("close the terminal %s? y to confirm, any other key cancels" % name,
@@ -558,7 +566,7 @@ def _in_detail(state, key, again=None):
 
 def press(state, key, now):
     """One key. `key` is a character, or a name: UP, DOWN, LEFT, PGUP, PGDN, ENTER, ESC, BACKSPACE.
-    Returns None, "quit", "reload", ("new",), ("close", row), ("focus", row), ("read", row), ("copy", text, what to say),
+    Returns None, "quit", "reload", ("new",), ("close", row), ("hide", row), ("focus", row), ("read", row), ("copy", text, what to say),
     ("tell", row, verb) or ("rule", row, version, answer)."""
     if state.confirm is not None:
         (_, results, *cancelled), state.confirm = state.confirm, None
@@ -672,7 +680,7 @@ def show_screen(state, row, text):
 # ── drawing ──────────────────────────────────────────────────────────────────
 
 FOOT = {
-    "agents": "enter go to pane   l its screen   n new terminal   d close   / filter   : kind   ? keys   q quit",
+    "agents": "enter go to pane   l its screen   n new terminal   d close or remove   / filter   : kind   ? keys   q quit",
     "threads": "enter open   a answer   y copy   p printout   c discuss   d drop   f its agent only   / filter   : kind   ? keys   q quit",
     "thread": "a answer   y/Y copy   p printout   c discuss   d drop   enter go to pane   v versions   esc back",
     "pick": "enter copy it   j/k move   esc back",
@@ -804,7 +812,7 @@ def watch(check, late, wait=WATCH_S, clock=time.time, sleep=time.sleep):
         sleep(0.2)
 
 
-def run(stdscr, load, focus, read, copy, tell, rule, kind="agents", paint_once=False, new=None, close=None):
+def run(stdscr, load, focus, read, copy, tell, rule, kind="agents", paint_once=False, new=None, close=None, hide=None):
     curses.curs_set(0)
     try:
         curses.use_default_colors()
@@ -860,6 +868,11 @@ def run(stdscr, load, focus, read, copy, tell, rule, kind="agents", paint_once=F
             why = close(row) if close else "nothing here can close a pane"
             reload()
             state.message = why or "closed %s" % (clean(row.get("handle") or row.get("title")) or "it")
+        elif result and result[0] == "hide":
+            row = result[1]
+            why = hide(row) if hide else "nothing here can take a row off the list"
+            reload()
+            state.message = why or "%s is off the list until a session runs in it" % clean(row.get("handle"))
         elif result and result[0] == "focus":
             why = focus(result[1])
             if not why:
@@ -887,8 +900,8 @@ def run(stdscr, load, focus, read, copy, tell, rule, kind="agents", paint_once=F
             state.message = said
 
 
-def main(load, focus, read, copy, tell, rule, kind="agents", paint_once=False, new=None, close=None):
+def main(load, focus, read, copy, tell, rule, kind="agents", paint_once=False, new=None, close=None, hide=None):
     if kind not in KINDS:
         raise ValueError("no kind called %s; there is: %s" % (kind, ", ".join(KINDS)))
     locale.setlocale(locale.LC_ALL, "")  # so the terminal's characters are read whole
-    return curses.wrapper(run, load, focus, read, copy, tell, rule, kind, paint_once, new, close)
+    return curses.wrapper(run, load, focus, read, copy, tell, rule, kind, paint_once, new, close, hide)

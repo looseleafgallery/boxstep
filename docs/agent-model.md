@@ -160,7 +160,8 @@ Steps 1 and 2 of four: the index, threads, and rulings observed from what the op
   `boxstep agents --json` gives, with a filter; enter goes to the row's pane through the surface
   adapter (`focus`) and `l` shows what the pane last showed (`read`). The surface's panes with no
   agent are listed after the agents (`terminals`), and `n` opens a new one (`open_terminal`).
-  `d` closes a row's pane after a `y` (`close`). In `:threads`, `f` lists one agent's threads. `:threads`, every open
+  `d` closes a row's pane after a `y` (`close`), or takes an instance with no session and nothing
+  waiting off the list until a session runs in it again (`index.instance_hidden`). In `:threads`, `f` lists one agent's threads. `:threads`, every open
   thread: what waits on the operator first, ranked by how many open threads each holds up, then
   oldest; then those ruled with no outcome, and those blocked. A thread opens with its card, how
   to answer it, its ruling, what it waits on and holds up, its context newest first and its

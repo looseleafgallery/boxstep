@@ -276,6 +276,24 @@ class LifecycleTest(unittest.TestCase):
         session = self.idx["sessions"]["a"]
         self.assertEqual((session["ended_at"], session["placement"]), (None, {"surface": "s", "pane": "p7"}))
 
+    def test_a_hidden_instance_keeps_everything_and_is_shown_again_when_a_session_runs_in_it(self):
+        start(self.idx, "a")
+        with self.assertRaisesRegex(ValueError, "a session is running in dev"):
+            index.instance_hidden(self.idx, "dev")
+        index.session_ended(self.idx, "a", "other", "2026-01-01T00:00:01Z")
+        index.instance_hidden(self.idx, "dev", "2026-01-01T00:00:02Z")
+        self.assertTrue(index.hidden(self.idx, "dev"))
+        self.assertEqual(self.idx["sessions"]["a"]["instance"], "dev")  # nothing is deleted
+        self.assertEqual(index.next_handle(self.idx, "dev"), "dev.2")   # so its handle is never free
+        self.assertEqual(start(self.idx, "b")["handle"], "dev")         # the next session of the role continues it
+        self.assertFalse(index.hidden(self.idx, "dev"))
+        index.session_ended(self.idx, "b", "other", "2026-01-01T00:00:03Z")
+        index.instance_hidden(self.idx, "dev")
+        start(self.idx, "a", source="resume")                           # and so does one of its own that comes back
+        self.assertFalse(index.hidden(self.idx, "dev"))
+        with self.assertRaisesRegex(ValueError, "no instance called ops"):
+            index.instance_hidden(self.idx, "ops")
+
     def test_when_two_sessions_claim_one_pane_the_surfaces_report_wins(self):
         start(self.idx, "a", placement=PANE, pid=10)
         start(self.idx, "b", placement=PANE, pid=11)
