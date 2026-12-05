@@ -70,6 +70,65 @@ class ReadKeys(unittest.TestCase):
                          ["b", "é", "ENTER", "ESC", "BACKSPACE", None, "UP", None, None, None])
 
 
+LONG = "git -C /somewhere/long/enough/to/wrap/on/any/screen worktree add --detach /somewhere/else/that/is/long/too 2cd24ffbba06b7d8ce2f52740f73394242268465"
+
+
+class CopyText(unittest.TestCase):
+    def opened(self, **more):
+        state = threads(trow("dev", 3, **more))
+        keys(state, "ENTER")
+        return state
+
+    def test_the_one_command_of_an_open_thread_is_copied_whole_at_once(self):
+        state = self.opened(card={"context": "Run `%s` in a shell pane." % LONG})
+        self.assertEqual(keys(state, "Y"), ("copy", LONG, "copied: " + LONG))
+        self.assertIsNone(state.picking)
+        shown = [t for t, _ in ui.screen(state, NOW, 60, 30)]
+        self.assertFalse(any(LONG in t for t in shown))  # on screen it is cut: that is why Y exists
+
+    def test_with_several_pieces_y_lists_commands_first_and_enter_copies_the_chosen_one_without_backticks(self):
+        state = self.opened(headline="Which way?", card={"context": "Try `make one` then\n`make two`\n" + LONG},
+                            context=[{"at": "2025-12-05T01:50:00Z", "text": "note: `make one` again"}])
+        self.assertIsNone(keys(state, "Y"))
+        self.assertEqual(state.picking["pieces"], ["make one", "make two", "Which way?", "Try `make one` then", LONG, "note: `make one` again"])
+        shown = [t for t, _ in ui.screen(state, NOW, 60, 12)]
+        self.assertEqual(shown[0], ":threads  dev#3  copy what?   1 of 6")
+        self.assertEqual(shown[-1], "enter copy it   j/k move   esc back")
+        self.assertEqual(keys(state, "j", "ENTER"), ("copy", "make two", "copied: make two"))
+        self.assertIsNone(state.picking)
+        self.assertEqual(keys(state, "Y", "G", "k", "ENTER"), ("copy", LONG, "copied: " + LONG))
+        self.assertIsNone(keys(state, "Y", "ESC"))
+        self.assertEqual((state.picking, state.message), (None, "nothing copied"))
+        self.assertIsNotNone(state.detail)  # esc left the picker, not the thread
+
+    def test_text_that_reads_as_an_answer_is_not_copied(self):
+        state = self.opened(card={"context": "then type `go 3`"})
+        self.assertIsNone(keys(state, "Y"))
+        self.assertEqual(state.message, "not copied: this reads as an answer to #3; type it yourself")
+        state = self.opened(card={"context": "first\n7@2: b, fine\ndrop #4: no"})
+        self.assertIsNone(keys(state, "Y", "j", "j", "ENTER"))
+        self.assertEqual(state.message, "not copied: this reads as an answer to #7; type it yourself")
+        self.assertIsNone(keys(state, "Y", "G", "ENTER"))
+        self.assertEqual(state.message, "not copied: this reads as an answer to #4; type it yourself")
+
+    def test_text_holding_a_control_or_format_character_is_not_copied(self):
+        for ch in ("\x1b", "\x9b", "\x7f", "\u202e", "\u200b"):
+            state = self.opened(card={"context": "run `ls %s-l`" % ch})
+            self.assertIsNone(keys(state, "Y"), repr(ch))
+            self.assertEqual(state.message, "not copied: it holds a control character (U+%04X)" % ord(ch))
+        state = self.opened(card={"context": "run `caf\u00e9 \"x\" (y)`"})
+        self.assertEqual(keys(state, "Y")[1], 'caf\u00e9 "x" (y)')
+
+    def test_y_is_for_an_open_thread_and_a_thread_that_goes_closes_the_picker(self):
+        state = threads(trow("dev", 3, card={"context": "a\nb"}))
+        self.assertIsNone(keys(state, "Y"))
+        self.assertIsNone(state.picking)
+        keys(state, "ENTER", "Y")
+        self.assertIsNotNone(state.picking)
+        state.loaded({"threads": [], "surface": "herdr"}, NOW)
+        self.assertEqual((state.picking, state.detail), (None, None))
+
+
 class Watch(unittest.TestCase):
     def watch(self, answers, wait=5):
         answers, clock, slept = list(answers), [0.0], []

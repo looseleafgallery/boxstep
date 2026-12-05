@@ -24,7 +24,10 @@ import locale
 import re
 import textwrap
 import time
+import unicodedata
 from datetime import datetime, timezone
+
+import answers
 
 KINDS = ("agents", "threads")
 WATCH_S = 5  # how long a sent answer is watched for its ruling
@@ -38,6 +41,7 @@ KEYS = [
     ("a", ":threads answer the thread: g or n on a go item, or type your answer to a decision; it is sent"),
     ("", "  to the agent's session for the version on screen, and recorded there"),
     ("y", ":threads copy the answer to type in the agent's session"),
+    ("Y", "in an open thread: copy a command or a line of its text, whole; with several, pick one"),
     ("p", ":threads ask the thread's agent to write what you need to decide it; it appears under context"),
     ("c", ":threads ask the thread's agent to explain it again in its session"),
     ("d", ":threads drop the thread, after a y to confirm"),
@@ -145,6 +149,46 @@ def answer_text(row):
         return None, "%s is already ruled; a change after a ruling is a new item" % thread_name(row)
     ref = "%s@%d" % (number, row.get("version") or 1)
     return ("go %s" % ref) if row.get("kind") == "go" else ("%s: " % ref), None
+
+
+SPAN = re.compile(r"`([^`\n]+)`")
+
+
+def pieces(row):
+    """(the backtick spans, then the lines) of an open thread's current version and its context,
+    each whole and as written, for copying: wrapping on screen cuts a long command, this does
+    not. Nothing is repeated."""
+    thread = row.get("thread") or {}
+    card = ((thread.get("versions") or [{}])[-1].get("card")) or {}
+    texts = [card.get("question") or card.get("action")]
+    texts += [o.get("label") for o in card.get("options") or [] if isinstance(o, dict)]
+    texts += [v for k, v in card.items() if k not in PLACED and not k.startswith("_") and isinstance(v, str)]
+    texts += [e.get("text") for e in reversed(thread.get("context") or []) if isinstance(e, dict)]
+    lines = [line.replace("\t", "    ").strip() for text in texts if isinstance(text, str) for line in text.splitlines()]
+    spans, rest = [], []
+    for line in lines:
+        for span in SPAN.findall(line):
+            if span.strip() and span.strip() not in spans:
+                spans.append(span.strip())
+    for line in lines:
+        bare = line.strip("`").strip()
+        if bare and line not in rest and bare not in spans and set(line) != {"`"}:
+            rest.append(line)
+    return spans, rest
+
+
+def not_copyable(text):
+    """Why a piece of a thread's text is not copied, or None. A line pasted into a session counts
+    as typed there, so text that reads as an answer would rule; and a control or format character
+    can act as a key where it is pasted."""
+    for line in text.splitlines():
+        found = answers.line_answers(line)
+        if found:
+            return "not copied: this reads as an answer to #%s; type it yourself" % found[0][0]
+    odd = next((ch for ch in text if unicodedata.category(ch).startswith("C")), None)
+    if odd:
+        return "not copied: it holds a control character (U+%04X)" % ord(odd)
+    return None
 
 
 def _wrap(text, width, indent=""):
@@ -285,6 +329,7 @@ class State:
         self.detail = None    # an open thread or screen: {"type", "scroll", ...}
         self.confirm = None   # (the question, {key: what it returns}) while one of those keys is waited for
         self.answering = None  # (row, version) while an answer to a decision is being typed
+        self.picking = None   # {"name", "pieces", "at"} while a piece of a thread's text is picked to copy
         self.help = False
         self.message = ""
         self.top, self.room = 0, 10  # where the open thread or screen was last drawn from, and its height
@@ -333,7 +378,7 @@ class State:
             self.selected = keys[min(before, len(keys) - 1)] if keys else None
         if self.detail and self.detail["type"] == "thread" and self.kind == "threads" and not self.opened():
             self.message = "%s#%s is closed or gone" % tuple(clean(part) for part in self.detail["key"])
-            self.detail = None
+            self.detail = self.picking = None
 
 
 def switch(state, name):
@@ -369,6 +414,43 @@ def _copy(state, row):
     who = clean(row.get("handle")) or "its agent"
     said = "type it in %s's session" % who if row.get("kind") == "go" else "add your choice and type it in %s's session" % who
     return ("copy", text, 'copied "%s": %s' % (text, said))
+
+
+def _copy_piece(state, text):
+    why = not_copyable(text)
+    if why:
+        state.message = why
+        return None
+    return ("copy", text, "copied: %s" % clean(text))
+
+
+def _pieces(state, row):
+    """Y on an open thread: its one command is copied at once; otherwise its commands and lines
+    are listed to pick from."""
+    spans, lines = pieces(row)
+    if len(spans) == 1:
+        return _copy_piece(state, spans[0])
+    if not spans and not lines:
+        state.message = "%s has no text to copy" % thread_name(row)
+        return None
+    state.picking = {"name": thread_name(row), "pieces": spans + lines, "at": 0}
+    return None
+
+
+def _pick(state, key):
+    picking = state.picking
+    if key in ("j", "DOWN", "k", "UP", "g", "G"):
+        at = {"j": picking["at"] + 1, "DOWN": picking["at"] + 1, "k": picking["at"] - 1, "UP": picking["at"] - 1,
+              "g": 0, "G": len(picking["pieces"]) - 1}[key]
+        picking["at"] = max(0, min(at, len(picking["pieces"]) - 1))
+        return None
+    state.picking = None
+    if key == "ENTER":
+        return _copy_piece(state, picking["pieces"][picking["at"]])
+    if key == "q":
+        return "quit"
+    state.message = "nothing copied"
+    return None
 
 
 END = 10 ** 9  # a scroll past any text: drawing brings it back to the last page
@@ -430,6 +512,8 @@ def _in_detail(state, key):
         return _go(state, row if detail["type"] == "thread" else detail["row"])
     elif detail["type"] == "thread" and key == "y":
         return _copy(state, row)
+    elif detail["type"] == "thread" and key == "Y":
+        return _pieces(state, row)
     elif detail["type"] == "thread" and key in ("p", "c", "d"):
         return _tell(state, row, key)
     elif detail["type"] == "thread" and key == "a":
@@ -479,6 +563,8 @@ def press(state, key, now):
         state.help = False
         return None
     state.message = ""
+    if state.picking is not None:
+        return _pick(state, key)
     if key == ":":
         state.entry = (":", "")
         return None
@@ -543,7 +629,8 @@ def show_screen(state, row, text):
 FOOT = {
     "agents": "enter go to pane   l its screen   / filter   : kind   ? keys   q quit",
     "threads": "enter open   a answer   y copy   p printout   c discuss   d drop   / filter   : kind   ? keys   q quit",
-    "thread": "a answer   y copy   p printout   c discuss   d drop   enter go to pane   v versions   esc back",
+    "thread": "a answer   y/Y copy   p printout   c discuss   d drop   enter go to pane   v versions   esc back",
+    "pick": "enter copy it   j/k move   esc back",
     "screen": "enter go to pane   r read again   j/k scroll   esc back",
 }
 
@@ -565,6 +652,17 @@ def _foot(state, usual, width, height, lines):
     plain = state.confirm is not None or state.entry is not None or state.message
     lines = lines[:max(height - 1, 0)] + [(foot[:width], "" if plain else "dim")]
     return lines[:height]
+
+
+def _pick_screen(state, width, height):
+    picking = state.picking
+    room = max(height - 3, 0)
+    at = picking["at"]
+    top = max(0, at - room + 1) if at >= room else 0
+    lines = [((":threads  %s  copy what?   %d of %d" % (picking["name"], at + 1, len(picking["pieces"])))[:width], "head"), ("", "")]
+    for i, text in list(enumerate(picking["pieces"]))[top:top + room]:
+        lines.append((("  " + clean(text))[:max(width, 0)], "selected" if i == at else ""))
+    return _foot(state, FOOT["pick"], width, height, lines)
 
 
 def _detail_screen(state, now, width, height):
@@ -591,6 +689,8 @@ def screen(state, now, width, height):
     if state.help:
         lines = [((":%s  keys" % state.kind)[:width], "head"), ("", "")] + [(("  %-16s %s" % pair)[:width], "") for pair in KEYS]
         return lines[:height]
+    if state.picking is not None:
+        return _pick_screen(state, width, height)
     if state.detail is not None and (state.detail["type"] != "thread" or state.opened()):
         return _detail_screen(state, now, width, height)
     visible = state.visible(now)
@@ -690,7 +790,7 @@ def run(stdscr, load, focus, read, copy, tell, rule, kind="agents", paint_once=F
         try:
             got = stdscr.get_wch()
         except curses.error:  # the timer
-            if state.entry is None and not state.help:
+            if state.entry is None and not state.help and state.picking is None:
                 reload()
             continue
         key = key_of(got)

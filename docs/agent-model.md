@@ -1,6 +1,6 @@
 # Agent model
 
-Written 2026-12-01T23:09Z, updated 2026-12-05T08:33Z. The index of instances and sessions, threads and
+Written 2026-12-01T23:09Z, updated 2026-12-05T08:43Z. The index of instances and sessions, threads and
 rulings are built ("What is built"); grants and the views are not.
 
 ## Decisions
@@ -204,6 +204,10 @@ Where the build departs from the architect's brief of 2026-12-05, and why.
   shell argument and is unexplained. The view shows what was recorded after every send; that
   is the standing check. An answer holding a control or format character is refused before
   sending, since a pane can take one as a key.
+- **`Y` copies a thread's own text** (2026-12-05). `y` was built to copy nothing a card says,
+  so that no card could put an answer on the clipboard. The operator could not select a long
+  command in an open thread, so `Y` copies a backtick span or a line of the thread's text
+  whole, and keeps the rule another way: a piece that reads as an answer is refused.
 - **`boxstep hook` takes the adapter's name** (`boxstep hook claude-code`). The brief had no
   argument. `core/` may not name a harness, so the caller does.
 - **A session the index has never seen is indexed at its next SessionStart or prompt,** by the
