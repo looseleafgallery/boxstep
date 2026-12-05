@@ -206,8 +206,9 @@ def press(state, key, now):
     elif key == "ENTER" and visible:
         row = visible[at][0]
         if not row.get("pane"):
-            state.message = "%s has no pane to go to (%s)" % (
-                clean(row.get("handle") or row.get("title")) or "it", clean(row.get("state")))
+            name = clean(row.get("handle") or row.get("title")) or "it"
+            state.message = ("%s isn't shown in a pane boxstep can find" % name if row.get("state") in ("live", "contended")
+                             else "%s has no pane to go to (%s)" % (name, clean(row.get("state"))))
             return None
         return ("focus", row)
     return None

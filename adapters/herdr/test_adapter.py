@@ -52,6 +52,14 @@ class SurfaceTest(unittest.TestCase):
         self.assertEqual(adapter.focus(env, "w9:p9"), "herdr could not go to w9:p9: no such pane")
         self.assertEqual(adapter.focus({"PATH": "/nonexistent", "HOME": "/nonexistent"}, "w1:p2"), "herdr can't be found")
 
+    def test_pane_sessions_are_every_pane_with_the_session_herdr_reports_for_it(self):
+        listing = ('{"result": {"panes": [{"pane_id": "w1:p1", "agent_session": {"value": "s1"}}, '
+                   '{"pane_id": "w1:p2", "agent_session": null}, {"pane_id": "w1:p3"}]}}')
+        env, _ = self.herdr("cat <<'JSON'\n%s\nJSON" % listing)
+        self.assertEqual(adapter.pane_sessions(env), {"w1:p1": "s1", "w1:p2": None, "w1:p3": None})
+        self.assertEqual(adapter.pane_ids(env), ["w1:p1", "w1:p2", "w1:p3"])
+        self.assertIsNone(adapter.pane_sessions({"PATH": "/nonexistent", "HOME": "/nonexistent"}))
+
     def test_panes_is_none_when_herdr_is_not_installed(self):
         self.assertIsNone(adapter.panes({"HOME": "/nonexistent", "PATH": "/nonexistent"}))
         self.assertIsNone(adapter.pane_ids({"HOME": "/nonexistent", "PATH": "/nonexistent"}))

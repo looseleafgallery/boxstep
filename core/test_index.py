@@ -233,6 +233,59 @@ class LifecycleTest(unittest.TestCase):
         self.assertEqual(self.idx["sessions"]["a"]["end_reason"], "pane-gone")
         self.assertEqual(start(self.idx, "b")["handle"], "dev")
 
+    # A session's life is its process, not its pane (a background session's pane was closed and
+    # the session shown again in another, 2026-12-05).
+
+    def test_i1_a_running_session_whose_pane_is_gone_stays_live_and_keeps_its_instance_unplaced(self):
+        start(self.idx, "a", placement=PANE, pid=10)
+        index.reconcile(self.idx, "s", ["p9"], alive=lambda s: s["pid"] == 10)
+        session = self.idx["sessions"]["a"]
+        self.assertEqual((session["ended_at"], session["placement"]), (None, None))
+        self.assertEqual(index.writer(self.idx, "dev"), "a")
+        self.assertEqual(start(self.idx, "b")["handle"], "dev.2")  # dev is not idle
+
+    def test_a_session_whose_pane_and_process_are_gone_ends(self):
+        start(self.idx, "a", placement=PANE, pid=10)
+        index.reconcile(self.idx, "s", ["p9"], alive=lambda s: False)
+        self.assertEqual(self.idx["sessions"]["a"]["end_reason"], "pane-gone")
+
+    def test_an_unplaced_session_ends_when_its_process_is_gone_and_not_before(self):
+        start(self.idx, "a", pid=10)
+        start(self.idx, "nopid", role="architect")
+        index.reconcile(self.idx, "s", ["p9"], alive=lambda s: True)
+        self.assertIsNone(self.idx["sessions"]["a"]["ended_at"])
+        index.reconcile(self.idx, "s", ["p9"], alive=lambda s: False)
+        self.assertEqual(self.idx["sessions"]["a"]["end_reason"], "process-gone")
+        self.assertIsNone(self.idx["sessions"]["nopid"]["ended_at"])  # no process recorded: nothing to judge by
+
+    def test_a_session_with_a_pane_is_not_judged_by_its_process(self):
+        start(self.idx, "a", placement=PANE, pid=10)
+        index.reconcile(self.idx, "s", ["p1"], alive=lambda s: False)
+        self.assertIsNone(self.idx["sessions"]["a"]["ended_at"])
+
+    def test_an_unplaced_session_takes_the_pane_the_surface_reports_for_it(self):
+        start(self.idx, "a", placement=PANE, pid=10)
+        index.reconcile(self.idx, "s", ["p9"], alive=lambda s: True, reported={"p9": None})
+        self.assertIsNone(self.idx["sessions"]["a"]["placement"])
+        index.reconcile(self.idx, "s", ["p9"], alive=lambda s: True, reported={"p9": "a"})
+        self.assertEqual(self.idx["sessions"]["a"]["placement"], {"surface": "s", "pane": "p9"})
+
+    def test_when_two_sessions_claim_one_pane_the_surfaces_report_wins(self):
+        start(self.idx, "a", placement=PANE, pid=10)
+        start(self.idx, "b", placement=PANE, pid=11)
+        index.reconcile(self.idx, "s", ["p1"], alive=lambda s: True, reported={"p1": "b"})
+        self.assertIsNone(self.idx["sessions"]["a"]["placement"])
+        self.assertEqual(self.idx["sessions"]["b"]["placement"], PANE)
+        self.assertEqual([self.idx["sessions"][s]["ended_at"] for s in "ab"], [None, None])
+
+    def test_a_report_that_names_an_ended_session_moves_nothing(self):
+        # a harness moved a to b in the same pane and the surface still names a
+        start(self.idx, "a", placement=PANE, pid=10)
+        index.session_ended(self.idx, "a", "forked")
+        start(self.idx, "b", placement=PANE, pid=11)
+        index.reconcile(self.idx, "s", ["p1"], alive=lambda s: True, reported={"p1": "a"})
+        self.assertEqual(self.idx["sessions"]["b"]["placement"], PANE)
+
     def test_a_start_in_a_pane_ends_nothing_there(self):
         start(self.idx, "a", placement=PANE)
         self.assertEqual(start(self.idx, "b", placement=PANE)["handle"], "dev.2")

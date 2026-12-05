@@ -102,6 +102,29 @@ class ProcessTest(unittest.TestCase):
                            ("-fish", False), ("zsh", False), ("claudette", False), ("", False)):
             self.assertEqual(adapter.is_harness(comm), want, comm)
 
+    def test_a_session_runs_while_its_pid_is_the_same_claude_process(self):
+        ps = {10: ("Fri Dec  4 23:45:53 2026".replace("  ", " "), "claude bg-spare"), 11: ("Sat Dec 5 01:00:00 2026", "-fish")}.get
+        self.assertTrue(adapter.running(10, ps=ps))
+        self.assertTrue(adapter.running(10, "Fri Dec 4 23:45:53 2026", ps=ps))
+        self.assertFalse(adapter.running(10, "Sat Dec 5 02:00:00 2026", ps=ps))  # the pid was given to a later process
+        self.assertFalse(adapter.running(11, ps=ps))  # not Claude Code
+        self.assertFalse(adapter.running(12, ps=ps))  # not running
+        self.assertFalse(adapter.running(None, ps=ps))
+
+    def test_this_process_is_read_with_when_it_began(self):
+        began, comm = adapter._ps(os.getpid())
+        self.assertRegex(began, r"^\w{3} \w{3} \d{1,2} \d\d:\d\d:\d\d \d{4}$")
+        self.assertTrue(comm)
+        self.assertIsNone(adapter._ps(2 ** 22 + 12345))
+        proc = adapter.process({"CLAUDE_PID": str(os.getpid())}, is_harness=lambda comm: True)
+        self.assertEqual((proc["pid_started"], proc["spare"]), (began, False))
+
+    def test_a_spare_background_process_is_told_from_its_command_or_its_parents(self):
+        for comm, parent, want in (("claude bg-spare", "claude bg-pty-host", True), ("claude", "claude bg-pty-host", True),
+                                   ("claude bg-spare", "launchd", True), ("claude", "-fish", False),
+                                   ("claude --resume x", "herdr", False), ("", "", False)):
+            self.assertEqual(adapter.is_spare(comm, parent), want, (comm, parent))
+
     def test_no_pid_is_no_process(self):
         self.assertIsNone(adapter.process({}))
         self.assertIsNone(adapter.process({"CLAUDE_PID": "x"}))

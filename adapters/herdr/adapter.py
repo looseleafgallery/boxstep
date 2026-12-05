@@ -56,15 +56,23 @@ def focus(env, pane):
     return None
 
 
-def pane_ids(env):
-    """Every pane herdr has, agent or not, or None when herdr can't be asked."""
+def pane_sessions(env):
+    """{pane: the session id herdr itself reports for it, or None}, for every pane herdr has,
+    agent or not. None when herdr can't be asked."""
     binary = _binary(env)
     if not binary:
         return None
     try:
-        return [p["pane_id"] for p in _call(binary, "pane", "list")["panes"]]
-    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+        return {p["pane_id"]: (p.get("agent_session") or {}).get("value") or None
+                for p in _call(binary, "pane", "list")["panes"]}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError):
         return None
+
+
+def pane_ids(env):
+    """Every pane herdr has, agent or not, or None when herdr can't be asked."""
+    found = pane_sessions(env)
+    return None if found is None else list(found)
 
 
 def panes(env):

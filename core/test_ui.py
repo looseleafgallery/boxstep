@@ -104,6 +104,9 @@ class Keys(unittest.TestCase):
         state = self.three()
         self.assertIsNone(keys(state, "G", "ENTER"))
         self.assertEqual(state.message, "dev.2 has no pane to go to (idle)")
+        state = loaded(row("dev", pane=None))
+        keys(state, "ENTER")
+        self.assertEqual(state.message, "dev isn't shown in a pane boxstep can find")
 
     def test_the_filter_narrows_as_typed_and_keeps_the_selection_while_its_row_is_shown(self):
         state = self.three()
