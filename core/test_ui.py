@@ -63,6 +63,13 @@ def keys(state, *pressed):
     return out
 
 
+class ReadKeys(unittest.TestCase):
+    def test_a_character_outside_ascii_is_one_key_and_an_unnamed_function_key_is_none(self):
+        import curses
+        self.assertEqual([ui.key_of(got) for got in ("b", "é", "\n", "\x1b", "\x7f", "\x01", curses.KEY_UP, curses.KEY_RIGHT, curses.KEY_RESIZE, curses.KEY_F1)],
+                         ["b", "é", "ENTER", "ESC", "BACKSPACE", None, "UP", None, None, None])
+
+
 class Watch(unittest.TestCase):
     def watch(self, answers, wait=5):
         answers, clock, slept = list(answers), [0.0], []
@@ -544,11 +551,13 @@ class Threads(unittest.TestCase):
 class Program(unittest.TestCase):
     """`boxstep ui` in a terminal of its own, against an empty store and no surface."""
 
-    def run_ui(self, *args, send=b"", wait=1.5):
+    def run_ui(self, *args, send=b"", wait=1.5, locale=None):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         env = {"HOME": tmp.name, "PATH": "/usr/bin:/bin", "TERM": "xterm-256color",
                "XDG_STATE_HOME": os.path.join(tmp.name, "state"), "XDG_CACHE_HOME": os.path.join(tmp.name, "cache")}
+        if locale:
+            env["LC_ALL"] = locale
         pid, fd = pty.fork()
         if pid == 0:
             os.execve(sys.executable, [sys.executable, os.path.join(HERE, "boxstep.py"), "ui", *args], env)
@@ -578,6 +587,13 @@ class Program(unittest.TestCase):
         self.assertIn(":agents  0", out)
         self.assertIn("no agents", out)
         self.assertIn("no surface", out)
+
+    def test_a_typed_character_outside_ascii_is_shown_whole_and_an_arrow_types_nothing(self):
+        code, out = self.run_ui(send="/caf\u00e9".encode() + b"\x1b[C" + b"\x1b" + b"q", locale="en_US.UTF-8")
+        self.assertEqual(code, 0)
+        self.assertIn("\u00e9", out)  # each key is painted as it is typed
+        self.assertNotIn("\u00c3", out)
+        self.assertNotIn("\u0105", out)
 
     def test_paint_once_draws_and_exits(self):
         code, out = self.run_ui("--paint-once")

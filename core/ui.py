@@ -20,6 +20,7 @@ executed.
 Standard library only.
 """
 import curses
+import locale
 import re
 import textwrap
 import time
@@ -627,6 +628,17 @@ NAMES = {curses.KEY_UP: "UP", curses.KEY_DOWN: "DOWN", curses.KEY_LEFT: "LEFT", 
          27: "ESC", curses.KEY_BACKSPACE: "BACKSPACE", 127: "BACKSPACE", 8: "BACKSPACE"}
 
 
+def key_of(got):
+    """The key a read from the terminal stands for, or None. A character comes as text, so one
+    outside ASCII arrives whole; a function key comes as a number and is a key only when named,
+    never text."""
+    if isinstance(got, int):
+        return NAMES.get(got)
+    if len(got) != 1:
+        return None
+    return NAMES.get(ord(got)) or (got if got >= " " else None)
+
+
 def watch(check, late, wait=WATCH_S, clock=time.time, sleep=time.sleep):
     """Asks `check` until it gives (what was recorded, whether it is what was sent) or `wait`
     seconds pass. Returns what to say: an answer recorded other than as sent is marked."""
@@ -675,14 +687,13 @@ def run(stdscr, load, focus, read, copy, tell, rule, kind="agents", paint_once=F
         paint()
         if paint_once:
             return 0
-        code = stdscr.getch()
-        if code == -1:  # the timer
+        try:
+            got = stdscr.get_wch()
+        except curses.error:  # the timer
             if state.entry is None and not state.help:
                 reload()
             continue
-        if code == curses.KEY_RESIZE:
-            continue
-        key = NAMES.get(code) or (chr(code) if 32 <= code < 0x110000 else None)
+        key = key_of(got)
         if key is None:
             continue
         result = press(state, key, time.time())
@@ -720,4 +731,5 @@ def run(stdscr, load, focus, read, copy, tell, rule, kind="agents", paint_once=F
 def main(load, focus, read, copy, tell, rule, kind="agents", paint_once=False):
     if kind not in KINDS:
         raise ValueError("no kind called %s; there is: %s" % (kind, ", ".join(KINDS)))
+    locale.setlocale(locale.LC_ALL, "")  # so the terminal's characters are read whole
     return curses.wrapper(run, load, focus, read, copy, tell, rule, kind, paint_once)
