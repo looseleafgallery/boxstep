@@ -661,6 +661,12 @@ def cmd_ui(kind, paint_once):
         mod = next((m for m in mods if hasattr(m, "open_terminal")), None)
         return mod.open_terminal(os.environ)[1] if mod else "nothing here can open a terminal"
 
+    def close(row):
+        mod = surface(row, "close")
+        if not mod:
+            return "nothing here can close a pane on %s" % (row.get("surface") or "an unknown surface")
+        return mod.close(os.environ, row["pane"])
+
     def read(row):
         mod = surface(row, "read")
         if not mod:
@@ -670,7 +676,7 @@ def cmd_ui(kind, paint_once):
     try:
         return ui.main(lambda kind: thread_rows(mods) if kind == "threads" else agent_rows(mods), focus, read, copy_text,
                        lambda row, verb: tell(mods, row, verb),
-                       lambda row, version, answer: rule_and_watch(mods, row, version, answer), kind, paint_once, new)
+                       lambda row, version, answer: rule_and_watch(mods, row, version, answer), kind, paint_once, new, close)
     except ValueError as e:
         print("boxstep: %s" % e, file=sys.stderr)
         return 2

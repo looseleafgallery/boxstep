@@ -68,6 +68,20 @@ def focus(env, pane):
     return None
 
 
+def close(env, pane):
+    """Closes a pane, which ends what runs in it. Returns None, or why it couldn't."""
+    binary = _binary(env)
+    if not binary:
+        return "herdr can't be found"
+    try:
+        out = subprocess.run([binary, "pane", "close", pane], capture_output=True, text=True, timeout=5)
+    except (OSError, subprocess.SubprocessError) as exc:
+        return "herdr could not close %s: %s" % (pane, exc)
+    if out.returncode:
+        return "herdr could not close %s: %s" % (pane, (out.stderr or out.stdout).strip()[:120] or "exit %d" % out.returncode)
+    return None
+
+
 def deliver(env, pane, text):
     """Submits text to the agent in a pane, as if typed there. Returns None, or why it couldn't."""
     binary = _binary(env)

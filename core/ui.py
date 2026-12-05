@@ -1,16 +1,16 @@
 """boxstep ui: one full-screen view of boxstep's kinds, a list at a time.
 
   :agents    every instance, every agent pane and every terminal; enter goes to its pane,
-             l shows its screen, n opens a new terminal
+             l shows its screen, n opens a new terminal, d closes its pane
   :threads   what waits on the operator, ranked; enter opens a thread, y copies its answer,
              a answers it, p asks its agent for a printout, c asks it to explain again,
-             d drops it
+             d drops it, f shows only the selected thread's agent
 
 Keys: j/k or the arrows move, g/G jump to the ends, / filters, : switches kind, r reloads,
 ? shows the keys, esc goes back, q quits.
 
-This file draws and reads keys. Its caller gives it seven functions: `new()` opens a terminal
-and returns None or why it couldn't, `load(kind)` returns the
+This file draws and reads keys. Its caller gives it eight functions: `new()` opens a terminal
+and `close(row)` closes a row's pane, each returning None or why it couldn't, `load(kind)` returns the
 kind's rows, `focus(row)` shows a row's pane, `read(row)` returns the recent screen of a row's
 pane, `copy(text)` puts text on the clipboard, `tell(row, verb)` sends printout, discuss or drop
 about a thread to its agent, and `rule(row, version, answer)` sends the operator's answer, giving (what to say, a check for
@@ -36,8 +36,7 @@ WATCH_S = 5  # how long a sent answer is watched for its ruling
 RELOAD_S = 2  # everything is read again this often; stands in for subscribing to changes
 KEYS = [
     ("j / k, arrows", "move, or scroll an open thread or screen"),
-    ("g / G", "first / last"),
-    ("space / b", "a page down / up, in an open thread or screen"),
+    ("g / G, space / b", "first / last; a page down / up, in an open thread or screen"),
     ("enter", ":agents go to the agent's pane.  :threads open the thread; again, go to its agent's pane"),
     ("l", ":agents the agent's recent screen.  :threads open the thread"),
     ("n", ":agents open a new terminal, in a place of its own, and go to it"),
@@ -47,13 +46,13 @@ KEYS = [
     ("Y", "in an open thread: copy a command or a line of its text, whole; with several, pick one"),
     ("p", ":threads ask the thread's agent to write what you need to decide it; it appears under context"),
     ("c", ":threads ask the thread's agent to explain it again in its session"),
-    ("d", ":threads drop the thread, after a y to confirm"),
+    ("d", ":threads drop the thread.  :agents close the row's pane, ending its session; y confirms"),
     ("v", "in an open thread: show or fold its earlier versions"),
+    ("f", ":threads only the selected thread's agent; again, or esc, every agent"),
     ("/", "filter this list; enter keeps it, esc clears it"),
     (":", "switch kind: agents, threads"),
     ("r / ?", "reload now / these keys"),
-    ("esc", "back: close this, clear the filter, then quit"),
-    ("q", "quit"),
+    ("esc / q", "back: close this, clear the filter, then quit / quit"),
 ]
 
 # C0 and C1 control characters, so text cannot drive the terminal.
@@ -327,6 +326,7 @@ class State:
         self.chosen = {k: None for k in KINDS}   # each kind's selected row, by key
         self.surface = None
         self.filter = ""
+        self.only = None      # the handle of the one agent whose threads are listed, or None for all
         self.entry = None     # (":" or "/", text typed so far) while a line is being typed
         self.detail = None    # an open thread or screen: {"type", "scroll", ...}
         self.confirm = None   # (the question, {key: what it returns}) while one of those keys is waited for
@@ -355,8 +355,14 @@ class State:
     def visible(self, now):
         """[(row, cells)] the filter lets through."""
         cells = LISTS[self.kind][2]
-        shown = [(row, cells(row, now)) for row in self.rows]
+        shown = [(row, cells(row, now)) for row in self.of_agent()]
         return [(row, c) for row, c in shown if matches(c, self.filter)]
+
+    def of_agent(self):
+        """The rows, or in :threads those of the one agent chosen with f."""
+        if self.kind != "threads" or not self.only:
+            return self.rows
+        return [row for row in self.rows if row.get("handle") == self.only]
 
     def index(self, visible):
         keys = [self.key(row) for row, _ in visible]
@@ -468,6 +474,21 @@ def _pick(state, key):
 END = 10 ** 9  # a scroll past any text: drawing brings it back to the last page
 
 
+def _close(state, row):
+    """d on an agent or a terminal: asks for a y, then its pane is closed. A row with no pane is
+    left as it is."""
+    name = clean(row.get("handle") or row.get("title")) or "it"
+    if not row.get("pane"):
+        state.message = "%s has no pane to close (%s)" % (name, clean(row.get("state")) or "not shown")
+    elif row.get("state") == "terminal":
+        state.confirm = ("close the terminal %s? y to confirm, any other key cancels" % name,
+                         {"y": ("close", row)}, "cancelled: nothing closed")
+    else:
+        state.confirm = ("close %s's pane? Its session ends. y to confirm, any other key cancels" % name,
+                         {"y": ("close", row)}, "cancelled: nothing closed")
+    return None
+
+
 def _tell(state, row, key):
     """p, c or d on a thread: what to send, or why nothing is sent. d asks for a y first."""
     verb, name = {"p": "printout", "c": "discuss", "d": "drop"}[key], thread_name(row)
@@ -537,11 +558,11 @@ def _in_detail(state, key, again=None):
 
 def press(state, key, now):
     """One key. `key` is a character, or a name: UP, DOWN, LEFT, PGUP, PGDN, ENTER, ESC, BACKSPACE.
-    Returns None, "quit", "reload", ("new",), ("focus", row), ("read", row), ("copy", text, what to say),
+    Returns None, "quit", "reload", ("new",), ("close", row), ("focus", row), ("read", row), ("copy", text, what to say),
     ("tell", row, verb) or ("rule", row, version, answer)."""
     if state.confirm is not None:
-        (_, results), state.confirm = state.confirm, None
-        state.message = "" if key in results else "cancelled: nothing sent"
+        (_, results, *cancelled), state.confirm = state.confirm, None
+        state.message = "" if key in results else (cancelled or ["cancelled: nothing sent"])[0]
         return results.get(key)
     if state.entry is not None:
         mark, text = state.entry
@@ -594,6 +615,10 @@ def press(state, key, now):
             state.filter = ""
             keep(state, now)
             return None
+        if state.kind == "threads" and state.only:
+            state.only = None
+            keep(state, now)
+            return None
         return "quit"
     if key == "?":
         state.help = True
@@ -606,6 +631,9 @@ def press(state, key, now):
     elif key in ("j", "DOWN", "k", "UP", "g", "G") and visible:
         at = {"j": at + 1, "DOWN": at + 1, "k": at - 1, "UP": at - 1, "g": 0, "G": len(visible) - 1}[key]
         state.selected = state.key(visible[max(0, min(at, len(visible) - 1))][0])
+    elif state.kind == "threads" and key == "f":
+        state.only = None if state.only or row is None else row.get("handle")
+        keep(state, now)
     elif row is None:
         pass
     elif state.kind == "threads" and key in ("ENTER", "l"):
@@ -618,6 +646,8 @@ def press(state, key, now):
         return _answer(state, row)
     elif key == "ENTER":
         return _go(state, row)
+    elif state.kind == "agents" and key == "d":
+        return _close(state, row)
     elif state.kind == "agents" and key == "l":
         if not row.get("pane"):
             state.message = "%s has no pane to read (%s)" % (clean(row.get("handle") or row.get("title")) or "it", clean(row.get("state")))
@@ -642,8 +672,8 @@ def show_screen(state, row, text):
 # ── drawing ──────────────────────────────────────────────────────────────────
 
 FOOT = {
-    "agents": "enter go to pane   l its screen   n new terminal   / filter   : kind   ? keys   q quit",
-    "threads": "enter open   a answer   y copy   p printout   c discuss   d drop   / filter   : kind   ? keys   q quit",
+    "agents": "enter go to pane   l its screen   n new terminal   d close   / filter   : kind   ? keys   q quit",
+    "threads": "enter open   a answer   y copy   p printout   c discuss   d drop   f its agent only   / filter   : kind   ? keys   q quit",
     "thread": "a answer   y/Y copy   p printout   c discuss   d drop   enter go to pane   v versions   esc back",
     "pick": "enter copy it   j/k move   esc back",
     "screen": "enter go to pane   r read again   j/k scroll   esc back",
@@ -710,15 +740,17 @@ def screen(state, now, width, height):
         return _detail_screen(state, now, width, height)
     visible = state.visible(now)
     if state.filter:
-        count = "%d of %d" % (len(visible), len(state.rows))
+        count = "%d of %d" % (len(visible), len(state.of_agent()))
     elif state.kind == "threads":
-        groups = [row.get("group") for row in state.rows]
+        groups = [row.get("group") for row in state.of_agent()]
         held, closed = groups.count("ruled") + groups.count("blocked"), groups.count("closed")
         count = "%d waiting on you" % groups.count("waiting") + (", %d ruled or blocked" % held if held else "") + (
             ", %d closed in the last 24 h" % closed if closed else "")
     else:
         count = "%d" % len(visible)
     title = ":%s  %s" % (state.kind, count)
+    if state.kind == "threads" and state.only:
+        title += "  only %s" % clean(state.only)
     if state.filter:
         title += "  /%s" % clean(state.filter)
     lines = [(title[:width], "head")]
@@ -733,7 +765,9 @@ def screen(state, now, width, height):
         lines.append((text, "selected" if i == at else "dim" if quiet else ""))
     if not body:
         nothing = {"agents": "no agents", "threads": "nothing waits on you"}[state.kind]
-        lines.append(("  nothing matches the filter" if state.rows else "  " + nothing, "dim"))
+        if state.kind == "threads" and state.only and not state.filter:
+            nothing = "nothing from %s; f shows every agent" % clean(state.only)
+        lines.append(("  nothing matches the filter" if state.filter and state.rows else "  " + nothing, "dim"))
     usual = ("" if state.surface else "no surface: panes unknown   ") + FOOT[state.kind]
     return _foot(state, usual, width, height, lines)
 
@@ -770,7 +804,7 @@ def watch(check, late, wait=WATCH_S, clock=time.time, sleep=time.sleep):
         sleep(0.2)
 
 
-def run(stdscr, load, focus, read, copy, tell, rule, kind="agents", paint_once=False, new=None):
+def run(stdscr, load, focus, read, copy, tell, rule, kind="agents", paint_once=False, new=None, close=None):
     curses.curs_set(0)
     try:
         curses.use_default_colors()
@@ -821,6 +855,11 @@ def run(stdscr, load, focus, read, copy, tell, rule, kind="agents", paint_once=F
             if not why:
                 return 0
             state.message = why
+        elif result and result[0] == "close":
+            row = result[1]
+            why = close(row) if close else "nothing here can close a pane"
+            reload()
+            state.message = why or "closed %s" % (clean(row.get("handle") or row.get("title")) or "it")
         elif result and result[0] == "focus":
             why = focus(result[1])
             if not why:
@@ -848,8 +887,8 @@ def run(stdscr, load, focus, read, copy, tell, rule, kind="agents", paint_once=F
             state.message = said
 
 
-def main(load, focus, read, copy, tell, rule, kind="agents", paint_once=False, new=None):
+def main(load, focus, read, copy, tell, rule, kind="agents", paint_once=False, new=None, close=None):
     if kind not in KINDS:
         raise ValueError("no kind called %s; there is: %s" % (kind, ", ".join(KINDS)))
     locale.setlocale(locale.LC_ALL, "")  # so the terminal's characters are read whole
-    return curses.wrapper(run, load, focus, read, copy, tell, rule, kind, paint_once, new)
+    return curses.wrapper(run, load, focus, read, copy, tell, rule, kind, paint_once, new, close)

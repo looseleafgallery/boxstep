@@ -258,6 +258,38 @@ class Keys(unittest.TestCase):
         keys(state, "/", "n")
         self.assertEqual(state.filter, "n")  # typed into a filter, it is a letter
 
+    def test_d_asks_before_closing_an_agents_pane_and_only_y_closes_it(self):
+        state = self.three()
+        self.assertIsNone(keys(state, "j", "d"))
+        foot = ui.screen(state, NOW, 100, 10)[-1]
+        self.assertEqual(foot, ("close dev's pane? Its session ends. y to confirm, any other key cancels", ""))
+        result = keys(state, "y")
+        self.assertEqual((result[0], result[1]["pane"], state.confirm), ("close", "w1:p2", None))
+        for other in ("n", "ENTER", "ESC", "q", "d"):
+            state = self.three()
+            self.assertIsNone(keys(state, "j", "d", other), other)
+            self.assertEqual((state.confirm, state.message), (None, "cancelled: nothing closed"))
+
+    def test_d_on_a_terminal_names_it_and_a_row_with_no_pane_is_left_alone(self):
+        state = ui.State()
+        state.loaded({"agents": [row("dev.2", state="idle", pane=None)], "terminals": [self.terminal()], "surface": "herdr"}, NOW)
+        self.assertIsNone(keys(state, "d"))
+        self.assertEqual((state.confirm, state.message), (None, "dev.2 has no pane to close (idle)"))
+        keys(state, "j", "d")
+        self.assertEqual(state.confirm[0], "close the terminal repo? y to confirm, any other key cancels")
+        self.assertEqual(keys(state, "y")[1]["pane"], "w3:p1")
+
+    def test_d_closes_nothing_from_the_keys_screen_a_filter_or_an_agents_screen(self):
+        state = self.three()
+        keys(state, "?", "d")
+        self.assertIsNone(state.confirm)
+        keys(state, "/", "d")
+        self.assertEqual((state.confirm, state.filter), (None, "d"))
+        state = self.three()
+        ui.show_screen(state, state.rows[0], "its screen")
+        keys(state, "d")
+        self.assertIsNone(state.confirm)
+
     def test_enter_on_a_row_with_no_pane_says_why_and_goes_nowhere(self):
         state = self.three()
         self.assertIsNone(keys(state, "G", "ENTER"))
@@ -430,6 +462,52 @@ class Threads(unittest.TestCase):
         keys(state, "/", *"ops blocked", "ENTER")
         self.assertEqual([ui.thread_name(r) for r, _ in state.visible(NOW)], ["ops#2"])
         self.assertEqual(state.selected, ("ops", "2"))
+
+    def mixed(self):
+        return threads(trow("dev", 1), trow("ops", 2, headline="Rotate the key?"), trow("dev", 3, group="ruled"),
+                       trow("dev.2", 4))
+
+    def names(self, state):
+        return [ui.thread_name(r) for r, _ in state.visible(NOW)]
+
+    def test_f_lists_only_the_selected_threads_agent_and_f_again_lists_every_agent(self):
+        state = self.mixed()
+        keys(state, "f")
+        self.assertEqual(self.names(state), ["dev#1", "dev#3"])  # dev.2 is another agent
+        self.assertEqual(ui.screen(state, NOW, 100, 10)[0][0], ":threads  1 waiting on you, 1 ruled or blocked  only dev")
+        keys(state, "j", "f")
+        self.assertEqual(self.names(state), ["dev#1", "ops#2", "dev#3", "dev.2#4"])
+        self.assertEqual(state.selected, ("dev", "3"))  # the selection stays on its thread
+        self.assertEqual(ui.screen(state, NOW, 100, 10)[0][0], ":threads  3 waiting on you, 1 ruled or blocked")
+
+    def test_the_agent_filter_and_the_typed_filter_work_together_and_esc_clears_one_at_a_time(self):
+        state = self.mixed()
+        keys(state, "f", "/", *"ruled", "ENTER")
+        self.assertEqual(self.names(state), ["dev#3"])
+        self.assertEqual(ui.screen(state, NOW, 100, 10)[0][0], ":threads  1 of 2  only dev  /ruled")
+        self.assertIsNone(keys(state, "ESC"))
+        self.assertEqual(self.names(state), ["dev#1", "dev#3"])
+        self.assertIsNone(keys(state, "ESC"))
+        self.assertEqual(len(self.names(state)), 4)
+        self.assertEqual(keys(state, "ESC"), "quit")
+
+    def test_the_agent_filter_stays_through_a_reload_and_says_when_its_agent_has_nothing(self):
+        state = self.mixed()
+        keys(state, "j", "f")
+        self.assertEqual(self.names(state), ["ops#2"])
+        state.loaded({"threads": [trow("dev", 1), trow("dev", 5)], "surface": "herdr"}, NOW)
+        self.assertEqual(self.names(state), [])
+        self.assertIn("nothing from ops; f shows every agent", " ".join(t for t, _ in ui.screen(state, NOW, 100, 10)))
+        keys(state, "f")  # with nothing selected, f still lists every agent
+        self.assertEqual(self.names(state), ["dev#1", "dev#5"])
+
+    def test_f_is_not_a_filter_key_in_agents_or_an_open_thread(self):
+        state = loaded(row("dev"), row("ops"))
+        keys(state, "f")
+        self.assertEqual(len(state.visible(NOW)), 2)
+        state = self.mixed()
+        keys(state, "ENTER", "f")  # in an open thread f is a page down
+        self.assertIsNone(state.only)
 
     def test_enter_or_l_opens_a_thread_and_esc_goes_back_to_the_list(self):
         for key in ("ENTER", "l"):

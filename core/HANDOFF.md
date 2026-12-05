@@ -1,6 +1,6 @@
 # Inbox handoff
 
-Updated 2026-12-05T18:41Z.
+Updated 2026-12-05T19:04Z.
 
 ## State
 
@@ -78,6 +78,13 @@ Updated 2026-12-05T18:41Z.
   pressed in the view inside herdr. Gap: when the surface moves an agent's pane to a new id and
   reports an earlier session id for it, the session is live with no pane and the pane is listed
   as unindexed.
+- Closing a pane and the agent filter (2026-12-05T19:04Z): in `:agents`, `d` asks for a `y` and
+  closes the row's pane through the surface adapter (`close`), which ends the session or shell
+  in it; a row with no pane is left alone (the operator's choice: running sessions he forgot,
+  not rows with no session). In `:threads`, `f` lists only the selected thread's agent
+  (`State.only`), and `f` again or esc lists all. Seen against a running herdr 0.9.5: the
+  adapter's `close` on a throwaway workspace, which went with its only pane. Not seen: the keys
+  pressed in the view inside herdr, or a running agent's pane closed this way.
 
 ## Next
 
