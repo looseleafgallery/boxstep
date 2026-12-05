@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Fuzzy agent picker for herdr. Lists every pane that runs an agent, by its
-# Claude session name when it has one, and focuses the chosen pane. The preview
-# shows the agent's recent screen. Needs fzf and jq.
+# instance handle when boxstep has indexed it, and focuses the chosen pane. The
+# preview shows the agent's recent screen. Needs fzf, jq and python3.
 set -euo pipefail
 
 # HERDR_BIN_PATH names the server's own binary, which can be gone after an upgrade
@@ -29,55 +29,17 @@ if [ -n "$missing" ]; then
   exit 1
 fi
 
-# The /rename title of a Claude session is its last custom-title record.
-session_name() {
-  local transcript
-  for transcript in "$HOME"/.claude/projects/*/"$1".jsonl; do
-    [ -f "$transcript" ] || continue
-    grep -h '"type":"custom-title"' "$transcript" | tail -1 | jq -r '.customTitle // empty'
-    return
-  done
-}
-
-# Open Waiting on you items per agent, from each agent's own list in the inbox
-# cache, agent-<name>/cards.json (core/CARD.md). A card with waits_on is
-# another agent's item and counts there only. {} when there are no lists.
-open_counts() {
-  local cache="${XDG_CACHE_HOME:-$HOME/.cache}/herdr-inbox" f name
-  for f in "$cache"/agent-*/cards.json; do
-    [ -f "$f" ] || continue
-    name=$(basename "$(dirname "$f")"); name=${name#agent-}
-    jq -c --arg n "$name" '(.cards // [])[]
-      | select(type == "object" and ((.status // "open") == "open") and (has("closed_seen_at") | not)
-               and (has("waits_on") | not))
-      | $n' "$f" 2>/dev/null
-  done | jq -sc 'group_by(.) | map({key: .[0], value: length}) | from_entries'
-}
+# One row per agent pane, from boxstep's index: the instance's handle when the session is
+# indexed, else the pane's title. This plugin runs from its own folder in the checkout.
+BOXSTEP="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/../../../core/boxstep.py"
 
 rows() {
-  local tabs workspaces counts
-  workspaces=$("$HERDR" workspace list | jq -c '[.result.workspaces[] | {key: .workspace_id, value: .label}] | from_entries')
-  tabs=$(for ws in $(echo "$workspaces" | jq -r 'keys[]'); do
-    "$HERDR" tab list --workspace "$ws" | jq -c '.result.tabs[] | {key: .tab_id, value: .label}'
-  done | jq -sc 'from_entries')
-
-  counts=$(open_counts)
-  "$HERDR" agent list | jq -r --argjson ws "$workspaces" --argjson tabs "$tabs" '
-    .result.agents[]
-    | [ .pane_id,
-        (.agent_session.value // ""),
-        (.terminal_title_stripped // .agent // "?"),
-        (.agent_status // "unknown"),
-        (($ws[.workspace_id] // .workspace_id) + " / " + ($tabs[.tab_id] // .tab_id)),
-        ((.foreground_cwd // .cwd // "") | split("/") | last) ]
-    | @tsv' |
-  while IFS=$'\t' read -r pane session title status place dir; do
-    name=""
-    [ -n "$session" ] && name=$(session_name "$session")
-    [ -n "$name" ] || name="$title"
-    waiting=$(jq -r --arg n "$name" '.[$n] // 0 | if . > 0 then "\(.) waiting" else "-" end' <<<"$counts")
-    printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$pane" "$name" "$waiting" "$status" "$place" "$dir"
-  done | column -t -s $'\t'
+  python3 "$BOXSTEP" agents --json | jq -r '
+    .agents[] | select(.pane)
+    | [ .pane, (.handle // .title // "?"),
+        (if .waiting > 0 then "\(.waiting) waiting" else "-" end),
+        (.observed // "unknown"), .place, .dir ]
+    | @tsv' | column -t -s $'\t'
 }
 
 list=$(rows)

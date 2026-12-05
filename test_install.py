@@ -10,6 +10,7 @@ import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 LINKS = {
+    ".local/bin/boxstep": "core/boxstep.py",
     ".local/bin/herdr-inbox-ingest": "core/ingest.py",
     ".local/bin/herdr-agent-focus.sh": "adapters/herdr/agent-focus.sh",
     ".claude/hooks/herdr-answers-guard.py": "adapters/claude-code/herdr-answers-guard.py",
@@ -49,7 +50,7 @@ class InstallTest(unittest.TestCase):
             self.assertEqual(os.readlink(self.dest(rel)), os.path.join(HERE, src))
         self.assertIn("skipped", res.stdout)
         check = self.run_script("check.sh")
-        for label in ("herdr-inbox-ingest", "herdr-agent-focus.sh", "answers guard"):
+        for label in ("boxstep", "herdr-inbox-ingest", "herdr-agent-focus.sh", "answers guard"):
             self.assertIn("PASS  %s linked" % label, check.stdout)
         self.assertIn("SKIP  herdr plugins", check.stdout)
 

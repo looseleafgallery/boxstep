@@ -1,6 +1,6 @@
 # boxstep handoff
 
-Updated 2026-12-04T23:36Z.
+Updated 2026-12-05T05:03Z.
 
 ## State
 
@@ -12,6 +12,16 @@ Updated 2026-12-04T23:36Z.
   1. This repo, with the moved code, its tests, `install.sh` and `check.sh`.
   2. The old homes stop making these links and run `install.sh --replace-from <their checkout>`.
   3. The old homes delete their copies.
+- **The index of instances and sessions is built** (2026-12-05), step 1 of four toward threads
+  and views: `boxstep whoami`, `boxstep agents --json`, `boxstep hook claude-code`. What it is and
+  where it departs from its brief: `docs/agent-model.md`. Lists, cards and `herdr-inbox-ingest`
+  are unchanged.
+  - Not live until `install.sh` is re-run (it links `~/.local/bin/boxstep`) and the hook is
+    registered in Claude Code's settings (`adapters/claude-code/HANDOFF.md`).
+  - Not decided: what a session that takes over a pane from a live session of its role continues
+    (`docs/agent-model.md`, "Design changes"). Claude Code does this when it moves a session to
+    the background.
+  - Next steps: threads and the import of lists; the views; rulings.
 - Area handoffs: `core/HANDOFF.md`, `adapters/herdr/pick/HANDOFF.md`,
   `adapters/claude-code/HANDOFF.md`.
 
@@ -19,9 +29,8 @@ Updated 2026-12-04T23:36Z.
 
 Carried over as they were, on purpose: this move changes no behaviour. Each is a later step.
 
-- `adapters/herdr/pick/pick.sh` reads `cards.json` itself to count open items. It becomes a call to
-  the command line once that has a count command.
-- A tool outside this repo reads `item_hashes` out of `cards.json` itself. It becomes a call to the
+- A tool outside this repo reads `item_hashes` out of `cards.json` itself (found 2026-12-05: the
+  ledger check of the repo the app was moved from). It becomes a call to the
   command line once that can return an item's hash.
 - `core/` reaches herdr and Claude Code directly: `ingest.py` sends a herdr notification and reads
   `CLAUDE_CODE_SESSION_ID`; `inbox.py` runs `herdr pane list`, `agent focus` and `agent prompt`,
@@ -39,7 +48,12 @@ Carried over as they were, on purpose: this move changes no behaviour. Each is a
 
 ## Tested
 
-- `python3 -m unittest core/test_inbox.py adapters/claude-code/test_herdr_answers_guard.py test_install.py`.
+- `python3 -m unittest core/test_inbox.py core/test_index.py adapters/claude-code/test_herdr_answers_guard.py adapters/claude-code/test_adapter.py adapters/herdr/test_adapter.py test_install.py`.
+- 2026-12-05, the index: the hook run by real headless Claude Code 2.1.337 sessions against a
+  scratch state folder: a fresh start made an instance, a resume and its end kept it, and a second
+  fresh start continued it. Not tested: the hook in an interactive session or inside herdr (so
+  placement, `/clear` in a pane and a closed pane rest on unit tests), and the picker popup opened
+  by herdr.
 - `install.sh` and `check.sh` with the real herdr 0.9.5 binary and HOME in a scratch folder: links
   made, both plugins linked, a plugin linked from another folder left alone, and taken over with
   `--replace-from`. herdr needs a HOME path short enough for its socket.

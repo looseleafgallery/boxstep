@@ -1,0 +1,24 @@
+# Invariants
+
+What must hold for boxstep's core concepts: instance, session, thread, ruling. Only the operator
+adds one. Code that touches a concept is judged against these.
+
+Adopted by the operator on 2026-12-05T04:53:39Z, in the session named `architect`
+(`cb60e383-4302-4c6d-849b-2e8e962c7d38`). The question, item #9 on that session's list, as its
+writer relayed it: "adopt these six invariants, in thread terms, each with a test?" The operator's
+words, read from that session's record: "go 9, go 10, go 11".
+
+| | Invariant | Test |
+|---|---|---|
+| I1 | An instance has at most one live session. | `core/test_index.py`, `test_i1_…`, `test_resume_after_takeover_…` |
+| I2 | A session belongs to exactly one instance for its whole life. | `core/test_index.py`, `test_i2_…` |
+| I3 | A thread belongs to exactly one instance, and its number is never reused there. | none yet: threads are not built |
+| I4 | A thread changes state only through a proposal, a ruling, a drop or an outcome. No session event changes it. | none yet: threads are not built |
+| I5 | A ruling binds to exactly one version of a thread and is used at most once. | none yet: rulings are not built |
+| I6 | A handle is not given to another instance while its instance has open threads. | `core/test_index.py`, `test_i6_…` |
+
+"Live" in I1 means the instance's one writer (the operator's ruling #12, 2026-12-05, in
+`docs/agent-model.md`). A session that comes back while another holds its instance stays in that
+instance and may read, not write, until the writer ends.
+
+I6 holds today because no instance is ever deleted, so no handle is ever given twice.

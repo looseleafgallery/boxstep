@@ -1,0 +1,212 @@
+# Agent model
+
+Written 2026-12-01T23:09Z, updated 2026-12-05T05:10Z. The index of instances and sessions is
+built ("What is built"); threads and rulings are not. Lists are still keyed by session name; see
+"What this replaces".
+
+## Decisions
+
+Decided by the operator in the `architect` session on 2026-12-01, list items #4 and #5. The
+answers below are quoted as the architect relayed them. They were not read from the operator's
+session by the writer of this file: both items were already closed, and the command line shows open
+items only.
+
+- **#4.** Question: "is an agent an instance of a role, with a handle boxstep assigns (dev, dev.2),
+  instead of a named thing?"
+  Answer: "4: instance"
+- **#5.** Question: "when a fresh session of a role starts, does it pick up an earlier instance of
+  that role?"
+  Answer: "5: given our discussion here, your proposal fits, but we can build that into our process
+  lifecycle and make sure it stays true and is tested as it evolves"
+
+The proposal that #5 accepts is the lifecycle below.
+
+Decided by the operator in the `architect` session on 2026-12-05. The questions are quoted as the
+architect relayed them; the answers were read from that session's record.
+
+- **#8.** Question: "after /clear in a session, is the new session the same instance?"
+  Answer (04:48:40Z): "do we think that a "clear" operation should close a thread? imo, no, because
+  in my case, it actually gets quite confusing when clear mutates the inbox because i'm mostly doing
+  it for token usage reasons". The architect took this as "8: same" and says it confirmed that to
+  him in that session.
+- **#9.** Question: "adopt these six invariants, in thread terms, each with a test?"
+  Answer (04:53:39Z): "go 9". They are in [`invariants.md`](../invariants.md).
+- **#10.** Question: "new store under ~/.local/state/boxstep and a boxstep command, with
+  herdr-inbox-ingest kept as a compatibility path until the agents repo moves?"
+  Answer (04:53:39Z): "go 10".
+- **#12.** Question: "when an ended session is resumed after a fresh session has already taken over
+  its instance, which one may write?"
+  Answer (05:05:23Z): "12: first". The session already running stays the instance's one writer.
+  The resumed session is in the same instance, contended: it may read, and its writes fail with an
+  error naming the writer. It becomes the writer when the writer ends.
+- **#13.** Question: "when two or more instances of a role are idle, which one does a fresh session
+  continue?"
+  Answer (05:05:23Z): "13: agreed on your recommended behavior". The behaviour the architect had
+  recommended: continue the one idle instance that has open threads; if none has any, the lowest
+  handle; if two or more have, start a new instance and tell the session which exist. This
+  replaces #5's "only when exactly one" clause.
+
+## The model
+
+The operator's framing: a session is an implementation of an instance, like a process.
+
+| Level | What it is | Owns | Survives the session ending |
+|---|---|---|---|
+| Role | the name the operator types, such as `dev` | nothing in boxstep; its definition lives outside this repo | yes |
+| Instance | one piece of ongoing work, with a handle boxstep assigns (`dev`, `dev.2`) | its asks, its numbering | yes |
+| Session | one run of an instance | harness session id, transcript path, start source | no |
+| Placement | where a session is shown | surface and pane id | no |
+
+boxstep knows a role only as a name. It holds no list of roles and no rule about any of them.
+
+## Lifecycle
+
+- A resumed session is the same instance.
+- A fresh session of a role continues an earlier instance of that role with no live session: the
+  one with open threads; when none has any, the lowest handle. When two or more have open threads
+  it is a new instance with the next free handle, and it is told which earlier ones exist. With no
+  earlier instance free, it is a new instance too.
+- An ended session that comes back is live again in its own instance. When another session holds
+  the instance by then, the one that came back is contended until that one ends.
+- After `/clear`, the new session joins the instance of the session that just ended with reason
+  `clear` in the same pane. With no pane to match on, the fresh-start rule applies.
+- A session with no role is not indexed. Its role is its agent type, else its title.
+- An instance with open asks and no live session stays visible, as an orphan.
+- The caller is resolved from the harness session id in the environment, so a producer never
+  passes its own name. This changes the producer contract in `core/CARD.md`, in a later step.
+
+## Events
+
+| Event | Produced by |
+|---|---|
+| `SessionStarted` | boxstep, from the harness adapter |
+| `SessionRenamed` | boxstep, from the harness adapter |
+| `SessionEnded` | boxstep, from the harness adapter |
+| `AskOpened` | boxstep |
+| `AskClosed` | boxstep |
+| `AskAnswered` | boxstep |
+
+`StatusChanged` is consumed from the surface, not produced.
+
+Who consumes each event is not designed yet.
+
+## Invariants
+
+Six, adopted 2026-12-05: [`invariants.md`](../invariants.md). The four proposed here earlier, as
+item #6, were withdrawn by the architect unadopted.
+
+## What is built
+
+Step 1 of four: the index, and nothing about threads.
+
+- `core/index.py`: the index, one file under `$XDG_STATE_HOME/boxstep`, changed under a lock. The
+  events `SessionStarted`, `SessionRenamed` and `SessionEnded` are its functions.
+- `core/boxstep.py`, installed as `boxstep`: `whoami`, `agents --json`, `hook <adapter>`.
+- `adapters/claude-code/adapter.py` turns Claude Code's hook input into those events.
+  `adapters/herdr/adapter.py` says where a session is shown and what herdr observes of each pane.
+- The picker reads `boxstep agents --json`.
+
+The lifecycle tests are in `core/test_index.py`: a fresh start with zero, one and two orphans; two
+sessions starting together with one orphan; a resume; a resume after a takeover; a compaction;
+`/clear` with and without a pane; a killed session; a rename. Threads don't exist yet, so "has open
+threads" is always false outside the tests, and a fresh start continues the lowest idle handle.
+
+## Design changes
+
+Where the build departs from the architect's brief of 2026-12-05, and why.
+
+- **`boxstep hook` takes the adapter's name** (`boxstep hook claude-code`). The brief had no
+  argument. `core/` may not name a harness, so the caller does.
+- **A session the index has never seen is indexed at its next SessionStart or prompt,** by the
+  fresh-start rule. Otherwise every session already running when the hook is registered would
+  stay unindexed until it restarts. Agreed by the architect. Two such sessions of one role become
+  `<role>` and `<role>.2` in the order their events arrive; which of them the existing list of
+  that name belongs to is for the step that imports lists.
+- **A start in a pane ends another live session indexed in that pane when both have the same
+  role** (reason `pane-reused`), as well as the surface check the brief names. A killed session
+  leaves no event. A session of another role or of none is taken for a child run from the pane and
+  ends nothing; a child of the same role is still mistaken for a replacement.
+- **A subagent's hook input is ignored:** it carries its parent's session id.
+- **The surface ends a session only when its pane no longer exists** in herdr's list of all panes,
+  not its list of panes where it detects an agent. The session id herdr
+  reports for a pane is not used for that: on 2026-12-05 Claude Code moved a running session to a
+  new id in the same pane (a fork into a background process; the old transcript ends with
+  `continued-in`, the new one starts with `derived-from`), and herdr went on reporting the old id.
+  So a session killed in a pane that stays open counts as live until something else starts there.
+  For the same reason `boxstep agents` matches a pane to a live session by its id, else by the
+  pane the session started in.
+- **Not decided: a session that takes over a pane from a live session of its role,** as that fork
+  does. The pane's earlier session is ended and the fresh-start rule applies, so the new session
+  continues the instance only when no other instance of the role is idle. Which hook events the
+  fork fires, and with what `source`, was not measured.
+- **An ended session that comes back** is a resume, or a prompt from a session wrongly thought
+  gone. Ruling #12 covers both.
+- **Nothing refuses a contended session's writes yet,** because step 1 has no write commands.
+  `index.require_writer` is the check they will call, and it is tested. The choice of an
+  instance's one writer is one function, `index.writer`.
+- **No instance is ever deleted,** so instances with no live session pile up. The continue rule is
+  one function, `index.continue_or_new`.
+- **The waiting count in `boxstep agents` is a stand-in:** the open items of the list kept under
+  the session's title, as the picker counted them. Two instances whose sessions share a title show
+  the same count. Threads replace it.
+- **`boxstep agents` writes when it finds a session gone.** `SessionEnded` for a killed session
+  comes from the surface, and this is the only place the surface is asked outside a start.
+- **`StatusChanged` is not consumed as an event:** each `boxstep agents` lists herdr's panes, the
+  stand-in the brief names.
+
+## What the harness was measured to do
+
+Measured 2026-12-04 on Claude Code 2.1.337 with a throwaway hook that logged its input. Runs were
+headless (`-p`), where "the next prompt" is a new process resuming the session, except the rows
+marked interactive, which drove one running session in a terminal.
+
+| Question | Measured |
+|---|---|
+| Does the session id survive a resume? | Yes. Same `session_id` and `transcript_path`; SessionStart `source` is `resume`. |
+| A compaction? | Yes, for `/compact`. PreCompact fires, then SessionStart with `source: compact`, same id and path. |
+| `/clear`? | No. SessionEnd fires for the old id with `reason: clear`, then SessionStart with `source: clear` and a new id and a new transcript. The title carries over. The old id can still be resumed. |
+| Is there a session-end hook? | Yes, SessionEnd: `session_id`, `transcript_path`, `cwd`, `reason`. It carries no `session_title`. |
+| When does it fire? | On a run finishing, on `/clear`, and on SIGTERM, SIGHUP and SIGINT. Not on SIGKILL. |
+| Interactive: on `/exit`? | Yes, with `reason: prompt_input_exit`. |
+| Interactive: when the terminal closes under the session? | Yes, with `reason: other`. |
+| Does a hook fire at `/rename`? | No, and no UserPromptSubmit fires for the command. Headless and interactive. |
+| Does the next prompt carry the new title? | Yes. Headless: on SessionStart and UserPromptSubmit of the next run. Interactive: on the next UserPromptSubmit in the same process, same `session_id`. |
+| Do hooks carry the agent type? | Yes, when the session was started with one: `agent_type` is on SessionStart, UserPromptSubmit and SessionEnd (measured 2026-12-05, headless, an agent given by flag). |
+| What do the subagent hooks carry? | The parent's `session_id` and `transcript_path`, an `agent_id` and `agent_type`; SubagentStop adds `agent_transcript_path`. No timestamp. A compaction produces a SubagentStop with an empty `agent_type` and no SubagentStart. |
+
+What follows for the lifecycle:
+
+- `session_title` is on SessionStart and UserPromptSubmit only. A session's end must be matched by
+  `session_id`.
+- A killed session leaves no SessionEnd, so "no live session" can't rest on that event alone.
+- `/clear` gives a new session id, so "a resumed session is the same instance" needs a rule for it.
+  The pair SessionEnd `reason: clear` and SessionStart `source: clear` identifies it.
+- Several sessions can carry one name at once, each with its own id.
+
+- A rename is seen only at the next prompt, so `SessionRenamed` is produced then, not at the rename.
+
+Not exercised: quitting with ctrl-d, a pane closed by the multiplexer itself (whether it hangs up
+or kills), automatic compaction, `--continue`, `--fork-session`, a session moved to the background, nested subagents, and an agent type defined in the user's own
+agents folder.
+
+## Threads and grants
+
+Decided by the operator in the `architect` session on 2026-12-04, as the architect relayed it; not
+read from the operator's session by the writer of this file. The operator's words, on the
+architect's summary: "1. thread model and grants sounds great".
+
+- The unit is a thread: one decision with its trail, beginning at the first proposal.
+- Its states are proposed, decided, done and dropped. A re-proposal is a new version. `blocked_by`
+  is the one edge between threads.
+- A ruling is a grant, bound to one version of a proposal and delivered to the acting session on
+  the operator's key press.
+
+Not built. Until it is, and until whoever sets the rules for sessions changes them, an answer
+counts only where it is typed today.
+
+## What this replaces
+
+Today a list is keyed by session name alone: `core/ingest.py` writes an agent's list to the source
+`agent-<name>`, and `--adopt` moves it by hand after a rename. Two sessions with one name therefore
+share a list and its numbering. The same holds outside this repo for whatever keeps per-session
+state by name.
