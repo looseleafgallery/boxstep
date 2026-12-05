@@ -1,0 +1,197 @@
+#!/usr/bin/env python3
+"""boxstep: the index of instances and sessions, from the command line.
+
+Usage:
+  boxstep whoami [--json]     the instance the calling session belongs to
+  boxstep agents --json       every instance and every agent pane, one row each
+  boxstep hook ADAPTER        a harness adapter's hook entry: its hook input on stdin
+
+The caller is resolved from the harness session id in the environment, so a session never names
+itself. Adapters live in adapters/<name>/adapter.py; this file names none of them.
+"""
+import glob
+import importlib.util
+import json
+import os
+import sys
+import traceback
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+sys.path.insert(0, HERE)
+import index  # noqa: E402
+import ingest  # noqa: E402
+
+ADAPTERS = os.environ.get("BOXSTEP_ADAPTERS") or os.path.join(os.path.dirname(HERE), "adapters")
+
+
+def adapters():
+    found = []
+    for path in sorted(glob.glob(os.path.join(ADAPTERS, "*", "adapter.py"))):
+        spec = importlib.util.spec_from_file_location("boxstep_adapter_%d" % len(found), path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        found.append(module)
+    return found
+
+
+def first(mods, name, *args):
+    """The first answer any adapter gives to `name`, with the adapter that gave it."""
+    for mod in mods:
+        fn = getattr(mod, name, None)
+        answer = fn(*args) if fn else None
+        if answer is not None:
+            return answer, mod
+    return None, None
+
+
+# ── declared status, until threads exist ─────────────────────────────────────
+
+def waiting(title):
+    """Open items on the list kept under a session's title: (count, oldest created_at).
+
+    Stands in for an instance's open threads. A card with waits_on is another list's to count.
+    """
+    if not title or not ingest.SOURCE.fullmatch(ingest.AGENT_PREFIX + title):
+        return 0, None
+    cards = ingest.read_previous(ingest.cache_for(ingest.AGENT_PREFIX + title)) or []
+    mine = [c for c in cards if ingest.is_open(c) and "waits_on" not in c]
+    times = sorted(c["created_at"] for c in mine if isinstance(c.get("created_at"), str))
+    return len(mine), (times[0] if times else None)
+
+
+# ── commands ─────────────────────────────────────────────────────────────────
+
+def cmd_hook(name):
+    mods = adapters()
+    mod = next((m for m in mods if getattr(m, "NAME", None) == name and hasattr(m, "hook_events")), None)
+    if not mod:
+        raise ValueError("no harness adapter named %r" % name)
+    events = mod.hook_events(json.load(sys.stdin))
+    if not events:
+        return 0
+    idx = index.read()
+    if all(_settled(idx, ev) for ev in events):
+        return 0
+    place, surface = first(mods, "placement", os.environ)
+    with index.changing() as idx:
+        for ev in events:
+            if ev["event"] == "SessionStarted":
+                if ev["session_id"] not in idx["sessions"] and surface:
+                    index.reconcile(idx, surface.NAME, surface.panes(os.environ))
+                result = index.session_started(idx, dict(ev, placement=place))
+                if result and result["created"] and result["earlier"]:
+                    print("boxstep: this session is %s. Earlier instances with no live session: %s." % (
+                        result["handle"], ", ".join(result["earlier"])))
+            elif ev["event"] == "SessionRenamed":
+                index.session_renamed(idx, ev["session_id"], ev.get("title"))
+            elif ev["event"] == "SessionEnded":
+                index.session_ended(idx, ev["session_id"], ev.get("reason"))
+    return 0
+
+
+def _settled(idx, ev):
+    """True when an event would change nothing, so the lock isn't needed."""
+    session = idx["sessions"].get(ev["session_id"])
+    if ev["event"] == "SessionEnded":
+        return not session or bool(session.get("ended_at"))
+    if not session:
+        return ev["event"] != "SessionStarted" or not ev.get("role")
+    if ev["event"] == "SessionRenamed":
+        return not ev.get("title") or session.get("title") == ev["title"]
+    return ev.get("source") == "prompt" and not session.get("ended_at")
+
+
+def cmd_whoami(as_json):
+    sid, _ = first(adapters(), "caller_session", os.environ)
+    idx = index.read()
+    session = idx["sessions"].get(sid) if sid else None
+    if not session:
+        print("boxstep: this session is not indexed" if sid else "boxstep: not run from a session",
+              file=sys.stderr)
+        return 1
+    handle = session["instance"]
+    if as_json:
+        role = idx["instances"][handle]["role"]
+        print(json.dumps({
+            "handle": handle, "role": role, "session_id": sid,
+            "writer": index.writer(idx, handle) == sid,
+            "others": sorted(h for h, i in idx["instances"].items() if i["role"] == role and h != handle),
+        }))
+    else:
+        print(handle)
+    return 0
+
+
+def cmd_agents():
+    mods = adapters()
+    panes, surface = None, None
+    for mod in mods:
+        if hasattr(mod, "panes"):
+            panes, surface = mod.panes(os.environ), mod
+            if panes is not None:
+                break
+    idx = index.read()
+    if panes is not None:
+        before = json.dumps(idx, sort_keys=True)
+        index.reconcile(idx, surface.NAME, panes)
+        if json.dumps(idx, sort_keys=True) != before:
+            with index.changing() as idx:
+                index.reconcile(idx, surface.NAME, panes)
+    by_session = {p["session_id"]: p for p in panes or [] if p.get("session_id")}
+    rows, shown = [], set()
+    for handle in sorted(idx["instances"]):
+        sid = index.last_session(idx, handle)
+        session = idx["sessions"].get(sid) or {}
+        live = index.writer(idx, handle) is not None
+        pane = by_session.get(sid) if live else None
+        if pane:
+            shown.add(pane["pane"])
+        count, oldest = waiting(session.get("title"))
+        rows.append({
+            "handle": handle, "role": idx["instances"][handle]["role"],
+            "state": "live" if live else "orphan" if count or index.has_open_threads(idx, handle) else "idle",
+            "session_id": sid, "title": session.get("title"),
+            "observed": pane["status"] if pane else None,
+            "waiting": count, "oldest_waiting": oldest,
+            "task": pane["title"] if pane else None,
+            "surface": surface.NAME if pane else None, "pane": pane["pane"] if pane else None,
+            "place": pane["place"] if pane else None, "dir": pane["dir"] if pane else None,
+        })
+    for pane in panes or []:
+        if pane["pane"] in shown:
+            continue
+        count, oldest = waiting(pane["title"])
+        rows.append({
+            "handle": None, "role": None, "state": "unindexed",
+            "session_id": pane["session_id"], "title": pane["title"],
+            "observed": pane["status"], "waiting": count, "oldest_waiting": oldest,
+            "task": pane["title"], "surface": surface.NAME, "pane": pane["pane"],
+            "place": pane["place"], "dir": pane["dir"],
+        })
+    print(json.dumps({"agents": rows, "surface": surface.NAME if panes is not None else None}, indent=1))
+    return 0
+
+
+def main(argv):
+    if argv[:1] == ["hook"] and len(argv) == 2:
+        # A hook must never fail the session it runs in: errors go to a log.
+        try:
+            return cmd_hook(argv[1])
+        except Exception:
+            try:
+                os.makedirs(index.STATE_DIR, exist_ok=True)
+                with open(os.path.join(index.STATE_DIR, "hook-errors.log"), "a") as log:
+                    log.write("%s hook %s\n%s\n" % (index.now_iso(), argv[1], traceback.format_exc()))
+            except OSError:
+                pass
+            return 0
+    if argv in (["whoami"], ["whoami", "--json"]):
+        return cmd_whoami("--json" in argv)
+    if argv == ["agents", "--json"]:
+        return cmd_agents()
+    print(__doc__.strip(), file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

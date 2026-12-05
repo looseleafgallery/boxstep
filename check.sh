@@ -17,6 +17,7 @@ linked() {
         || fail "$1" "$3 is not a link to $2; run install.sh"
 }
 
+linked "boxstep" "$HERE/core/boxstep.py" "$BIN/boxstep"
 linked "herdr-inbox-ingest" "$HERE/core/ingest.py" "$BIN/herdr-inbox-ingest"
 linked "herdr-agent-focus.sh" "$HERE/adapters/herdr/agent-focus.sh" "$BIN/herdr-agent-focus.sh"
 # While this link's target is missing, the hook's registration lets every call through.

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Links boxstep into place on this machine. Safe to re-run; changes only its own links.
 #
+#   ~/.local/bin/boxstep                     the index of instances and sessions, and the hook entry
 #   ~/.local/bin/herdr-inbox-ingest          the writer and reader of lists and cards
 #   ~/.local/bin/herdr-agent-focus.sh        jumps to a session's pane by name
 #   ~/.claude/hooks/herdr-answers-guard.py   the Claude Code hook; registering it is the settings' job
@@ -81,6 +82,7 @@ print(p[0].get("plugin_root") or "")' 2>/dev/null)
 }
 
 mkdir -p "$BIN" "$HOOKS_DEST"
+link "$HERE/core/boxstep.py" "$BIN/boxstep"
 link "$HERE/core/ingest.py" "$BIN/herdr-inbox-ingest"
 link "$HERE/adapters/herdr/agent-focus.sh" "$BIN/herdr-agent-focus.sh"
 link "$HERE/adapters/claude-code/herdr-answers-guard.py" "$HOOKS_DEST/herdr-answers-guard.py"

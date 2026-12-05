@@ -1,0 +1,41 @@
+"""Tests for the herdr surface adapter. Run: python3 -m unittest adapters/herdr/test_adapter.py
+
+The lists have the shape herdr 0.9.5 prints for `agent list`, `workspace list` and `tab list`.
+"""
+import importlib.util
+import os
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+spec = importlib.util.spec_from_file_location("herdr_adapter", os.path.join(HERE, "adapter.py"))
+adapter = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(adapter)
+
+AGENTS = [
+    {"agent": "claude", "agent_session": {"kind": "id", "value": "s1"}, "agent_status": "working",
+     "cwd": "/home/u", "foreground_cwd": "/home/u/repo", "pane_id": "w2:p11", "tab_id": "w2:tG",
+     "terminal_title": "* dev", "terminal_title_stripped": "dev", "workspace_id": "w2"},
+    {"agent": "claude", "pane_id": "w2:p12", "tab_id": "w2:tZ", "workspace_id": "w9", "cwd": "/home/u"},
+]
+WORKSPACES = [{"workspace_id": "w2", "label": "~"}]
+TABS = [{"tab_id": "w2:tG", "label": "work"}]
+
+
+class SurfaceTest(unittest.TestCase):
+    def test_rows_join_the_three_lists(self):
+        first, second = adapter.rows(AGENTS, WORKSPACES, TABS)
+        self.assertEqual(first, {"pane": "w2:p11", "session_id": "s1", "status": "working", "title": "dev",
+                                 "place": "~ / work", "dir": "repo"})
+        self.assertEqual(second, {"pane": "w2:p12", "session_id": None, "status": "unknown", "title": "claude",
+                                  "place": "w9 / w2:tZ", "dir": "u"})
+
+    def test_placement_is_the_pane_the_caller_runs_in(self):
+        self.assertEqual(adapter.placement({"HERDR_PANE_ID": "w2:p11"}), {"surface": "herdr", "pane": "w2:p11"})
+        self.assertIsNone(adapter.placement({}))
+
+    def test_panes_is_none_when_herdr_is_not_installed(self):
+        self.assertIsNone(adapter.panes({"HOME": "/nonexistent", "PATH": "/nonexistent"}))
+
+
+if __name__ == "__main__":
+    unittest.main()

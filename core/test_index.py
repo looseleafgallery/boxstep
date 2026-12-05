@@ -1,0 +1,288 @@
+"""Tests for the index of instances and sessions. Run: python3 -m unittest core/test_index.py
+
+The lifecycle cases and invariants I1, I2 and I6 (invariants.md). The command-line cases run
+core/boxstep.py with the state folder in a temp folder, and with no surface to ask.
+"""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import index  # noqa: E402
+
+PANE = {"surface": "s", "pane": "p1"}
+
+
+def start(idx, sid, role="dev", source="startup", now="2026-01-01T00:00:00Z", **more):
+    return index.session_started(idx, dict({"session_id": sid, "role": role, "title": role,
+                                            "source": source, "harness": "h"}, **more), now)
+
+
+class LifecycleTest(unittest.TestCase):
+    def setUp(self):
+        self.idx = index.empty()
+
+    def instance_of(self, sid):
+        return self.idx["sessions"][sid]["instance"]
+
+    def test_fresh_start_with_no_orphan_makes_the_first_instance(self):
+        res = start(self.idx, "a")
+        self.assertEqual((res["handle"], res["created"], res["earlier"]), ("dev", True, []))
+
+    def test_fresh_start_with_one_orphan_continues_it(self):
+        start(self.idx, "a")
+        index.session_ended(self.idx, "a", "other")
+        res = start(self.idx, "b")
+        self.assertEqual((res["handle"], res["created"]), ("dev", False))
+
+    def test_fresh_start_with_two_orphans_is_a_new_instance_and_is_told_of_them(self):
+        start(self.idx, "a")
+        start(self.idx, "b")
+        index.session_ended(self.idx, "a", "other")
+        index.session_ended(self.idx, "b", "other")
+        res = start(self.idx, "c")
+        self.assertEqual((res["handle"], res["created"], res["earlier"]), ("dev.3", True, ["dev", "dev.2"]))
+
+    def test_fresh_start_beside_a_live_session_is_a_new_instance(self):
+        start(self.idx, "a")
+        self.assertEqual(start(self.idx, "b")["handle"], "dev.2")
+
+    def test_roles_do_not_share_instances(self):
+        start(self.idx, "a", role="dev")
+        index.session_ended(self.idx, "a", "other")
+        self.assertEqual(start(self.idx, "b", role="qa")["handle"], "qa")
+
+    def test_a_session_with_no_role_is_not_indexed(self):
+        self.assertIsNone(start(self.idx, "a", role=None))
+        self.assertEqual(self.idx, index.empty())
+
+    def test_resume_and_compact_change_nothing(self):
+        start(self.idx, "a")
+        before = json.dumps(self.idx, sort_keys=True)
+        for source in ("resume", "compact"):
+            self.assertEqual(start(self.idx, "a", source=source)["handle"], "dev")
+        self.assertEqual(json.dumps(self.idx, sort_keys=True), before)
+
+    def test_resume_of_an_ended_session_makes_it_live_again(self):
+        start(self.idx, "a")
+        index.session_ended(self.idx, "a", "prompt_input_exit")
+        start(self.idx, "a", source="resume")
+        self.assertEqual(index.writer(self.idx, "dev"), "a")
+
+    def test_resume_after_another_session_took_the_instance_is_refused_by_name(self):
+        start(self.idx, "a")
+        index.session_ended(self.idx, "a", "other")
+        start(self.idx, "b")
+        with self.assertRaises(index.Contended):
+            start(self.idx, "a", source="resume")
+        self.assertEqual(index.live_sessions(self.idx, "dev"), ["b"])
+
+    def test_clear_in_a_pane_keeps_the_instance_even_beside_another_orphan(self):
+        start(self.idx, "a", placement=PANE)
+        start(self.idx, "x")
+        index.session_ended(self.idx, "x", "other")
+        index.session_ended(self.idx, "a", "clear")
+        res = start(self.idx, "b", source="clear", placement=PANE)
+        self.assertEqual((res["handle"], res["created"]), ("dev", False))
+
+    def test_clear_without_a_pane_follows_the_fresh_start_rule(self):
+        start(self.idx, "a")
+        index.session_ended(self.idx, "a", "clear")
+        self.assertEqual(start(self.idx, "b", source="clear")["handle"], "dev")
+        start(self.idx, "x")
+        index.session_ended(self.idx, "x", "other")
+        index.session_ended(self.idx, "b", "clear")
+        self.assertEqual(start(self.idx, "c", source="clear")["handle"], "dev.3")
+
+    def test_clear_keeps_the_instance_when_the_title_is_the_only_role(self):
+        start(self.idx, "a", placement=PANE)
+        index.session_ended(self.idx, "a", "clear")
+        self.assertEqual(start(self.idx, "b", role=None, source="clear", placement=PANE)["handle"], "dev")
+
+    def test_a_killed_session_is_ended_when_its_pane_is_gone(self):
+        start(self.idx, "a", placement=PANE)
+        index.reconcile(self.idx, "s", [])
+        self.assertEqual(self.idx["sessions"]["a"]["end_reason"], "pane-gone")
+        self.assertEqual(start(self.idx, "b")["handle"], "dev")
+
+    def test_a_killed_session_is_ended_when_its_pane_runs_another_session(self):
+        start(self.idx, "a", placement=PANE)
+        index.reconcile(self.idx, "s", [{"pane": "p1", "session_id": "z"}])
+        self.assertEqual(self.idx["sessions"]["a"]["end_reason"], "pane-reused")
+
+    def test_a_killed_session_is_ended_by_the_next_start_in_its_pane(self):
+        start(self.idx, "a", placement=PANE)
+        self.assertEqual(start(self.idx, "b", placement=PANE)["handle"], "dev")
+        self.assertEqual(self.idx["sessions"]["a"]["end_reason"], "pane-reused")
+
+    def test_reconcile_leaves_sessions_alone_when_it_cannot_tell(self):
+        start(self.idx, "a", placement=PANE)
+        start(self.idx, "b")
+        index.reconcile(self.idx, "s", None)
+        index.reconcile(self.idx, "other", [])
+        index.reconcile(self.idx, "s", [{"pane": "p1", "session_id": None}])
+        index.reconcile(self.idx, "s", [{"pane": "p1", "session_id": "a"}])
+        self.assertEqual(index.live_sessions(self.idx, "dev"), ["a"])
+        self.assertEqual(index.live_sessions(self.idx, "dev.2"), ["b"])
+
+    def test_a_rename_keeps_the_instance_and_its_role(self):
+        start(self.idx, "a")
+        index.session_renamed(self.idx, "a", "release")
+        self.assertEqual(self.idx["sessions"]["a"]["title"], "release")
+        self.assertEqual((self.instance_of("a"), self.idx["instances"]["dev"]["role"]), ("dev", "dev"))
+
+    def test_ending_twice_keeps_the_first_reason(self):
+        start(self.idx, "a")
+        index.session_ended(self.idx, "a", "clear", "2026-01-01T00:00:01Z")
+        index.session_ended(self.idx, "a", "other", "2026-01-01T00:00:02Z")
+        self.assertEqual(self.idx["sessions"]["a"]["end_reason"], "clear")
+
+
+class InvariantTest(unittest.TestCase):
+    """Every sequence of events below must leave the invariants standing."""
+
+    def run_events(self):
+        idx, seen = index.empty(), {}
+        script = [("start", "a"), ("start", "b"), ("end", "a"), ("start", "c"), ("resume", "a"),
+                  ("end", "b"), ("end", "c"), ("start", "d"), ("resume", "b"), ("resume", "a"),
+                  ("clear", "d", "e"), ("end", "e"), ("resume", "d"), ("start", "f"), ("start", "g")]
+        for step in script:
+            try:
+                if step[0] == "start":
+                    start(idx, step[1], placement={"surface": "s", "pane": step[1]})
+                elif step[0] == "resume":
+                    start(idx, step[1], source="resume")
+                elif step[0] == "end":
+                    index.session_ended(idx, step[1], "other")
+                else:
+                    place = idx["sessions"][step[1]]["placement"]
+                    index.session_ended(idx, step[1], "clear")
+                    start(idx, step[2], source="clear", placement=place)
+            except index.Contended:
+                pass
+            yield idx, seen
+
+    def test_i1_an_instance_has_at_most_one_live_session(self):
+        for idx, _ in self.run_events():
+            for handle in idx["instances"]:
+                self.assertLessEqual(len(index.live_sessions(idx, handle)), 1)
+
+    def test_i2_a_session_belongs_to_one_instance_for_its_whole_life(self):
+        for idx, seen in self.run_events():
+            for sid, session in idx["sessions"].items():
+                self.assertEqual(seen.setdefault(sid, session["instance"]), session["instance"])
+            self.assertLessEqual(set(seen), set(idx["sessions"]))
+
+    def test_i6_a_handle_is_never_given_to_a_second_instance(self):
+        created = {}
+        for idx, _ in self.run_events():
+            for handle, instance in idx["instances"].items():
+                self.assertEqual(created.setdefault(handle, instance["created_at"]), instance["created_at"])
+            self.assertLessEqual(set(created), set(idx["instances"]))
+        self.assertEqual(index.next_handle(idx, "dev") in idx["instances"], False)
+
+
+class CommandTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.env = {"HOME": self.tmp.name, "PATH": "/usr/bin:/bin",
+                    "XDG_STATE_HOME": os.path.join(self.tmp.name, "state"),
+                    "XDG_CACHE_HOME": os.path.join(self.tmp.name, "cache")}
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def boxstep(self, *args, stdin=None, **env):
+        return subprocess.run([sys.executable, os.path.join(HERE, "boxstep.py"), *args], input=stdin,
+                              capture_output=True, text=True, env=dict(self.env, **env))
+
+    def hook(self, **payload):
+        return self.boxstep("hook", "claude-code", stdin=json.dumps(payload))
+
+    def index(self):
+        return index.read(os.path.join(self.env["XDG_STATE_HOME"], "boxstep"))
+
+    def test_two_sessions_starting_together_with_one_orphan_exactly_one_inherits(self):
+        self.hook(hook_event_name="SessionStart", session_id="old", source="startup", agent_type="dev")
+        self.hook(hook_event_name="SessionEnd", session_id="old", reason="other")
+        cmd = [sys.executable, os.path.join(HERE, "boxstep.py"), "hook", "claude-code"]
+        procs = [subprocess.Popen(cmd, stdin=subprocess.PIPE, text=True, env=self.env) for _ in range(12)]
+        for n, proc in enumerate(procs):
+            proc.stdin.write(json.dumps({"hook_event_name": "SessionStart", "session_id": "new%d" % n,
+                                         "source": "startup", "agent_type": "dev"}))
+            proc.stdin.close()
+        self.assertEqual([proc.wait() for proc in procs], [0] * 12)
+        idx = self.index()
+        homes = [idx["sessions"]["new%d" % n]["instance"] for n in range(12)]
+        self.assertEqual(homes.count("dev"), 1)
+        self.assertEqual(sorted(homes), sorted(["dev"] + ["dev.%d" % n for n in range(2, 13)]))
+
+    def test_whoami_names_the_callers_instance(self):
+        self.hook(hook_event_name="SessionStart", session_id="a", source="startup", session_title="dev")
+        self.hook(hook_event_name="SessionStart", session_id="b", source="startup", session_title="dev")
+        res = self.boxstep("whoami", CLAUDE_CODE_SESSION_ID="b")
+        self.assertEqual((res.returncode, res.stdout), (0, "dev.2\n"))
+        doc = json.loads(self.boxstep("whoami", "--json", CLAUDE_CODE_SESSION_ID="a").stdout)
+        self.assertEqual(doc, {"handle": "dev", "role": "dev", "session_id": "a", "writer": True, "others": ["dev.2"]})
+
+    def test_whoami_fails_for_an_unindexed_caller_and_outside_a_session(self):
+        self.assertEqual(self.boxstep("whoami", CLAUDE_CODE_SESSION_ID="nope").returncode, 1)
+        res = self.boxstep("whoami")
+        self.assertEqual((res.returncode, res.stdout), (1, ""))
+
+    def test_a_running_session_is_indexed_at_its_first_prompt_and_renamed_at_the_next(self):
+        self.hook(hook_event_name="UserPromptSubmit", session_id="a", session_title="dev")
+        self.assertEqual(self.index()["sessions"]["a"]["source"], "prompt")
+        self.hook(hook_event_name="UserPromptSubmit", session_id="a", session_title="release")
+        idx = self.index()
+        self.assertEqual((idx["sessions"]["a"]["title"], idx["sessions"]["a"]["instance"]), ("release", "dev"))
+
+    def test_a_new_instance_is_told_of_the_earlier_ones(self):
+        for sid in ("a", "b"):
+            self.hook(hook_event_name="SessionStart", session_id=sid, source="startup", agent_type="dev")
+        for sid in ("a", "b"):
+            self.hook(hook_event_name="SessionEnd", session_id=sid, reason="other")
+        res = self.hook(hook_event_name="SessionStart", session_id="c", source="startup", agent_type="dev")
+        self.assertEqual(res.stdout, "boxstep: this session is dev.3. Earlier instances with no live session: dev, dev.2.\n")
+
+    def test_the_hook_never_fails_its_session_and_logs_what_went_wrong(self):
+        res = self.boxstep("hook", "claude-code", stdin="not json")
+        self.assertEqual((res.returncode, res.stdout, res.stderr), (0, "", ""))
+        self.hook(hook_event_name="SessionStart", session_id="a", source="startup", agent_type="dev")
+        self.hook(hook_event_name="SessionEnd", session_id="a", reason="other")
+        self.hook(hook_event_name="SessionStart", session_id="b", source="startup", agent_type="dev")
+        res = self.hook(hook_event_name="SessionStart", session_id="a", source="resume", agent_type="dev")
+        self.assertEqual(res.returncode, 0)
+        with open(os.path.join(self.env["XDG_STATE_HOME"], "boxstep", "hook-errors.log")) as f:
+            log = f.read()
+        self.assertIn("Contended", log)
+        self.assertEqual(self.boxstep("hook", "no-such").returncode, 0)
+
+    def test_agents_lists_every_instance_with_its_state_and_waiting_count(self):
+        self.hook(hook_event_name="SessionStart", session_id="a", source="startup", agent_type="dev", session_title="dev")
+        self.hook(hook_event_name="SessionStart", session_id="b", source="startup", agent_type="qa", session_title="qa")
+        self.hook(hook_event_name="SessionEnd", session_id="b", reason="other")
+        self.hook(hook_event_name="SessionStart", session_id="c", source="startup", agent_type="ops", session_title="ops")
+        self.hook(hook_event_name="SessionEnd", session_id="c", reason="other")
+        lst = os.path.join(self.env["XDG_CACHE_HOME"], "herdr-inbox", "agent-qa")
+        os.makedirs(lst)
+        with open(os.path.join(lst, "cards.json"), "w") as f:
+            json.dump({"cards": [{"id": "1", "created_at": "2026-01-02T00:00:00Z"},
+                                 {"id": "2", "created_at": "2026-01-01T00:00:00Z"},
+                                 {"id": "3", "waits_on": "x #1"}, {"id": "4", "status": "answered"}]}, f)
+        doc = json.loads(self.boxstep("agents", "--json").stdout)
+        self.assertIsNone(doc["surface"])
+        got = {r["handle"]: (r["state"], r["waiting"], r["oldest_waiting"], r["pane"]) for r in doc["agents"]}
+        self.assertEqual(got, {"dev": ("live", 0, None, None), "ops": ("idle", 0, None, None),
+                               "qa": ("orphan", 2, "2026-01-01T00:00:00Z", None)})
+
+    def test_usage_for_anything_else(self):
+        self.assertEqual(self.boxstep("agents").returncode, 2)
+
+
+if __name__ == "__main__":
+    unittest.main()
