@@ -1,11 +1,12 @@
 # Inbox handoff
 
-Updated 2026-12-05T06:24Z.
+Updated 2026-12-05T07:19Z.
 
 ## State
 
 - Rulings: `core/answers.py` is the answer grammar; `observe` in `core/boxstep.py` records
-  `ThreadRuled` and the operator's drops from the prompt hook. Not seen with a live prompt yet.
+  `ThreadRuled` and the operator's drops from the prompt hook. `threads.choice_of` decides what an
+  answer chooses: a go item takes only go and no; an option key is kept with the rest as `note`. Not seen with a live prompt yet.
 - An agent's list is now its instance's threads (`core/threads.py`, `core/CARD.md`). The three
   `--agent` forms of `herdr-inbox-ingest` call into `boxstep`; `cards.json` under `agent-<handle>`
   is derived. The pane is unchanged except that a source name may contain a dot.

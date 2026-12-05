@@ -192,8 +192,11 @@ verbs in any case, `#` optional, several joined by `,` or `;`:
 | `drop #3: reason` | `ThreadDropped`, `by` `operator`. |
 | `discuss #3: text` | Nothing. |
 
-A thread's `ruling` is `{at, version, choice, said, session}`: `version` is the version current
-when it was typed, `said` the answering line as typed. Only the first ruling on a thread is
+A thread's `ruling` is `{at, version, choice, note, said, session}`: `version` is the version
+current when it was typed, `said` the answering line as typed. `choice` is `go`, `no`, an option's
+key, or the text of a free answer. On a decision, `3: b, because it is cheaper` chooses option `b`
+and `note` is `because it is cheaper`; text that begins with no option key is a free answer. A go
+item takes only `go` and `no`: a text answer to one records nothing and the session is told. Only the first ruling on a thread is
 recorded, and only from the session that holds the instance. An adapter passes on only what the
 operator typed: never a message from another session, never pasted text it can tell apart. `core/answers.py` is the grammar.
 

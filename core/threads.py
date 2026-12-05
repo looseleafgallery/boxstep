@@ -149,7 +149,7 @@ def replay(events):
             thread["blocked_by"] = None
         elif kind == "ThreadRuled":
             if thread["state"] == "proposed":  # I5: a second ruling in a log changes nothing
-                thread.update(state="decided", ruling={k: ev.get(k) for k in ("at", "version", "choice", "said", "session")})
+                thread.update(state="decided", ruling={k: ev.get(k) for k in ("at", "version", "choice", "note", "said", "session")})
         elif kind == "OutcomeRecorded":
             thread.update(state="done", outcome=ev.get("text"), closed_at=at)
         elif kind == "ThreadDropped":
@@ -298,7 +298,29 @@ def drop(state, number, now, by="agent", reason=None, session=None):
             "reason": (reason or "").strip() or None, "session": session}
 
 
-def rule(state, number, choice, said, now, session=None):
+def choice_of(thread, verb, text):
+    """(choice, note) for an answer to a thread: what was chosen, and anything said with it.
+
+    `go` and `no` are their own choice. A go item has only those two answers, so text is refused.
+    On a decision, text that begins with one of its option keys chooses that option and the rest
+    is the note; any other text is a free answer and is the choice whole."""
+    if verb in ("go", "no"):
+        return verb, None
+    number, card = thread["number"], current(thread)["card"]
+    if card.get("kind") == "go":
+        raise Refused("#%s is a go item: answer go %s or no %s" % (number, number, number))
+    text = (text or "").strip()
+    if not text:
+        raise Refused("#%s: there is no answer after the colon" % number)
+    keys = {str(o.get("key")).casefold(): str(o.get("key")) for o in card.get("options") or []
+            if isinstance(o, dict) and o.get("key") is not None}
+    first = re.match(r"([^\s,.:;]+)(.*)", text, re.S)
+    if first and first.group(1).casefold() in keys:
+        return keys[first.group(1).casefold()], first.group(2).lstrip(" ,.:;-").strip() or None
+    return text, None
+
+
+def rule(state, number, choice, said, now, session=None, note=None):
     """The operator's ruling on a thread, bound to the version current now. None when the thread
     is not waiting for one: it is closed, or already ruled.
     INVARIANT: I5. A ruling names one version, and a thread takes one ruling."""
@@ -306,7 +328,7 @@ def rule(state, number, choice, said, now, session=None):
     if not thread or thread["state"] != "proposed":
         return None
     return {"event": "ThreadRuled", "thread": thread["number"], "at": now, "by": "operator", "session": session,
-            "version": current(thread)["n"], "choice": choice, "said": said}
+            "version": current(thread)["n"], "choice": choice, "note": note, "said": said}
 
 
 def block(state, number, ref, now, session=None):

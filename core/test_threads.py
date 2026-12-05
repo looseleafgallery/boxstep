@@ -417,6 +417,32 @@ class Commands(unittest.TestCase):
         rows = {r["handle"]: r for r in json.loads(self.boxstep("agents", "--json").stdout)["agents"]}
         self.assertEqual(rows["dev"]["waiting"], 1)  # only #2 still waits on the operator
 
+    def test_a_go_item_takes_only_go_and_no(self):
+        self.three_threads()  # #2 is a go item
+        before = self.events("dev")
+        self.assertEqual(self.say("s1", "2: b go 3"), "boxstep: #2 is a go item: answer go 2 or no 2; nothing recorded.\n")
+        self.assertEqual(self.events("dev"), before)
+        self.say("s1", "no 2")
+        self.assertEqual(self.thread(2)["ruling"]["choice"], "no")
+
+    def test_a_decision_answered_with_an_option_key_keeps_the_key_and_the_rest_as_a_note(self):
+        self.start("s1")
+        card = {"question": "Which?", "options": [{"key": "a", "label": "popup"}, {"key": "B", "label": "zoomed"}]}
+        for _ in range(4):
+            self.boxstep("propose", stdin=json.dumps(card), session="s1")
+        self.say("s1", "1: b, because it fills the window\n2: a\n3: neither, do X\n4: basic is fine")
+        got = [(self.thread(n)["ruling"]["choice"], self.thread(n)["ruling"]["note"]) for n in (1, 2, 3, 4)]
+        self.assertEqual(got, [("B", "because it fills the window"), ("a", None), ("neither, do X", None),
+                               ("basic is fine", None)])  # "basic" begins with b and is not the key b
+        self.assertEqual(self.thread(1)["ruling"]["said"], "1: b, because it fills the window")
+
+    def test_a_decision_with_no_options_keeps_the_text_and_an_empty_answer_is_nothing(self):
+        self.three_threads()
+        self.say("s1", "1: a")
+        self.assertEqual((self.thread(1)["ruling"]["choice"], self.thread(1)["ruling"]["note"]), ("a", None))
+        self.assertEqual(self.say("s1", "3:"), "boxstep: #3: there is no answer after the colon; nothing recorded.\n")
+        self.assertEqual(self.thread(3)["state"], "proposed")
+
     def test_no_is_a_ruling_drop_is_a_drop_by_the_operator_and_discuss_is_nothing(self):
         self.three_threads()
         self.say("s1", "no 1\ndrop #2: not needed\ndiscuss #3: say it again")

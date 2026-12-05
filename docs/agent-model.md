@@ -1,6 +1,6 @@
 # Agent model
 
-Written 2026-12-01T23:09Z, updated 2026-12-05T06:24Z. The index of instances and sessions, threads and
+Written 2026-12-01T23:09Z, updated 2026-12-05T07:19Z. The index of instances and sessions, threads and
 rulings are built ("What is built"); grants and the views are not.
 
 ## Decisions
@@ -287,6 +287,11 @@ Threads and rulings are built; grants are not. What is observed, and what is not
   boxstep keeps the answering line and nothing else.
 - **A ruling names the version it was given on.** A ruled thread can't be revised; a change is a
   new thread.
+- **An item takes only the answers it has.** A go item takes `go` and `no`; a text answer to one
+  records nothing and the session is told (seen 2026-12-05: "29: b go 30", two numbers flipped,
+  was recorded as the choice on a go item). On a decision, text that begins with an option's key
+  chooses that option and the rest is kept as a note; other text is a free answer. A flipped
+  number can't be detected: the session confirming what it heard is the guard.
 - **The first ruling stands.** A later answer to a decided thread records nothing, and the
   session is told so: a change after a ruling is a new item.
 
