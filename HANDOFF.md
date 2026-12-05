@@ -1,6 +1,6 @@
 # boxstep handoff
 
-Updated 2026-12-05T05:03Z.
+Updated 2026-12-05T05:45Z.
 
 ## State
 
@@ -13,7 +13,7 @@ Updated 2026-12-05T05:03Z.
   2. The old homes stop making these links and run `install.sh --replace-from <their checkout>`.
   3. The old homes delete their copies.
 - **The index of instances and sessions is built** (2026-12-05), step 1 of four toward threads
-  and views: `boxstep whoami`, `boxstep agents --json`, `boxstep hook claude-code`. What it is and
+  and views: `boxstep whoami`, `boxstep agents --json`, `boxstep hook claude-code`, `boxstep item-hash`. What it is and
   where it departs from its brief: `docs/agent-model.md`. Lists, cards and `herdr-inbox-ingest`
   are unchanged.
   - Not live until `install.sh` is re-run (it links `~/.local/bin/boxstep`) and the hook is

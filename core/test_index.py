@@ -3,6 +3,7 @@
 The lifecycle cases and invariants I1, I2 and I6 (invariants.md). The command-line cases run
 core/boxstep.py with the state folder in a temp folder, and with no surface to ask.
 """
+import hashlib
 import json
 import os
 import subprocess
@@ -351,6 +352,29 @@ def panes(env):
                                ("dev.3", "live", None, None), (None, "unindexed", "p3", "idle")])
         self.assertEqual(self.index()["sessions"]["d"]["instance"], "dev.3")
         self.assertEqual(self.index()["sessions"]["c"]["end_reason"], "pane-gone")
+
+    def test_item_hash_prints_what_the_list_recorded_for_a_number_open_or_closed(self):
+        ingest = os.path.join(HERE, "ingest.py")
+        item = {"id": "4", "kind": "decision", "question": "  Ship the  Thing? ", "created_at": "2026-12-05T00:00:00Z",
+                "status": "open"}
+        for cards in ([item], []):
+            done = subprocess.run([sys.executable, ingest, "--agent", "dev", "--stdin"], input=json.dumps(cards),
+                                  capture_output=True, text=True, env=self.env)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            res = self.boxstep("item-hash", "dev", "4")
+            self.assertEqual((res.returncode, res.stdout.strip()),
+                             (0, hashlib.sha256(b"ship the thing?").hexdigest()), res.stderr)
+        self.assertEqual(self.boxstep("item-hash", "dev", "4", "--version", "1").stdout, res.stdout)
+
+    def test_item_hash_exits_1_for_what_was_never_listed(self):
+        for args in (("dev", "9"), ("nobody", "1"), ("dev", "9", "--version", "2")):
+            res = self.boxstep("item-hash", *args)
+            self.assertEqual((res.returncode, res.stdout), (1, ""), args)
+            self.assertIn("has no item #", res.stderr)
+
+    def test_item_hash_refuses_a_handle_or_number_it_cannot_be(self):
+        for args in (("../x", "1"), ("dev", "x"), ("dev", "../1")):
+            self.assertEqual(self.boxstep("item-hash", *args).returncode, 2, args)
 
     def test_usage_for_anything_else(self):
         self.assertEqual(self.boxstep("agents").returncode, 2)
