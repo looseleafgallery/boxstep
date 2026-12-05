@@ -87,16 +87,17 @@ def matches(cells, text):
 
 def table(head, body, width):
     """The header and each row as one line no wider than `width`. Columns are as wide as their
-    widest cell; the widest column gives way when the line doesn't fit."""
+    widest cell; the widest columns give way when the line doesn't fit."""
     widths = [max(len(r[i]) for r in [head] + body) for i in range(len(head))]
     over = sum(widths) + 2 * (len(widths) - 1) - width
     while over > 0:
-        i = widths.index(max(widths))
-        cut = min(over, max(widths[i] - 6, 0))
-        if not cut:
+        widest = max(widths)
+        if widest <= 6:
             break
-        widths[i] -= cut
-        over -= cut
+        # one character at a time, from the later of two equally wide columns, so the name
+        # column keeps its width longest
+        widths[len(widths) - 1 - widths[::-1].index(widest)] -= 1
+        over -= 1
 
     def line(cells):
         out = []

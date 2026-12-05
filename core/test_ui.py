@@ -66,6 +66,12 @@ class Rows(unittest.TestCase):
         self.assertIn("…", body[0])
         self.assertIn("main / 1", body[0])  # the other columns are whole
 
+    def test_when_two_columns_are_as_wide_the_name_keeps_its_width_longest(self):
+        cells = ui.agent_cells(row(None, state="unindexed", title="a long title of a pane", task="a long title of a pane"), NOW)
+        _, body = ui.table(ui.AGENT_HEAD, [cells], 70)
+        self.assertLessEqual(len(body[0]), 70)
+        self.assertTrue(body[0].startswith("a long title of a pane "))
+
 
 class Keys(unittest.TestCase):
     def three(self):
