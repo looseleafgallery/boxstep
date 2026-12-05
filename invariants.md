@@ -11,7 +11,7 @@ words, read from that session's record: "go 9, go 10, go 11".
 | | Invariant | Test |
 |---|---|---|
 | I1 | An instance has at most one live session. | `core/test_index.py`, `test_i1_…`, `test_resume_after_takeover_…` |
-| I2 | A session belongs to exactly one instance for its whole life. | `core/test_index.py`, `test_i2_…`, `test_a_record_never_moves_…` |
+| I2 | A session is placed in at most one instance, and once placed it never moves. | `core/test_index.py`, `test_i2_…`, `test_a_record_never_moves_…` |
 | I3 | A thread belongs to exactly one instance, and its number is never reused there. | none yet: threads are not built |
 | I4 | A thread changes state only through a proposal, a ruling, a drop or an outcome. No session event changes it. | none yet: threads are not built |
 | I5 | A ruling binds to exactly one version of a thread and is used at most once. | none yet: rulings are not built |
@@ -21,7 +21,8 @@ words, read from that session's record: "go 9, go 10, go 11".
 `docs/agent-model.md`). A session that comes back while another holds its instance stays in that
 instance and may read, not write, until the writer ends.
 
-I2 is built to a rewording that waits on the operator (asked 2026-12-05): "a session is placed in at most one instance, and once placed it never moves". A
+I2 was reworded on the operator's ruling of 2026-12-05 ("go 17", in `docs/agent-model.md`); it
+read "a session belongs to exactly one instance for its whole life". A
 forked session can't be placed until its own record names its parent, so it is in no instance
 during its first turn; a session run from inside another is in none at all.
 
