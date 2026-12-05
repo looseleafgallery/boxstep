@@ -436,6 +436,15 @@ class Commands(unittest.TestCase):
                                ("basic is fine", None)])  # "basic" begins with b and is not the key b
         self.assertEqual(self.thread(1)["ruling"]["said"], "1: b, because it fills the window")
 
+    def test_a_key_followed_by_more_words_is_a_free_answer_not_that_option(self):
+        thread = {"number": "3", "versions": [{"n": 1, "card": {
+            "question": "Which?", "options": [{"key": "a"}, {"key": "b"}, {"key": "c"}]}}]}
+        for text, want in (("a mix of both", ("a mix of both", None)), ("b but keep X", ("b but keep X", None)),
+                           ("b, keep X", ("b", "keep X")), ("b", ("b", None)), ("b: keep X", ("b", "keep X")),
+                           ("b. Keep X", ("b", "Keep X")), ("b; keep X", ("b", "keep X")), ("b - keep X", ("b", "keep X")),
+                           ("B", ("b", None)), ("b-side first", ("b-side first", None)), ("d", ("d", None))):
+            self.assertEqual(threads.choice_of(thread, "answer", text), want, text)
+
     def test_a_decision_with_no_options_keeps_the_text_and_an_empty_answer_is_nothing(self):
         self.three_threads()
         self.say("s1", "1: a")

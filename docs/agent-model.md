@@ -289,8 +289,9 @@ Threads and rulings are built; grants are not. What is observed, and what is not
   new thread.
 - **An item takes only the answers it has.** A go item takes `go` and `no`; a text answer to one
   records nothing and the session is told (seen 2026-12-05: "29: b go 30", two numbers flipped,
-  was recorded as the choice on a go item). On a decision, text that begins with an option's key
-  chooses that option and the rest is kept as a note; other text is a free answer. A flipped
+  was recorded as the choice on a go item). On a decision, an option's key alone, or followed
+  by punctuation, chooses that option and the rest is kept as a note; other text is a free
+  answer, so "a mix of both" never chooses option a. A flipped
   number can't be detected: the session confirming what it heard is the guard.
 - **The first ruling stands.** A later answer to a decided thread records nothing, and the
   session is told so: a change after a ruling is a new item.

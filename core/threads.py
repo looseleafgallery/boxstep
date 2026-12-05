@@ -302,8 +302,9 @@ def choice_of(thread, verb, text):
     """(choice, note) for an answer to a thread: what was chosen, and anything said with it.
 
     `go` and `no` are their own choice. A go item has only those two answers, so text is refused.
-    On a decision, text that begins with one of its option keys chooses that option and the rest
-    is the note; any other text is a free answer and is the choice whole."""
+    On a decision, text that is one of its option keys, alone or followed by `,` `.` `:` `;` or
+    ` - `, chooses that option and the rest is the note. Any other text is a free answer and is
+    the choice whole: "a mix of both" does not choose option a."""
     if verb in ("go", "no"):
         return verb, None
     number, card = thread["number"], current(thread)["card"]
@@ -315,7 +316,7 @@ def choice_of(thread, verb, text):
     keys = {str(o.get("key")).casefold(): str(o.get("key")) for o in card.get("options") or []
             if isinstance(o, dict) and o.get("key") is not None}
     first = re.match(r"([^\s,.:;]+)(.*)", text, re.S)
-    if first and first.group(1).casefold() in keys:
+    if first and first.group(1).casefold() in keys and re.match(r"\s*$|[,.:;]|\s+-\s", first.group(2)):
         return keys[first.group(1).casefold()], first.group(2).lstrip(" ,.:;-").strip() or None
     return text, None
 

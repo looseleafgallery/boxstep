@@ -194,8 +194,9 @@ verbs in any case, `#` optional, several joined by `,` or `;`:
 
 A thread's `ruling` is `{at, version, choice, note, said, session}`: `version` is the version
 current when it was typed, `said` the answering line as typed. `choice` is `go`, `no`, an option's
-key, or the text of a free answer. On a decision, `3: b, because it is cheaper` chooses option `b`
-and `note` is `because it is cheaper`; text that begins with no option key is a free answer. A go
+key, or the text of a free answer. On a decision, `3: b` or `3: b, because it is cheaper` chooses option `b`
+and `note` is `because it is cheaper`: the key must be the whole answer or be followed by `,` `.`
+`:` `;` or ` - `. Any other text is a free answer, so `3: a mix of both` does not choose `a`. A go
 item takes only `go` and `no`: a text answer to one records nothing and the session is told. Only the first ruling on a thread is
 recorded, and only from the session that holds the instance. An adapter passes on only what the
 operator typed: never a message from another session, never pasted text it can tell apart. `core/answers.py` is the grammar.
