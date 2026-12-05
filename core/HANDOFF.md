@@ -6,8 +6,9 @@ Updated 2026-12-05T07:26Z.
 
 - `index.reconcile` judges a session by its process (`alive`, from the harness adapter's
   `running`) and takes placement from what the surface reports (`reported`, from the surface
-  adapter's `pane_sessions`). `reconcile` in `core/boxstep.py` wires the two. A re-attached
-  background session is live and unplaced: herdr names no session for its pane.
+  adapter's `pane_sessions`). `reconcile` in `core/boxstep.py` wires the two. Where herdr
+  names no session for an agent pane, `surface_panes` joins it through the pane's command
+  (`pane_commands`) and the harness adapter's `attached_session`.
 
 - The view: `core/ui.py` is `boxstep ui`. Keys and rows are plain functions (`press`, `screen`,
   `State`) tested without a terminal; `run` is the curses loop. It is handed `load` and `focus`

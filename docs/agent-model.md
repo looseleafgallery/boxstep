@@ -195,8 +195,15 @@ Where the build departs from the architect's brief of 2026-12-05, and why.
   ignored. A session with no placement takes the pane herdr itself reports for its id. A report
   naming another live session takes the pane from a session recorded there; a report naming an
   ended session moves nothing (after a fork herdr went on reporting the old id).
-  Measured 2026-12-05: herdr reports no session for a pane running `claude attach <id>`, so a
-  re-attached background session has no placement and its row has no pane to go to.
+  Measured 2026-12-05: herdr reports no session for a pane holding `claude attach <id>`. So
+  where the surface reports none, the command a pane holds is asked for (one call to herdr for
+  each such agent pane, 3 ms each here), and a harness's attach client names the start of its
+  session's id. That joins the pane to a session only when it is the start of exactly one
+  session id in the index; an attach by name joins nothing.
+- **A live session with no recorded process and no placement is never ended by a check:**
+  nothing is there to judge it by. Sessions indexed before processes were recorded can be in
+  that state and go on holding their instance. Ending the session (its SessionEnd, or `/exit`
+  in it) clears it.
 - **A session killed with SIGKILL in a pane that stays open counts as live** until the pane closes.
   Candidate fix, not built: Claude Code lists its running sessions with their pids
   (`claude agents --json`), which the adapter could use to tell a dead session without the pane.

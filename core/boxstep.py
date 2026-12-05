@@ -358,17 +358,33 @@ def observe(idx, sid, text):
         derive(handle)
 
 
-def surface_panes(surface):
-    """{pane: the session id the surface reports for it, or None}, or None when it can't say."""
-    if hasattr(surface, "pane_sessions"):
-        return surface.pane_sessions(os.environ)
-    ids = surface.pane_ids(os.environ)
-    return None if ids is None else dict.fromkeys(ids)
+def surface_panes(surface, mods, idx):
+    """{pane: the session shown in it, or None}, or None when the surface can't say.
+
+    A pane's session is the one the surface reports. Where it reports none, the command the pane
+    holds can show it: a harness's client attached to a session names the start of that
+    session's id. That joins only when it is the start of exactly one session id in the index."""
+    if not hasattr(surface, "pane_sessions"):
+        ids = surface.pane_ids(os.environ)
+        return None if ids is None else dict.fromkeys(ids)
+    seen = surface.pane_sessions(os.environ)
+    silent = [pane for pane, sid in (seen or {}).items() if not sid]
+    readers = [m.attached_session for m in mods if hasattr(m, "attached_session")]
+    if not silent or not readers or not hasattr(surface, "pane_commands"):
+        return seen
+    for pane, argv in surface.pane_commands(os.environ, silent).items():
+        for read in readers:
+            start = read(argv)
+            matches = [sid for sid in idx["sessions"] if sid.startswith(start)] if start else []
+            if len(matches) == 1:
+                seen[pane] = matches[0]
+                break
+    return seen
 
 
 def reconcile(idx, mods, surface, seen=False):
     """index.reconcile with what the surface shows and whether each session's process runs."""
-    seen = surface_panes(surface) if seen is False else seen
+    seen = surface_panes(surface, mods, idx) if seen is False else seen
     if seen is None:
         return
 
@@ -497,7 +513,7 @@ def agent_rows(mods):
             if panes is not None:
                 break
     idx = imported()
-    seen = surface_panes(surface) if panes is not None else None
+    seen = surface_panes(surface, mods, idx) if panes is not None else None
     if seen is not None:
         before = json.dumps(idx, sort_keys=True)
         reconcile(idx, mods, surface, seen)

@@ -125,6 +125,14 @@ class ProcessTest(unittest.TestCase):
                                    ("claude --resume x", "herdr", False), ("", "", False)):
             self.assertEqual(adapter.is_spare(comm, parent), want, (comm, parent))
 
+    def test_an_attach_client_names_the_start_of_its_sessions_id(self):
+        for argv, want in ((["/Users/x/.local/bin/claude", "attach", "652eb981"], "652eb981"),
+                           (["claude", "attach", "652eb981-9275-4926-b11e-4901388a0162"], "652eb981-9275-4926-b11e-4901388a0162"),
+                           (["claude", "attach", "dev"], None), (["claude", "attach", "my session"], None),
+                           (["claude", "--resume", "652eb981"], None), (["claude", "attach"], None),
+                           (["vim", "attach", "652eb981"], None), (["claude"], None), ([], None)):
+            self.assertEqual(adapter.attached_session(argv), want, argv)
+
     def test_no_pid_is_no_process(self):
         self.assertIsNone(adapter.process({}))
         self.assertIsNone(adapter.process({"CLAUDE_PID": "x"}))

@@ -509,6 +509,45 @@ def panes(env):
         self.assertEqual(self.index()["sessions"]["d"]["instance"], "dev.3")
         self.assertEqual(self.index()["sessions"]["c"]["end_reason"], "pane-gone")
 
+    def test_a_pane_is_joined_to_its_session_through_the_attach_client_it_holds(self):
+        fake = os.path.join(self.tmp.name, "adapters")
+        os.makedirs(os.path.join(fake, "surf"))
+        with open(os.path.join(fake, "surf", "adapter.py"), "w") as f:
+            f.write("""NAME = 'surf'
+PANES = {'p5': ['claude', 'attach', 'aaaa1111'], 'p6': ['claude', 'attach', 'bbbb2222'], 'p7': ['vim', 'notes'],
+         'p8': ['claude', 'attach', 'cccc3333'], 'p9': ['claude', 'attach', 'dddd4444']}
+def placement(env):
+    return None
+def pane_sessions(env):
+    return dict.fromkeys(PANES)
+def pane_ids(env):
+    return list(PANES)
+def pane_commands(env, panes):
+    return {p: PANES[p] for p in panes}
+def panes(env):
+    return [{'pane': p, 'session_id': None, 'status': 'idle', 'title': p, 'place': 'x', 'dir': 'd'} for p in PANES]
+""")
+        os.symlink(os.path.join(os.path.dirname(HERE), "adapters", "claude-code"), os.path.join(fake, "claude-code"))
+        start = lambda sid, role: self.boxstep("hook", "claude-code", BOXSTEP_ADAPTERS=fake, stdin=json.dumps(
+            {"hook_event_name": "SessionStart", "session_id": sid, "source": "startup", "agent_type": role}))
+        start("aaaa1111-0000", "one")
+        start("bbbb2222-0001", "two")
+        start("bbbb2222-0002", "three")
+        start("cccc3333-0000", "four")
+        self.boxstep("hook", "claude-code", BOXSTEP_ADAPTERS=fake, stdin=json.dumps(
+            {"hook_event_name": "SessionEnd", "session_id": "cccc3333-0000", "reason": "other"}))
+        doc = json.loads(self.boxstep("agents", "--json", BOXSTEP_ADAPTERS=fake).stdout)
+        got = {(r["handle"], r["state"], r["pane"]) for r in doc["agents"]}
+        self.assertEqual(got, {
+            ("one", "live", "p5"),                                # the one session its prefix names
+            ("two", "live", None), ("three", "live", None),       # a prefix two sessions share joins neither
+            ("four", "idle", None),                               # an attach to an ended session moves nothing
+            (None, "unindexed", "p6"), (None, "unindexed", "p7"), (None, "unindexed", "p8"),
+            (None, "unindexed", "p9"),                            # a prefix no session has
+        })
+        self.assertEqual(self.index()["sessions"]["aaaa1111-0000"]["placement"], {"surface": "surf", "pane": "p5"})
+        self.assertIsNone(self.index()["sessions"]["cccc3333-0000"]["placement"])
+
     def test_item_hash_prints_what_the_list_recorded_for_a_number_open_or_closed(self):
         ingest = os.path.join(HERE, "ingest.py")
         item = {"id": "4", "kind": "decision", "question": "  Ship the  Thing? ", "created_at": "2026-12-05T00:00:00Z",

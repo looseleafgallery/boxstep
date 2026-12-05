@@ -60,6 +60,19 @@ class SurfaceTest(unittest.TestCase):
         self.assertEqual(adapter.pane_ids(env), ["w1:p1", "w1:p2", "w1:p3"])
         self.assertIsNone(adapter.pane_sessions({"PATH": "/nonexistent", "HOME": "/nonexistent"}))
 
+    def test_pane_commands_asks_only_about_agent_panes_and_gives_each_ones_command_line(self):
+        script = """case "$1 $2" in
+"pane list") echo '{"result": {"panes": [{"pane_id": "w1:p1", "agent": "claude"}, {"pane_id": "w1:p2"}, {"pane_id": "w1:p3", "agent": "claude"}]}}' ;;
+"pane process-info") echo "$4" >> "$(dirname "$0")/asked"
+  if [ "$4" = "w1:p1" ]; then echo '{"result": {"process_info": {"foreground_processes": [{"argv": ["/bin/claude", "attach", "652eb981"]}]}}}'
+  else echo '{"result": {"process_info": {"foreground_processes": []}}}'; fi ;;
+esac"""
+        env, tmp = self.herdr(script)
+        self.assertEqual(adapter.pane_sessions(env), {"w1:p1": None, "w1:p2": None, "w1:p3": None})
+        self.assertEqual(adapter.pane_commands(env, ["w1:p1", "w1:p2", "w1:p3"]), {"w1:p1": ["/bin/claude", "attach", "652eb981"]})
+        with open(os.path.join(tmp, "asked")) as f:
+            self.assertEqual(f.read().split(), ["w1:p1", "w1:p3"])  # the shell pane is never asked about
+
     def test_panes_is_none_when_herdr_is_not_installed(self):
         self.assertIsNone(adapter.panes({"HOME": "/nonexistent", "PATH": "/nonexistent"}))
         self.assertIsNone(adapter.pane_ids({"HOME": "/nonexistent", "PATH": "/nonexistent"}))

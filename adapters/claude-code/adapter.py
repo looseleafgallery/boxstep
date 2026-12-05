@@ -94,6 +94,15 @@ def running(pid, started=None, ps=_ps):
     return bool(found and is_harness(found[1]) and (not started or found[0] == started))
 
 
+def attached_session(argv):
+    """The start of the session id a command line shows: `claude attach 652eb981`. None for any
+    other command, and for an attach by name, which names no id."""
+    if len(argv) >= 3 and os.path.basename(argv[0]) == "claude" and argv[1] == "attach" \
+            and re.fullmatch(r"[0-9a-f][0-9a-f-]{5,35}", argv[2]):
+        return argv[2]
+    return None
+
+
 def is_spare(comm, parent_comm):
     """True for a session running in a process Claude Code started ahead of time, in the
     background: `claude bg-spare`, under `claude bg-pty-host`. Its environment is that of
