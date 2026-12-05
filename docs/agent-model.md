@@ -199,7 +199,9 @@ Where the build departs from the architect's brief of 2026-12-05, and why.
   where the surface reports none, the command a pane holds is asked for (one call to herdr for
   each such agent pane, 3 ms each here), and a harness's attach client names the start of its
   session's id. That joins the pane to a session only when it is the start of exactly one
-  session id in the index; an attach by name joins nothing.
+  session id in the index. An attach by name (`claude attach dev`) joins nothing, so that
+  session's row says it isn't shown in a pane boxstep can find. If herdr comes to report a
+  session for attach clients, no pane is left to ask about and this path goes quiet on its own.
 - **A live session with no recorded process and no placement is never ended by a check:**
   nothing is there to judge it by. Sessions indexed before processes were recorded can be in
   that state and go on holding their instance. Ending the session (its SessionEnd, or `/exit`
