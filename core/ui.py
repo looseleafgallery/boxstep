@@ -5,7 +5,7 @@
              with no session off the list
   :threads   what waits on the operator, ranked; enter opens a thread, y copies its answer,
              a answers it, p asks its agent for a printout, c asks it to explain again,
-             d drops it, f shows only the selected thread's agent
+             d drops it, f shows only the selected thread's agent, g sends go to a go item
 
 Keys: j/k or the arrows move, g/G jump to the ends, / filters, : switches kind, r reloads,
 ? shows the keys, esc goes back, q quits.
@@ -38,10 +38,11 @@ WATCH_S = 5  # how long a sent answer is watched for its ruling
 RELOAD_S = 2  # everything is read again this often; stands in for subscribing to changes
 KEYS = [
     ("j / k, arrows", "move, or scroll an open thread or screen"),
-    ("g / G, space / b", "first / last; a page down / up, in an open thread or screen"),
+    ("G, space / b", "last; a page down / up, in an open thread or screen"),
     ("enter", ":agents go to the agent's pane.  :threads open the thread; again, go to its agent's pane"),
     ("l", ":agents the agent's recent screen.  :threads open the thread"),
     ("n", ":agents open a new terminal, in a place of its own, and go to it"),
+    ("g", ":threads on a go item in the list: send go at once.  elsewhere: first"),
     ("a", ":threads answer the thread: g or n on a go item, or type your answer to a decision; it is sent"),
     ("", "  to the agent's session for the version on screen, and recorded there"),
     ("y", ":threads copy the answer to type in the agent's session"),
@@ -51,8 +52,7 @@ KEYS = [
     ("d", ":threads drop it.  :agents close the pane, or remove a row with no session (y)"),
     ("v", "in an open thread: show or fold its earlier versions"),
     ("f", ":threads only the selected thread's agent; again, or esc, every agent"),
-    ("/", "filter this list; enter keeps it, esc clears it"),
-    (":", "switch kind: agents, threads"),
+    ("/ and :", "filter this list (enter keeps it, esc clears it) / switch kind: agents, threads"),
     ("r / ?", "reload now / these keys"),
     ("esc / q", "back: close this, clear the filter, then quit / quit"),
 ]
@@ -329,6 +329,7 @@ class State:
         self.surface = None
         self.filter = ""
         self.only = None      # the handle of the one agent whose threads are listed, or None for all
+        self.shifted = False  # a reload took the selected row away and chose another: the next g only says so
         self.entry = None     # (":" or "/", text typed so far) while a line is being typed
         self.detail = None    # an open thread or screen: {"type", "scroll", ...}
         self.confirm = None   # (the question, {key: what it returns}) while one of those keys is waited for
@@ -388,6 +389,7 @@ class State:
         visible = self.visible(now)
         keys = [self.key(row) for row, _ in visible]
         if self.selected not in keys:
+            self.shifted = self.selected is not None and bool(keys)
             self.selected = keys[min(before, len(keys) - 1)] if keys else None
         if self.detail and self.detail["type"] == "thread" and self.kind == "threads" and not self.opened():
             self.message = "%s#%s is closed or gone" % tuple(clean(part) for part in self.detail["key"])
@@ -532,6 +534,22 @@ def _answer(state, row):
     return None
 
 
+def _go_now(state, row, shifted):
+    """g on a thread in the list: go to a go item at once, for the version on screen. It sends
+    nothing to a decision, or when the selection is one the list chose after its row went away."""
+    name, version = thread_name(row), row.get("version") or 1
+    if row.get("kind") != "go":
+        state.message = "%s is a decision, not a go item: a answers it" % name
+    elif shifted:
+        state.message = "the list changed and %s is now selected: g again sends go to it" % name
+    else:
+        _answer(state, row)  # says why not, or asks g or n
+        if state.confirm is not None:
+            (_, results), state.confirm = state.confirm, None
+            return results["g"]
+    return None
+
+
 def _in_detail(state, key, again=None):
     detail, row = state.detail, state.opened()
     if key in ("ESC", "h", "LEFT", "BACKSPACE"):
@@ -605,6 +623,7 @@ def press(state, key, now):
         return None
     state.message = ""
     again, state.again = state.again, None
+    shifted, state.shifted = state.shifted, False
     if state.picking is not None:
         return _pick(state, key)
     if key == ":":
@@ -636,6 +655,8 @@ def press(state, key, now):
         return "reload"
     elif state.kind == "agents" and key == "n":
         return ("new",)
+    elif state.kind == "threads" and key == "g" and row is not None:
+        return _go_now(state, row, shifted)
     elif key in ("j", "DOWN", "k", "UP", "g", "G") and visible:
         at = {"j": at + 1, "DOWN": at + 1, "k": at - 1, "UP": at - 1, "g": 0, "G": len(visible) - 1}[key]
         state.selected = state.key(visible[max(0, min(at, len(visible) - 1))][0])
@@ -681,7 +702,7 @@ def show_screen(state, row, text):
 
 FOOT = {
     "agents": "enter go to pane   l its screen   n new terminal   d close or remove   / filter   : kind   ? keys   q quit",
-    "threads": "enter open   a answer   y copy   p printout   c discuss   d drop   f its agent only   / filter   : kind   ? keys   q quit",
+    "threads": "enter open   g go   a answer   y copy   p printout   c discuss   d drop   f its agent only   / filter   : kind   ? keys   q quit",
     "thread": "a answer   y/Y copy   p printout   c discuss   d drop   enter go to pane   v versions   esc back",
     "pick": "enter copy it   j/k move   esc back",
     "screen": "enter go to pane   r read again   j/k scroll   esc back",

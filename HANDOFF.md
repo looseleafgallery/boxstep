@@ -1,6 +1,6 @@
 # boxstep handoff
 
-Updated 2026-12-05T19:15Z.
+Updated 2026-12-05T20:20Z.
 
 ## State
 
@@ -37,6 +37,7 @@ Updated 2026-12-05T19:15Z.
     one agent's threads.
   - 2026-12-05T19:15Z: `d` in `:agents` also takes an instance with no session off the list, until a
     session runs in it again.
+  - 2026-12-05T20:20Z: `g` on a go item in the `:threads` list sends go at once.
     `a` answers a thread from the view with a line bound to the version shown (`go 3@2`).
     Next: retire the old pane and picker for agents' items once the operator has used the view.
 - Area handoffs: `core/HANDOFF.md`, `adapters/herdr/pick/HANDOFF.md`,
