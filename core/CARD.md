@@ -141,8 +141,8 @@ but `boxstep` reads or writes it.
 
 | Command | What it does |
 |---|---|
-| `boxstep whoami` | Prints the handle of the instance the calling session belongs to. Exits 1 when the caller is not an indexed session. `--json` gives `handle`, `role`, `session_id`, `writer`, `writer_session` and `others`, the role's other instances. A contended caller gets `writer: false` and a line on stderr naming the session that holds the instance. |
-| `boxstep agents --json` | `{"agents": [...], "surface": <name or null>}`: one row per instance, one more for each contended session of it, then one per agent pane the index doesn't know. |
+| `boxstep whoami` | Prints the handle of the instance the calling session belongs to. Exits 1 when the caller is not an indexed session, is not placed in an instance yet, or was started from inside another session. `--json` gives `handle`, `role`, `session_id`, `writer`, `writer_session` and `others`, the role's other instances. A contended caller gets `writer: false` and a line on stderr naming the session that holds the instance. |
+| `boxstep agents --json` | `{"agents": [...], "surface": <name or null>}`: one row per instance, one more for each contended session of it, one per pending session, then one per agent pane the index doesn't know. |
 | `boxstep hook <adapter>` | A harness adapter's hook entry, with the hook's input on stdin. Always exits 0; errors go to `hook-errors.log` in the store. Prints one line when it makes a new instance while earlier ones of the role have no live session. |
 
 A row of `agents`:
@@ -150,7 +150,7 @@ A row of `agents`:
 | Field | Meaning |
 |---|---|
 | `handle`, `role` | the instance; both null for an unindexed pane |
-| `state` | `live`, `contended` (a running session of an instance another session holds), `orphan` (no live session, items waiting), `idle` (no live session, nothing waiting) or `unindexed` |
+| `state` | `live`, `contended` (a running session of an instance another session holds), `orphan` (no live session, items waiting), `idle` (no live session, nothing waiting), `pending` (a forked session not yet placed in an instance; `handle` is null) or `unindexed` |
 | `session_id`, `title` | the instance's writer, else its last session; on a `contended` row, the contended session |
 | `observed` | the status the surface reports for the pane; null without one |
 | `waiting`, `oldest_waiting` | open items on the list kept under `title`, and the oldest one's `created_at`. A stand-in until threads exist: two instances whose sessions share a title show the same list |

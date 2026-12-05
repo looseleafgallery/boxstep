@@ -1,8 +1,14 @@
-"""Claude Code as a harness: turns its hook input into boxstep's session events.
+"""Claude Code as a harness: turns its hook input into boxstep's session events, and says what
+process a session runs in and what session it came from.
 
 Register `boxstep hook claude-code` for SessionStart, UserPromptSubmit and SessionEnd.
 """
+import json
+import os
+import subprocess
+
 NAME = "claude-code"
+LINK_LINES = 200
 
 
 def caller_session(env):
@@ -35,3 +41,79 @@ def hook_events(payload):
         return [started]
     # No hook fires at a rename; the next prompt carries the new title.
     return [started, {"event": "SessionRenamed", "session_id": sid, "title": title}]
+
+
+def is_harness(comm):
+    """True for the command of a Claude Code process, as `ps` names it."""
+    return os.path.basename(comm.split(" ")[0]) == "claude"
+
+
+def process(env, is_harness=is_harness):
+    """The calling session's process and the Claude Code processes above it, nearest first, or
+    None. Other ancestors are left out, so a pid the system gave to something else is no parent."""
+    pid = env.get("CLAUDE_PID")
+    if not (pid or "").isdigit():
+        return None
+    ancestors, at = [], pid
+    for _ in range(30):
+        try:
+            out = subprocess.run(["ps", "-o", "ppid=,comm=", "-p", at], capture_output=True, text=True, timeout=2).stdout.split(None, 1)
+        except (OSError, subprocess.SubprocessError):
+            break
+        if not out or not out[0].isdigit():
+            break
+        if at != pid and is_harness(out[1].strip() if len(out) > 1 else ""):
+            ancestors.append(int(at))
+        if int(out[0]) <= 1:
+            break
+        at = out[0]
+    return {"pid": int(pid), "ancestors": ancestors}
+
+
+def session_moved(transcript_path, to_session):
+    """True when a session's transcript says it went on as `to_session` (`continued-in`): Claude
+    Code moved it. A copy made from a session leaves no such record in it. Seen once each."""
+    try:
+        with open(transcript_path) as f:
+            for line in f:
+                if '"continued-in"' not in line:
+                    continue
+                try:
+                    record = json.loads(line)
+                except ValueError:
+                    continue
+                if record.get("type") == "continued-in" and record.get("continuedInSessionId") == to_session:
+                    return True
+    except (OSError, TypeError):
+        pass
+    return False
+
+
+def session_link(transcript_path):
+    """What a session's transcript says it came from: {"via", "session_id"}, None when it names
+    nothing, False when the transcript can't be read yet.
+
+    Claude Code writes a `derived-from` record near the top of a new transcript, after the
+    session's first hooks have run. `compact` names the session itself and is no link.
+    """
+    try:
+        with open(transcript_path) as f:
+            for n, line in enumerate(f):
+                if n >= LINK_LINES:
+                    break
+                if '"derived-from"' not in line:
+                    continue
+                try:
+                    record = json.loads(line)
+                except ValueError:
+                    continue
+                if record.get("type") != "derived-from":
+                    continue
+                for origin in record.get("sessions") or []:
+                    via = {"fork": "fork", "clear": "clear", "subprocess": "subprocess"}.get(origin.get("via"))
+                    if via and origin.get("id") and origin["id"] != record.get("sessionId"):
+                        return {"via": via, "session_id": origin["id"]}
+    except (OSError, TypeError):
+        return False
+    return None
+
