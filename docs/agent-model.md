@@ -275,9 +275,10 @@ Threads and rulings are built; grants are not. What is observed, and what is not
   the prompt hook for a message from another session (the prompt begins
   `<cross-session-message ...>`) and for a paste (a long one arrives inside
   `<pasted_content id="x">` ... `</pasted_content id="x">`). The adapter passes on nothing of a
-  prompt that begins with a tag, and cuts pasted blocks out.
+  prompt that begins with a tag or holds that wrapper anywhere, and cuts pasted blocks out.
 - **What can't be told from typing counts as typed:** a short paste, which arrives as bare text;
-  a suggested prompt the operator accepts; and keys another program sends to the session's
+  a suggested prompt the operator accepts (the harness proposes that text from the conversation,
+  so a session can influence what is suggested, but only the operator's key press accepts it); and keys another program sends to the session's
   terminal. For the last, the Claude Code guard refuses a tool call that has herdr type into a
   pane (#19); a program that is not a Claude tool call is not stopped.
 - **Only the instance's writer has a ruling recorded.** An answer typed to a session that does not

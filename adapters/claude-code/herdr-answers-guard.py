@@ -23,8 +23,8 @@ Refused, with exit 2 and a reason on stderr:
 
 It also keeps Claude sessions from typing into a session. What is typed into a
 session counts as its operator's words, so no Claude tool call may run
-`herdr agent prompt`, `herdr agent send-keys`, `herdr pane send-keys` or
-`herdr pane send-text`, by name, by full path or through a variable. Reading,
+`herdr agent prompt`, `herdr agent send-keys`, `herdr pane send-keys`,
+`herdr pane send-text` or `herdr pane run`, by name, by full path or through a variable. Reading,
 listing and focusing panes are allowed.
 
 Not stopped: a script file that writes there when run without naming the path,
@@ -69,7 +69,7 @@ ANSWERS_WORD = re.compile(r"(?<![\w.-])answers(?![\w.-])")
 # herdr's subcommands that type into a pane, and commands that only run another command.
 TYPES = {"prompt", "send-keys", "send-text"}
 WRAPPERS = {"env", "command", "exec", "nohup", "time", "sudo", "builtin"}
-TYPING_TEXT = re.compile(r"herdr[\w./-]*[\"'}]*\s+(agent|pane)\s+(prompt|send-keys|send-text)(?![\w-])", re.I)
+TYPING_TEXT = re.compile(r"herdr[\w./-]*[\"'}]*\s+(agent|pane)\s+(prompt|send-keys|send-text|run)(?![\w-])", re.I)
 TYPING_REASON = ("refused: text typed into a session counts as the operator's; only the operator types there "
                  "(herdr %s)")
 
@@ -146,16 +146,16 @@ class Guard:
     def check_typing(self, command):
         """A reason when a command has herdr type into a pane, else None."""
         lower = command.casefold()
-        if not any(t in lower for t in TYPES):
+        if not any(t in lower for t in TYPES) and not re.search(r"pane[\s\"']+run", lower):
             return None
-        if "herdr" not in lower and not re.search(r"(agent|pane)\s+(prompt|send-keys|send-text)", lower):
+        if "herdr" not in lower and not re.search(r"(agent|pane)\s+(prompt|send-keys|send-text|run)", lower):
             return None
         try:
             lexer = shlex.shlex(command.replace("\n", " ; "), posix=True, punctuation_chars=True)
             lexer.whitespace_split = True
             tokens = list(lexer)
         except ValueError:
-            return "refused: cannot parse a command that names herdr with prompt, send-keys or send-text"
+            return "refused: cannot parse a command that names herdr with prompt, send-keys, send-text or run"
         segment = []
         for tok in tokens + [";"]:
             if tok not in SEPARATORS:
@@ -170,6 +170,8 @@ class Guard:
             name, rest = words[0], words[1:]
             base = os.path.basename(name).casefold()
             typed = next((w for w in rest if w in TYPES), None)
+            if not typed and "pane" in rest and rest[rest.index("pane") + 1:rest.index("pane") + 2] == ["run"]:
+                typed = "pane run"  # it queues the command's text and Enter into the pane
             # by name or full path; through any variable, when what follows is a herdr typing command
             by_variable = bool(re.search(r"[`$]", name)) and rest[:1] in (["agent"], ["pane"])
             if typed and (base == "herdr" or "herdr_bin_path" in name.casefold() or by_variable):
@@ -327,7 +329,7 @@ def main():
         low = raw.casefold()
         if "herdr-inbox" in low:
             reason = "refused: answers guard failed (%s) on a call that mentions herdr-inbox" % type(exc).__name__
-        elif "herdr" in low and any(t in low for t in TYPES):
+        elif "herdr" in low and (any(t in low for t in TYPES) or "run" in low):
             reason = "refused: guard failed (%s) on a call that names herdr with prompt, send-keys or send-text" % type(exc).__name__
         else:
             return 0

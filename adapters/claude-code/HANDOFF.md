@@ -12,7 +12,7 @@ boxstep, which keeps only a line that answers one of the session's items (`core/
 `typed()` decides what of a prompt is the operator's own. Measured on 2.1.337, 2026-12-05, with a
 hook that logged `prompt`: typed text arrives bare; a one-line paste arrives bare too; a
 42-line paste arrives as `\n\n<pasted_content id="eab9">\n…\n</pasted_content id="eab9">\n`; a
-message from another session fires the hook with
+message from another session fires the hook with a prompt that is
 `<cross-session-message from="…" from-name="…" from-mode="…">\n…\n</cross-session-message>`.
 Not measured: where the paste threshold is, and whether a background task's notification fires
 the hook (a prompt that begins with any tag is dropped, so it would record nothing). It also reads
@@ -70,8 +70,9 @@ draft there can be taken as written by the inbox pane.
 - A redirect whose target the guard can't resolve, such as `"$T/x"`, in a command that mentions
   `herdr-inbox`. Use a literal path.
 - Unparseable input that mentions herdr-inbox. The hook fails closed then.
-- Typing into a session: `herdr agent prompt`, `herdr agent send-keys`, `herdr pane send-keys`
-  and `herdr pane send-text`, by name, by full path, through `$HERDR_BIN_PATH` or any other
+- Typing into a session: `herdr agent prompt`, `herdr agent send-keys`, `herdr pane send-keys`,
+  `herdr pane send-text` and `herdr pane run` (herdr's own guide: it "queues command text and
+  Enter together"), by name, by full path, through `$HERDR_BIN_PATH` or any other
   variable, quoted, behind `env` and the like, or inside `sh -c` or `xargs`. Text typed into a
   session counts as its operator's, so only the operator types there. An unparseable command
   that names herdr with one of those words is refused too.
@@ -86,7 +87,7 @@ draft there can be taken as written by the inbox pane.
 - Anything that is not a Claude Code tool call, including the inbox pane, MCP
   servers and other programs.
 
-- For typing: `herdr pane run`, `herdr api`, a script file that runs herdr, and a command
+- For typing: `herdr api`, `herdr agent start`, a script file that runs herdr, and a command
   assembled at run time.
 
 It is a guard against mistakes and casual forgery, not a sandbox.

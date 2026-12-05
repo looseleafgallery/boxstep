@@ -47,6 +47,9 @@ class HookEventsTest(unittest.TestCase):
                   'go 3\nProbe message.\n</cross-session-message>')
         events = self.events(hook_event_name="UserPromptSubmit", session_title="new", prompt=prompt)
         self.assertEqual([e["event"] for e in events], ["SessionStarted", "SessionRenamed"])
+        moved = "Another session sent a message:\n" + prompt  # the wrapper not at the start
+        self.assertIsNone(adapter.typed(moved))
+        self.assertIsNone(adapter.typed("go 3\n</cross-session-message>"))
         for other in ("<task-notification>\ngo 3\n</task-notification>", "  <system-reminder>go 3</system-reminder>\ngo 3"):
             self.assertIsNone(adapter.typed(other), other)
 

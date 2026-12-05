@@ -64,7 +64,8 @@ def typed(prompt):
     if not isinstance(prompt, str):
         return None
     text = PASTED.sub("", prompt)
-    if INJECTED.match(text):
+    # the wrapper anywhere, not only at the start, in case a later version moves it
+    if INJECTED.match(text) or re.search(r"</?cross-session-message[\s>]", text):
         return None
     return text if text.strip() else None
 
