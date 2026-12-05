@@ -19,12 +19,15 @@ Usage:
 unchanged, and the number its next item takes. To add an item, pipe --list
 through jq into --stdin.
 
-An agent list's ids are its item numbers. Ingest holds the numbering rule
-rather than trusting the agent's memory: a new number must be above every
-number the list has used (its high water), and an open item's content may not
-change under its number. Either refusal exits 3 and names the next free number.
-The cache records the writing session's CLAUDE_CODE_SESSION_ID, so the pane can
-tell a list written by an earlier session. Agent lists never notify.
+An agent's list is its instance's open threads, which boxstep keeps (see
+docs/agent-model.md). The three --agent forms are kept for the sessions that
+use them. A session that boxstep has indexed reads and writes its own
+instance's list, whatever NAME it gives; any other caller gets the instance
+whose handle is NAME. The numbering rule holds as before: a new number must be
+above every number the list has used, and an open item's content may not change
+under its number. Either refusal exits 3 and names the next free number. Agent
+lists never notify. agent-<handle>/cards.json in the cache is a view boxstep
+derives for the pane; nothing else writes it.
 
 Without --source the cache is ~/.cache/herdr-inbox, as the coordinator has
 always written it. With --source it is ~/.cache/herdr-inbox/NAME, one folder
@@ -41,12 +44,10 @@ that moment. It is kept for 24 hours from the stamp, then dropped. The stamp
 belongs to ingest. Card time fields such as answered_at are not used for it.
 A card that comes back open loses its stamp.
 
-Renaming a session would orphan its list: the numbering lives in the agent-<name> folder, so the new
-name would start at #1 and reuse numbers the operator has seen. --adopt moves the list instead. The
-old folder keeps only retired.json, which names the new list, so the pane stops showing it, and
---stdin and --list under the old name are refused and point at the new one.
+A renamed session keeps its instance and so its list: --adopt from an indexed session does nothing
+and exits 0. From any other caller it moves OLD's open items and numbering to NEW, as it always did;
+OLD's folder then keeps only retired.json, which names the new list.
 """
-import hashlib
 import json
 import os
 import re
@@ -57,6 +58,9 @@ import sys
 import tempfile
 from datetime import datetime, timezone
 
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import threads  # noqa: E402
+
 CACHE_DIR = os.path.join(
     os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"), "herdr-inbox"
 )
@@ -65,7 +69,8 @@ CONFIG = os.path.join(
 )
 SLUG = re.compile(r"[A-Za-z0-9_\-.~:@+]{1,200}")
 # A source names a folder under the cache. answers/ is the default source's own.
-SOURCE = re.compile(r"[a-z0-9][a-z0-9_-]{0,31}")
+# A dot is allowed after the first character: an instance's handle can be `dev.2`.
+SOURCE = re.compile(r"[a-z0-9][a-z0-9_.-]{0,31}")
 RESERVED = {"answers"}
 MAX_FILE_BYTES = 1 << 20
 CLOSED_FOR_S = 24 * 3600
@@ -199,38 +204,6 @@ AGENT_PREFIX = "agent-"
 NUMBER = re.compile(r"[1-9][0-9]{0,8}")
 
 
-class Refused(Exception):
-    """An agent list that breaks the numbering rule. Nothing is written."""
-
-
-def read_high_water(cache):
-    try:
-        with open(os.path.join(cache, "cards.json")) as f:
-            hw = json.load(f).get("high_water")
-    except (OSError, ValueError, AttributeError):
-        return 0
-    return hw if isinstance(hw, int) and hw > 0 else 0
-
-
-def check_numbering(previous, current, high_water):
-    """Returns the new high water, or raises Refused.
-
-    A number open in the last list may come again only with the same content.
-    Any other number must be above the high water: numbers are never reused.
-    """
-    prev_open = {c["id"]: c for c in previous if is_open(c)}
-    top = max([high_water] + [int(c["id"]) for c in previous if NUMBER.fullmatch(c["id"])])
-    next_free = top + 1
-    for card in current:
-        before = prev_open.get(card["id"])
-        if before is not None:
-            if {k: v for k, v in before.items() if k != STAMP} != card:
-                raise Refused("#%s changed while open: close it and give the new content #%d" % (card["id"], next_free))
-        elif int(card["id"]) <= top:
-            raise Refused("#%s was already used: new items take #%d or above" % (card["id"], next_free))
-    return max([top] + [int(c["id"]) for c in current])
-
-
 def read_stdin_cards(text, numbered=False):
     """Cards from a JSON list on stdin. Each needs an id that is a valid slug, a number when numbered; ids must not repeat."""
     if len(text.encode()) > MAX_FILE_BYTES:
@@ -256,38 +229,12 @@ def read_stdin_cards(text, numbered=False):
     return cards
 
 
-def next_free(cache, cards):
-    """The number a new item in an agent list takes."""
-    return max([read_high_water(cache)] + [int(c["id"]) for c in cards if NUMBER.fullmatch(c["id"])]) + 1
-
-
 RETIRED = "retired.json"
 
 
 def item_text_hash(card):
-    """The hash of an item's headline, in the form ledger-check compares a grant's `Said:` in (#28)."""
-    text = str(card.get("question") or card.get("action") or "")
-    text = re.sub(r"\s+", " ", text.strip().strip('"\u201c\u201d').strip()).casefold()
-    return hashlib.sha256(text.encode()).hexdigest()
-
-
-def read_item_hashes(cache):
-    try:
-        with open(os.path.join(cache, "cards.json")) as f:
-            hashes = json.load(f).get("item_hashes")
-    except (OSError, ValueError, AttributeError):
-        return {}
-    return hashes if isinstance(hashes, dict) else {}
-
-
-def keep_hashes(hashes, cards):
-    """Every item a list has held keeps its hash for good, so an answer by number stays checkable
-    after the item closes and drops out of the list."""
-    out = dict(hashes)
-    for c in cards:
-        if NUMBER.fullmatch(c["id"]):
-            out.setdefault(c["id"], item_text_hash(c))
-    return out
+    """The hash of an item's headline, in the form a recorded answer is compared with."""
+    return threads.text_hash(card)
 
 
 def retired_to(cache):
@@ -297,71 +244,6 @@ def retired_to(cache):
             return json.load(f).get("adopted_by")
     except (OSError, ValueError, AttributeError):
         return None
-
-
-def adopt(new, old):
-    """Move agent list OLD to NEW: its cards, its high water, and its retirement. Returns an exit code."""
-    new_cache, old_cache = cache_for(AGENT_PREFIX + new), cache_for(AGENT_PREFIX + old)
-    if new == old:
-        print("--adopt needs a different old name", file=sys.stderr)
-        return 2
-    moved = retired_to(old_cache)
-    if moved:
-        print("%s was already adopted by %s" % (old, moved), file=sys.stderr)
-        return 3 if moved != new else 0
-    old_cards = read_previous(old_cache)
-    if old_cards is None:
-        print("%s has no list to adopt" % old, file=sys.stderr)
-        return 1
-    try:
-        with open(os.path.join(new_cache, "cards.json")) as f:
-            new_doc = json.load(f)
-    except (OSError, ValueError):
-        new_doc = {}
-    new_cards = read_previous(new_cache) or []
-    if any(is_open(c) for c in new_cards) and new_doc.get("adopted_from") != old:
-        print("refused, nothing written: %s already has open items; close them first" % new, file=sys.stderr)
-        return 3
-    high_water = max([read_high_water(old_cache), read_high_water(new_cache)]
-                     + [int(c["id"]) for c in old_cards + new_cards if NUMBER.fullmatch(c["id"])])
-    hashes = keep_hashes({**read_item_hashes(new_cache), **read_item_hashes(old_cache)}, old_cards)
-    write_atomic(new_cache, "cards.json", {
-        "written_at": now_iso(), "writer": AGENT_PREFIX + new, "high_water": high_water, "item_hashes": hashes,
-        "session_id": os.environ.get("CLAUDE_CODE_SESSION_ID") or None,
-        "adopted_from": old, "cards": old_cards})
-    write_atomic(old_cache, RETIRED, {"adopted_by": new, "at": now_iso(), "high_water": high_water})
-    for name in ("cards.json", "last_error.json"):
-        try:
-            os.unlink(os.path.join(old_cache, name))
-        except FileNotFoundError:
-            pass
-    n_open = sum(1 for c in old_cards if is_open(c))
-    print("herdr-inbox %s%s: adopted %d open from %s, next free #%d" % (
-        AGENT_PREFIX, new, n_open, old, high_water + 1))
-    return 0
-
-
-def list_agent(cache):
-    """Print the open items as the JSON list --stdin takes, and the list's state on stderr."""
-    path = os.path.join(cache, "cards.json")
-    try:
-        with open(path) as f:
-            doc = json.load(f)
-    except FileNotFoundError:
-        doc = {}
-    except (OSError, ValueError) as e:
-        print("cannot read %s: %s" % (path, e), file=sys.stderr)
-        return 1
-    if not isinstance(doc, dict):
-        print("cannot read %s: not an object" % path, file=sys.stderr)
-        return 1
-    previous = read_previous(cache) or []
-    items = [c for c in previous if is_open(c)]
-    print(json.dumps(items, indent=1))
-    print("open %d, next free #%d, written %s by session %s" % (
-        len(items), next_free(cache, previous), doc.get("written_at") or "never",
-        doc.get("session_id") or "unknown"), file=sys.stderr)
-    return 0
 
 
 def notify(new_cards, source=""):
@@ -387,24 +269,19 @@ def notify(new_cards, source=""):
 
 
 def main(argv):
-    source, agent = "", False
+    source = ""
     if argv[:1] == ["--agent"]:
-        name = AGENT_PREFIX + argv[1] if len(argv) > 1 else ""
-        if SOURCE.fullmatch(name) and len(argv) == 4 and argv[2] == "--adopt" \
-                and SOURCE.fullmatch(AGENT_PREFIX + argv[3]):
-            return adopt(argv[1], argv[3])
-        moved = retired_to(cache_for(name)) if SOURCE.fullmatch(name) else None
-        if moved:
-            print("this list was renamed to %s: use --agent %s" % (moved, moved), file=sys.stderr)
-            return 3
-        if SOURCE.fullmatch(name) and argv[2:] == ["--list"]:
-            return list_agent(cache_for(name))
-        if not SOURCE.fullmatch(name) or argv[2:] != ["--stdin"]:
+        name = argv[1] if len(argv) > 1 else ""
+        usable = bool(SOURCE.fullmatch(AGENT_PREFIX + name)) and "." not in name
+        ok = usable and (argv[2:] in (["--list"], ["--stdin"]) or (
+            len(argv) == 4 and argv[2] == "--adopt" and SOURCE.fullmatch(AGENT_PREFIX + argv[3])))
+        if not ok:
             print("usage: --agent NAME --stdin, --list or --adopt OLD, where NAME is your session's name: lowercase letters, digits,"
                   " - and _, up to %d characters" % (32 - len(AGENT_PREFIX)), file=sys.stderr)
             return 2
-        source, agent, argv = name, True, argv[2:]
-    elif argv[:1] == ["--source"]:
+        import boxstep  # the list is the instance's threads; boxstep keeps them
+        return boxstep.agent_list(name, argv[2:])
+    if argv[:1] == ["--source"]:
         if len(argv) < 2 or not SOURCE.fullmatch(argv[1]) or argv[1] in RESERVED or argv[1].startswith(AGENT_PREFIX):
             print("--source takes a name of lowercase letters, digits, - and _, not answers or agent-*", file=sys.stderr)
             return 2
@@ -413,9 +290,7 @@ def main(argv):
     if len(argv) == 2 and argv[0] == "--error":
         write_atomic(cache, "last_error.json", {"at": now_iso(), "message": argv[1][:500]})
         return 0
-    if agent:
-        current = read_stdin_cards(sys.stdin.read(), numbered=True)
-    elif len(argv) not in (1, 2) or (len(argv) == 2 and argv[1] != "--empty"):
+    if len(argv) not in (1, 2) or (len(argv) == 2 and argv[1] != "--empty"):
         print(__doc__, file=sys.stderr)
         return 2
     else:
@@ -424,14 +299,6 @@ def main(argv):
     now = datetime.now(timezone.utc).timestamp()
     previous = read_previous(cache)
     doc = {"written_at": now_iso(), "writer": source or "coordinator"}
-    if agent:
-        try:
-            doc["high_water"] = check_numbering(previous or [], current, read_high_water(cache))
-        except Refused as e:
-            print("refused, nothing written: %s" % e, file=sys.stderr)
-            return 3
-        doc["session_id"] = os.environ.get("CLAUDE_CODE_SESSION_ID") or None
-        doc["item_hashes"] = keep_hashes(read_item_hashes(cache), current)
     cards = merge(previous or [], current, now)
     seen = None if previous is None else {c["id"] for c in previous}
     doc["cards"] = cards
@@ -440,12 +307,11 @@ def main(argv):
         os.unlink(os.path.join(cache, "last_error.json"))
     except FileNotFoundError:
         pass
-    if seen is not None and not agent:
+    if seen is not None:
         notify([c for c in cards if is_open(c) and c["id"] not in seen], source)
     n_open = sum(1 for c in cards if is_open(c))
-    print("herdr-inbox%s: cached %d open, %d closed in the last 24h%s" % (
-        " " + source if source else "", n_open, len(cards) - n_open,
-        ", next free #%d" % (doc["high_water"] + 1) if agent else ""))
+    print("herdr-inbox%s: cached %d open, %d closed in the last 24h" % (
+        " " + source if source else "", n_open, len(cards) - n_open))
     return 0
 
 if __name__ == "__main__":

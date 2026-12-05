@@ -8,6 +8,10 @@ import tempfile
 import time
 import unittest
 
+# Nothing a test runs may reach the real store: commands started from here inherit these.
+os.environ["XDG_STATE_HOME"] = tempfile.mkdtemp(prefix="boxstep-test-state-")
+os.environ["XDG_CACHE_HOME"] = tempfile.mkdtemp(prefix="boxstep-test-cache-")
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import inbox  # noqa: E402
@@ -506,7 +510,10 @@ class Ingest(unittest.TestCase):
     def setUp(self):
         self.cache = tempfile.mkdtemp()
         self.out = tempfile.mkdtemp()
-        self.env = dict(os.environ, XDG_CACHE_HOME=self.cache, XDG_CONFIG_HOME=self.cache, HERDR_BIN_PATH="/nonexistent")
+        self.env = dict(os.environ, XDG_CACHE_HOME=self.cache, XDG_CONFIG_HOME=self.cache, HERDR_BIN_PATH="/nonexistent",
+                        XDG_STATE_HOME=os.path.join(self.cache, "state"))
+        for key in ("CLAUDE_CODE_SESSION_ID", "CLAUDE_PID", "HERDR_PANE_ID"):
+            self.env.pop(key, None)  # these tests call as a script does, not as an indexed session
 
     def ingest(self, *args):
         return subprocess.run([sys.executable, os.path.join(HERE, "ingest.py"), *args],
@@ -681,14 +688,9 @@ class Ingest(unittest.TestCase):
         doc = self.agent_doc()
         want = hashlib.sha256(b"let ledger leads push?").hexdigest()
         self.assertEqual(doc["item_hashes"], {"4": want})
-        cards = doc["cards"]
-        for c in cards:
-            c["closed_seen_at"] = "2000-01-01T00:00:00Z"  # long closed: dropped from the cards next write
-        with open(os.path.join(self.cache, "herdr-inbox", "agent-dotfiles", "cards.json"), "w") as f:
-            json.dump(doc, f)
         self.assertEqual(self.agent_list([{"id": "5", "action": "push"}]).returncode, 0)
         doc = self.agent_doc()
-        self.assertEqual([c["id"] for c in doc["cards"]], ["5"])
+        self.assertEqual([c["id"] for c in doc["cards"] if "closed_seen_at" not in c], ["5"])
         self.assertEqual(doc["item_hashes"]["4"], want)  # kept after the item itself is gone
         self.assertEqual(self.adopt("renamed", "dotfiles").returncode, 0)
         self.assertEqual(self.agent_doc("renamed")["item_hashes"]["4"], want)
@@ -704,7 +706,7 @@ class Ingest(unittest.TestCase):
         self.assertEqual(res.returncode, 0, res.stderr)
         self.assertIn("adopted 1 open from old, next free #3", res.stdout)
         doc = self.agent_doc("new")
-        self.assertEqual((doc["high_water"], doc["adopted_from"]), (2, "old"))
+        self.assertEqual((doc["high_water"], doc["writer"]), (2, "boxstep"))
         self.assertEqual([c["id"] for c in doc["cards"] if "closed_seen_at" not in c], ["2"])
         res = self.ingest("--agent", "new", "--list")
         self.assertEqual(json.loads(res.stdout), [{"id": "2", "question": "b?"}])

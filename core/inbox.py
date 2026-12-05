@@ -35,7 +35,7 @@ ANSWERS = "answers"
 # The card ids ingest accepts. An id is also a file name under answers/.
 _ID = re.compile(r"[A-Za-z0-9_\-.~:@+]{1,200}")
 # Source folder names ingest accepts. answers/ is the default source's own.
-_SOURCE = re.compile(r"[a-z0-9][a-z0-9_-]{0,31}")
+_SOURCE = re.compile(r"[a-z0-9][a-z0-9_.-]{0,31}")
 # The pane tags each card with its source under this key. Ingest never writes it.
 SRC = "_inbox_source"
 DEFAULT = "default"

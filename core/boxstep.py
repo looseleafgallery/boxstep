@@ -6,7 +6,18 @@ Usage:
   boxstep agents --json       every instance and every agent pane, one row each
   boxstep hook ADAPTER        a harness adapter's hook entry: its hook input on stdin
   boxstep item-hash HANDLE N [--version V]
-                              the hash of item N's headline on HANDLE's list
+                              the hash of thread N's headline in HANDLE's instance
+  boxstep propose [--thread N]   a new thread from a JSON item on stdin; prints its number.
+                                 With --thread, a new version of one not yet ruled on
+  boxstep context N              adds the text on stdin to thread N
+  boxstep outcome N              records what was done, from stdin, and closes thread N
+  boxstep drop N                 withdraws thread N; a reason on stdin is kept
+  boxstep blocked N --by REF     thread N waits on REF (`M`, or `HANDLE#M`); --clear ends that
+  boxstep list --json            the calling instance's open threads and its next number
+  boxstep show N                 everything about thread N
+  boxstep threads --json         every instance's threads
+
+A session writes to its own instance and never names it. Only the instance's one writer may write.
 
 The caller is resolved from the harness session id in the environment, so a session never names
 itself. Adapters live in adapters/<name>/adapter.py; this file names none of them.
@@ -22,6 +33,7 @@ HERE = os.path.dirname(os.path.realpath(__file__))
 sys.path.insert(0, HERE)
 import index  # noqa: E402
 import ingest  # noqa: E402
+import threads  # noqa: E402
 
 ADAPTERS = os.environ.get("BOXSTEP_ADAPTERS") or os.path.join(os.path.dirname(HERE), "adapters")
 
@@ -46,19 +58,221 @@ def first(mods, name, *args):
     return None, None
 
 
-# ── declared status, until threads exist ─────────────────────────────────────
+# ── threads ──────────────────────────────────────────────────────────────────
 
-def waiting(title):
-    """Open items on the list kept under a session's title: (count, oldest created_at).
+def state_of(handle):
+    """An instance's threads; none for a handle that can't have a store."""
+    return threads.state_of(handle) if threads.HANDLE.fullmatch(handle or "") else threads.empty()
 
-    Stands in for an instance's open threads. A card with waits_on is another list's to count.
-    """
-    if not title or not ingest.SOURCE.fullmatch(ingest.AGENT_PREFIX + title):
-        return 0, None
-    cards = ingest.read_previous(ingest.cache_for(ingest.AGENT_PREFIX + title)) or []
-    mine = [c for c in cards if ingest.is_open(c) and "waits_on" not in c]
-    times = sorted(c["created_at"] for c in mine if isinstance(c.get("created_at"), str))
-    return len(mine), (times[0] if times else None)
+
+index.has_open_threads = lambda idx, handle: threads.has_open(state_of(handle))
+
+
+def waiting(handle):
+    """An instance's threads that wait on the operator: (count, oldest created_at)."""
+    return threads.waiting(state_of(handle))
+
+
+def legacy_lists():
+    """(name, cards.json, already imported) for each agent list in the cache that boxstep didn't
+    derive. One that is already imported only needs its view written again."""
+    try:
+        entries = sorted(os.listdir(ingest.CACHE_DIR))
+    except OSError:
+        return []
+    found = []
+    for entry in entries:
+        name = entry[len(ingest.AGENT_PREFIX):]
+        if not entry.startswith(ingest.AGENT_PREFIX) or not threads.HANDLE.fullmatch(name):
+            continue
+        try:
+            with open(os.path.join(ingest.CACHE_DIR, entry, "cards.json")) as f:
+                doc = json.load(f)
+        except (OSError, ValueError):
+            continue
+        if isinstance(doc, dict) and doc.get("writer") != threads.WRITER:
+            found.append((name, doc, threads.exists(name)))
+    return found
+
+
+def import_lists(idx):
+    """Carries each list written before threads into the store of the instance with its name,
+    once. Runs under the index lock. A list whose name has no instance makes one."""
+    now = index.now_iso()
+    for name, doc, done in legacy_lists():
+        if not done:
+            idx["instances"].setdefault(name, {"role": name, "created_at": now})
+            threads.append(name, threads.from_legacy(name, doc, now))
+        derive(name, doc.get("session_id"))
+
+
+def imported():
+    """The index, after any list not yet imported has been."""
+    if legacy_lists():
+        with index.changing() as idx:
+            import_lists(idx)
+    return index.read()
+
+
+def derive(handle, session=None):
+    """Writes the instance's open threads where the pane reads a list: agent-<handle>/cards.json.
+    Only boxstep writes it, and it is never read back as truth."""
+    source = ingest.AGENT_PREFIX + handle
+    cache = ingest.cache_for(source)
+    if not ingest.SOURCE.fullmatch(source) or ingest.retired_to(cache):
+        return
+    state = state_of(handle)
+    if not session:
+        try:
+            with open(os.path.join(cache, "cards.json")) as f:
+                session = json.load(f).get("session_id")
+        except (OSError, ValueError, AttributeError):
+            session = None
+    ingest.write_atomic(cache, "cards.json", {
+        "written_at": index.now_iso(), "writer": threads.WRITER, "high_water": state["high_water"],
+        "item_hashes": threads.flat_hashes(state), "session_id": session,
+        "cards": threads.shown_cards(state, ingest.parse_time(index.now_iso()))})
+    try:
+        os.unlink(os.path.join(cache, "last_error.json"))
+    except FileNotFoundError:
+        pass
+
+
+def instance_for(idx, sid, name, write):
+    """The instance a caller acts for: its own when it is an indexed session, else the one whose
+    handle is `name`. A session not yet placed, or a child, may read by name and not write.
+    INVARIANT: I1. An indexed session writes only as its instance's writer."""
+    session = idx["sessions"].get(sid) if sid else None
+    if session and session.get("instance"):
+        return index.require_writer(idx, sid) if write else session["instance"]
+    if session and (write or not name) and (session.get("pending") or session.get("child_of")):
+        return index.require_writer(idx, sid)  # raises: it has no instance to write to
+    if not name:
+        raise index.Unplaced("this is not a session boxstep has indexed, so it has no instance")
+    return name
+
+
+def change(name, make):
+    """Appends the events `make(state, session, now)` returns to the caller's instance, under the
+    lock. Returns (handle, events, the state after)."""
+    mods = adapters()
+    sid, _ = first(mods, "caller_session", os.environ)
+    with index.changing() as idx:
+        import_lists(idx)
+        if sid and index.unplaced(idx, sid):
+            link(idx, sid, mods)
+        handle = instance_for(idx, sid, name, True)
+        now = index.now_iso()
+        idx["instances"].setdefault(handle, {"role": handle, "created_at": now})
+        made = make(state_of(handle), sid, now)
+        events = made if isinstance(made, list) else [made]
+        threads.append(handle, events)
+        derive(handle, sid)
+        return handle, events, state_of(handle)
+
+
+def view(name=None):
+    """(handle, state) of the instance the caller reads."""
+    sid, _ = first(adapters(), "caller_session", os.environ)
+    handle = instance_for(imported(), sid, name, False)
+    return handle, state_of(handle)
+
+
+def refused(error):
+    print("refused, nothing written: %s" % error, file=sys.stderr)
+    return 3
+
+
+def stdin_text():
+    return "" if sys.stdin is None or sys.stdin.isatty() else sys.stdin.read()
+
+
+# ── the list commands sessions have always used ──────────────────────────────
+
+def agent_list(name, argv):
+    """`herdr-inbox-ingest --agent NAME` with --list, --stdin or --adopt OLD."""
+    cache = ingest.cache_for(ingest.AGENT_PREFIX + name)
+    try:
+        if argv[0] == "--adopt":
+            return adopt(name, argv[1])
+        sid, _ = first(adapters(), "caller_session", os.environ)
+        idx = imported()
+        moved = ingest.retired_to(cache)
+        if moved and not (idx["sessions"].get(sid) or {}).get("instance"):
+            print("this list was renamed to %s: use --agent %s" % (moved, moved), file=sys.stderr)
+            return 3
+        if argv == ["--list"]:
+            handle, state = view(name)
+            try:
+                with open(os.path.join(ingest.cache_for(ingest.AGENT_PREFIX + handle), "cards.json")) as f:
+                    doc = json.load(f)
+            except (OSError, ValueError):
+                doc = {}
+            items = threads.open_cards(state)
+            print(json.dumps(items, indent=1))
+            print("open %d, next free #%d, written %s by session %s" % (
+                len(items), threads.next_number(state), doc.get("written_at") or "never",
+                doc.get("session_id") or "unknown"), file=sys.stderr)
+            return 0
+        cards = ingest.read_stdin_cards(sys.stdin.read(), numbered=True)
+        handle, _, state = change(name, lambda state, sid, now: threads.from_list(state, cards, now, sid))
+    except (threads.Refused, index.Contended, index.Unplaced) as e:
+        return refused(e)
+    shown = threads.shown_cards(state, ingest.parse_time(index.now_iso()))
+    n_open = len(threads.open_cards(state))
+    print("herdr-inbox %s%s: cached %d open, %d closed in the last 24h, next free #%d" % (
+        ingest.AGENT_PREFIX, handle, n_open, len(shown) - n_open, threads.next_number(state)))
+    return 0
+
+
+def adopt(new, old):
+    """A renamed session keeps its instance, so there is nothing to move. For a caller that is no
+    indexed session, moves OLD's open threads, numbering and hashes to NEW and retires OLD."""
+    sid, _ = first(adapters(), "caller_session", os.environ)
+    if (index.read()["sessions"].get(sid) or {}).get("instance"):
+        print("a renamed session keeps its instance and its list; nothing to do")
+        return 0
+    if new == old:
+        print("--adopt needs a different old name", file=sys.stderr)
+        return 2
+    old_cache = ingest.cache_for(ingest.AGENT_PREFIX + old)
+    with index.changing() as idx:
+        import_lists(idx)
+        moved = ingest.retired_to(old_cache)
+        if moved:
+            print("%s was already adopted by %s" % (old, moved), file=sys.stderr)
+            return 3 if moved != new else 0
+        if not threads.exists(old):
+            print("%s has no list to adopt" % old, file=sys.stderr)
+            return 1
+        was, now_state, now = state_of(old), state_of(new), index.now_iso()
+        if threads.has_open(now_state):
+            print("refused, nothing written: %s already has open items; close them first" % new, file=sys.stderr)
+            return 3
+        open_ = [t for t in was["threads"].values() if threads.is_open(t)]
+        used = sorted((t["number"] for t in open_ if t["number"] in now_state["threads"] or t["number"] in now_state["hashes"]), key=int)
+        if used:  # INVARIANT: I3. A number NEW has used is never given a second thread.
+            print("refused, nothing written: %s has already used %s; a number is never reused" % (
+                new, ", ".join("#" + n for n in used)), file=sys.stderr)
+            return 3
+        high = max(was["high_water"], now_state["high_water"])
+        idx["instances"].setdefault(new, {"role": new, "created_at": now})
+        threads.append(new, [{"event": "ListImported", "at": now, "by": "adopt", "session": None, "from": old,
+                              "high_water": high, "hashes": threads.flat_hashes(was)}] + [
+            {"event": "ThreadImported", "thread": t["number"], "at": now, "by": "adopt", "session": None, "from": old,
+             "card": {k: v for k, v in threads.card_of(t).items() if k != "id"}}
+            for t in sorted(open_, key=lambda t: int(t["number"]))])
+        threads.append(old, [threads.drop(was, t["number"], now, by="adopt", reason="moved to %s" % new) for t in open_])
+        ingest.write_atomic(old_cache, ingest.RETIRED, {"adopted_by": new, "at": now, "high_water": high})
+        for leftover in ("cards.json", "last_error.json"):
+            try:
+                os.unlink(os.path.join(old_cache, leftover))
+            except FileNotFoundError:
+                pass
+        derive(new)
+    print("herdr-inbox %s%s: adopted %d open from %s, next free #%d" % (
+        ingest.AGENT_PREFIX, new, len(open_), old, high + 1))
+    return 0
 
 
 # ── commands ─────────────────────────────────────────────────────────────────
@@ -80,6 +294,7 @@ def cmd_hook(name):
            for ev in events):
         proc = getattr(mod, "process", lambda env: None)(os.environ)
     with index.changing() as idx:
+        import_lists(idx)  # before any start is placed: the continue rule looks at open threads
         for ev in events:
             if ev["event"] == "SessionStarted":
                 if ev["session_id"] not in idx["sessions"] and surface:
@@ -186,7 +401,7 @@ def cmd_agents():
             panes, surface = mod.panes(os.environ), mod
             if panes is not None:
                 break
-    idx = index.read()
+    idx = imported()
     pane_ids = surface.pane_ids(os.environ) if panes is not None else None
     if pane_ids is not None:
         before = json.dumps(idx, sort_keys=True)
@@ -209,7 +424,7 @@ def cmd_agents():
                 by_pane.get(place.get("pane")) if surface and place.get("surface") == surface.NAME else None)
         if pane:
             shown.add(pane["pane"])
-        count, oldest = waiting(session.get("title"))
+        count, oldest = waiting(handle)
         rows.append({
             "handle": handle, "role": idx["instances"][handle]["role"],
             "state": "live" if live else "orphan" if count or index.has_open_threads(idx, handle) else "idle",
@@ -266,16 +481,75 @@ def cmd_agents():
 
 
 def cmd_item_hash(handle, number, version):
-    """The hash a recorded ruling is checked against. An item has one version until threads exist."""
-    if not ingest.SOURCE.fullmatch(ingest.AGENT_PREFIX + handle) or not ingest.NUMBER.fullmatch(number):
-        print("boxstep: item-hash takes a handle and an item number", file=sys.stderr)
+    """The hash a recorded ruling is checked against."""
+    if not threads.HANDLE.fullmatch(handle) or not ingest.NUMBER.fullmatch(number) \
+            or not ingest.NUMBER.fullmatch(version):
+        print("boxstep: item-hash takes a handle, an item number and a version number", file=sys.stderr)
         return 2
-    found = ingest.read_item_hashes(ingest.cache_for(ingest.AGENT_PREFIX + handle)).get(number)
-    if version != "1" or not isinstance(found, str):
+    imported()
+    found = threads.item_hash(state_of(handle), number, version)
+    if not found:
         print("boxstep: %s has no item #%s%s" % (handle, number, "" if version == "1" else " version " + version),
               file=sys.stderr)
         return 1
     print(found)
+    return 0
+
+
+def cmd_thread(argv):
+    """The commands a session changes or reads its own threads with."""
+    verb, number = argv[0], (argv[1] if len(argv) > 1 else None)
+    try:
+        if verb == "list":
+            handle, state = view()
+            print(json.dumps({"handle": handle, "next": threads.next_number(state), "open": threads.open_cards(state)}, indent=1))
+            return 0
+        if verb == "show":
+            handle, state = view()
+            thread = state["threads"].get(number)
+            if not thread:
+                print("boxstep: %s has no #%s" % (handle, number), file=sys.stderr)
+                return 1
+            print(json.dumps(dict(thread, handle=handle), indent=1))
+            return 0
+        if verb == "propose":
+            try:
+                card = json.loads(sys.stdin.read())
+            except ValueError as e:
+                print("boxstep: stdin is not JSON: %s" % e, file=sys.stderr)
+                return 2
+            if number:
+                make = lambda state, sid, now: threads.revise(state, number, card, now, sid)
+            else:
+                make = lambda state, sid, now: threads.propose(state, card, now, sid)
+        elif verb == "context":
+            text = stdin_text()
+            make = lambda state, sid, now: threads.add_context(state, number, text, now, sid)
+        elif verb == "outcome":
+            text = stdin_text()
+            make = lambda state, sid, now: threads.record_outcome(state, number, text, now, sid)
+        elif verb == "drop":
+            text = stdin_text()
+            make = lambda state, sid, now: threads.drop(state, number, now, "agent", text, sid)
+        elif argv[2] == "--clear":
+            make = lambda state, sid, now: threads.unblock(state, number, now, sid)
+        else:
+            make = lambda state, sid, now: threads.block(state, number, argv[3], now, sid)
+        handle, events, _ = change(None, make)
+    except (threads.Refused, index.Contended, index.Unplaced) as e:
+        return refused(e)
+    print("%s #%s" % (handle, events[0]["thread"]))
+    return 0
+
+
+def cmd_threads():
+    idx = imported()
+    out = []
+    for handle in sorted(idx["instances"]):
+        state = state_of(handle)
+        out.append({"handle": handle, "role": idx["instances"][handle]["role"], "next": threads.next_number(state),
+                    "threads": sorted(state["threads"].values(), key=lambda t: int(t["number"]))})
+    print(json.dumps({"instances": out}, indent=1))
     return 0
 
 
@@ -298,6 +572,13 @@ def main(argv):
         return cmd_agents()
     if argv[:1] == ["item-hash"] and (len(argv) == 3 or (len(argv) == 5 and argv[3] == "--version")):
         return cmd_item_hash(argv[1], argv[2], argv[4] if len(argv) == 5 else "1")
+    number = len(argv) > 1 and bool(ingest.NUMBER.fullmatch(argv[1]))
+    if argv in (["list", "--json"], ["propose"]) or (number and len(argv) == 2 and argv[0] in ("show", "context", "outcome", "drop")) \
+            or (len(argv) == 3 and argv[:2] == ["propose", "--thread"] and ingest.NUMBER.fullmatch(argv[2])) \
+            or (number and argv[0] == "blocked" and (argv[2:] == ["--clear"] or (len(argv) == 4 and argv[2] == "--by"))):
+        return cmd_thread(["propose", argv[2]] if argv[:2] == ["propose", "--thread"] else argv)
+    if argv == ["threads", "--json"]:
+        return cmd_threads()
     print(__doc__.strip(), file=sys.stderr)
     return 2
 

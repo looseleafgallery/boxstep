@@ -40,10 +40,23 @@ closed, then drops it.
 
 ### An agent's Waiting on you list
 
+An agent's list is the open threads of its instance, which `boxstep` keeps (see "The index and
+threads" below). These commands are the older way in, kept for the sessions that use them.
+
 An agent pipes its whole list of open items as a JSON list:
 `herdr-inbox-ingest --agent <name> --stdin`, `[]` when none are open. `<name>` is the session's
-name, up to 26 characters. It writes the source `agent-<name>`. No other way writes an `agent-`
-source, and agent lists never notify. An item that drops out of the list closes, as above.
+name, up to 26 characters, with no dot. Agent lists never notify.
+
+- A session `boxstep` has indexed reads and writes its own instance, whatever `<name>` it gives.
+  It must be the instance's writer; otherwise the write exits 3 and names the writer.
+- Any other caller, such as a script with no session, gets the instance whose handle is `<name>`,
+  made on first use. Nothing checks that such a caller is the writer, so a script can still write
+  into an instance whose writer is running, as it always could.
+- A new number becomes a thread. An open number left out is done, with the outcome "closed by
+  list".
+- `agent-<handle>/cards.json` in the cache is a view `boxstep` derives after every change, for the
+  pane: its `writer` is `boxstep`, and it is never read back as truth. A handle longer than 26
+  characters has no view.
 
 Keep the call a plain pipeline, such as `jq -nc '[...]' | herdr-inbox-ingest --agent <name> --stdin`
 or `printf '%s' '<json>' | ...`. The answers guard (`adapters/claude-code/herdr-answers-guard.py`) refuses
@@ -55,15 +68,16 @@ items as the JSON list `--stdin` takes, so they can be sent again unchanged, and
 free number, when the list was written and by which session. A successful write prints the next
 free number too. There is no separate `herdr-inbox` read command.
 
-Ingest holds the numbering rule, so it doesn't rest on the agent's memory:
+The numbering rule doesn't rest on the agent's memory:
 
 - An item's `id` is its number, as a string: `"3"`.
-- A number can't be used twice. `cards.json` keeps `high_water`, the highest number the list has
-  used, and a new item must be above it, even after the session restarts.
-- An open item's content can't change under its number. New content needs a new number.
+- A number can't be used twice. A new item must be above the highest number the instance has
+  used, even after the session restarts.
+- An open item's content can't change under its number through a list. `boxstep propose --thread`
+  revises one the operator has not ruled on.
 - Either refusal exits 3, writes nothing, and names the next free number.
-- `cards.json` records the writer's `CLAUDE_CODE_SESSION_ID` as `session_id`.
-- `cards.json` keeps `item_hashes`, a map from an item's number to the SHA-256 of its headline:
+- The view records the session that last wrote as `session_id`.
+- Each number keeps the SHA-256 of its headline (`boxstep item-hash`; `item_hashes` in the view):
   `question`, else `action`, with surrounding quotes stripped, whitespace collapsed and case
   folded. A number's hash is set once and kept after the item closes and drops out of the list, and
   `--adopt` carries it over, so an answer given by number can be traced to the text it answered.
@@ -133,18 +147,37 @@ allows reads, and moves from `answers/` into that same `answers/applied/` or `an
 
 `y` on a go card copies `go <id> @ <marker>`. The operator pastes it into the acting session.
 
-## The index: `boxstep`
+## The index and threads: `boxstep`
 
-Instances and sessions, kept apart from lists and cards: see `docs/agent-model.md` and
-`invariants.md`. The store is `$XDG_STATE_HOME/boxstep` (default `~/.local/state/boxstep`). Nothing
-but `boxstep` reads or writes it.
+Instances, sessions and threads: see `docs/agent-model.md` and `invariants.md`. The store is
+`$XDG_STATE_HOME/boxstep` (default `~/.local/state/boxstep`): `index.json`, and one append-only
+log per instance, `threads/<handle>/events.jsonl`. Nothing but `boxstep` reads or writes it.
 
 | Command | What it does |
 |---|---|
 | `boxstep whoami` | Prints the handle of the instance the calling session belongs to. Exits 1 when the caller is not an indexed session, is not placed in an instance yet, or was started from inside another session. `--json` gives `handle`, `role`, `session_id`, `writer`, `writer_session` and `others`, the role's other instances. A contended caller gets `writer: false` and a line on stderr naming the session that holds the instance. |
 | `boxstep agents --json` | `{"agents": [...], "surface": <name or null>}`: one row per instance, one more for each contended session of it, one per pending session, then one per agent pane the index doesn't know. |
-| `boxstep item-hash <handle> <n> [--version <v>]` | Prints the SHA-256 of item `n`'s headline on that handle's list, as recorded when the number was first used; it stays after the item closes. Exits 1 when the list never held that number. Only version 1 exists today. Anything that checks an answer against an item's text asks this, and doesn't read `cards.json`. |
+| `boxstep item-hash <handle> <n> [--version <v>]` | Prints the SHA-256 of thread `n`'s headline in that instance, as recorded when the number was first used; it stays after the thread closes. `--version` gives a later version's. Exits 1 when the instance never had that number or version. Anything that checks an answer against an item's text asks this, and doesn't read `cards.json`. |
+| `boxstep propose` | A new thread from a JSON item on stdin (the card fields above; `question` or `action` is required). Prints `<handle> #<n>`. `--thread <n>` makes a new version of a thread the operator has not ruled on. |
+| `boxstep context <n>` | Adds the text on stdin to thread `n`. |
+| `boxstep outcome <n>` | Records what was done, from stdin, and closes thread `n` as done. |
+| `boxstep drop <n>` | Withdraws thread `n`; a reason on stdin is kept. |
+| `boxstep blocked <n> --by <ref>` | Thread `n` waits on `ref`: another thread's number, or `<handle>#<m>`. Its card gets `waits_on`. `--clear` ends that. |
+| `boxstep list --json` | `{"handle", "next", "open"}`: the calling instance's open threads as cards, and its next number. |
+| `boxstep show <n>` | Everything about thread `n`: its versions, state, context, ruling, outcome. |
+| `boxstep threads --json` | `{"instances": [{"handle", "role", "next", "threads"}]}`: every thread of every instance. |
 | `boxstep hook <adapter>` | A harness adapter's hook entry, with the hook's input on stdin. Always exits 0; errors go to `hook-errors.log` in the store. Prints one line when it makes a new instance while earlier ones of the role have no live session. |
+
+The thread commands act for the calling session's instance; a session never names itself. A write
+needs the caller to be its instance's writer. What the rules refuse exits 3 with `refused, nothing
+written: <why>` and changes nothing; a malformed call exits 2.
+
+Every event in a log has `at`, `by` (`agent`, `operator`, `import` or `adopt`) and `session`, the
+acting session's id or null. `ThreadBlocked` names what it waits on as `on`.
+
+A thread's `state` is `proposed`, `decided` (ruled; nothing records a ruling yet), `done` or
+`dropped`. Proposed and decided threads are open and on the list. `dropped_by` is `agent`,
+`operator`, `import` (it had closed before its list was imported) or `adopt`.
 
 A row of `agents`:
 
@@ -154,5 +187,5 @@ A row of `agents`:
 | `state` | `live`, `contended` (a running session of an instance another session holds), `orphan` (no live session, items waiting), `idle` (no live session, nothing waiting), `pending` (a forked session not yet placed in an instance; `handle` is null) or `unindexed` |
 | `session_id`, `title` | the instance's writer, else its last session; on a `contended` row, the contended session |
 | `observed` | the status the surface reports for the pane; null without one |
-| `waiting`, `oldest_waiting` | open items on the list kept under `title`, and the oldest one's `created_at`. A stand-in until threads exist: two instances whose sessions share a title show the same list |
+| `waiting`, `oldest_waiting` | the instance's threads that are proposed and not blocked, and the oldest one's `created_at`. For a pane the index doesn't know, those of the instance whose handle is the pane's title |
 | `task`, `surface`, `pane`, `place`, `dir` | from the surface: the pane's title, the surface's name, the pane id, where it is, and its folder |
