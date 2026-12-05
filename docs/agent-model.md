@@ -190,6 +190,10 @@ sessions starting together with one orphan; a resume; a resume after a takeover;
 
 Where the build departs from the architect's brief of 2026-12-05, and why.
 
+- **Answering from the view starts with one key, `a`, not with the option keys** (2026-12-05).
+  The plan had a thread's option keys rule directly, with `g` and `n` on a go item. Those keys
+  are the view's own (b, c, d, g, j, k, l, p, q, r, v, y), so `a` opens answering: `g` or `n`
+  on a go item, a typed line on a decision. The typed line also carries a note or a free answer.
 - **`boxstep hook` takes the adapter's name** (`boxstep hook claude-code`). The brief had no
   argument. `core/` may not name a harness, so the caller does.
 - **A session the index has never seen is indexed at its next SessionStart or prompt,** by the
