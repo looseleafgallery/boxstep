@@ -55,4 +55,4 @@ without a file removes it.
 
 ## Tests
 
-    python3 -m unittest core/test_inbox.py core/test_index.py core/test_threads.py adapters/claude-code/test_herdr_answers_guard.py adapters/claude-code/test_adapter.py adapters/herdr/test_adapter.py test_install.py
+    python3 -m unittest core/test_inbox.py core/test_index.py core/test_threads.py core/test_answers.py adapters/claude-code/test_herdr_answers_guard.py adapters/claude-code/test_adapter.py adapters/herdr/test_adapter.py test_install.py

@@ -32,6 +32,7 @@ import traceback
 HERE = os.path.dirname(os.path.realpath(__file__))
 sys.path.insert(0, HERE)
 import index  # noqa: E402
+import answers  # noqa: E402
 import ingest  # noqa: E402
 import threads  # noqa: E402
 
@@ -305,9 +306,44 @@ def cmd_hook(name):
             elif ev["event"] == "SessionEnded":
                 link(idx, ev["session_id"], mods)
                 index.session_ended(idx, ev["session_id"], ev.get("reason"))
+            elif ev["event"] == "OperatorSaid":
+                told(link(idx, ev["session_id"], mods))
+                observe(idx, ev["session_id"], ev.get("text"))
+                continue
             if ev["event"] != "SessionEnded":
                 told(link(idx, ev["session_id"], mods))
     return 0
+
+
+def observe(idx, sid, text):
+    """Records what the operator's words rule on, for the threads of the session they were typed
+    in: a ruling for `go 3`, `no 3` or `3: ...`, a drop for `drop #3`, nothing for `discuss #3`.
+    Only the instance's writer can have a ruling recorded (I1); nothing else of the text is kept."""
+    session = idx["sessions"].get(sid) or {}
+    handle = session.get("instance")
+    if not handle or not threads.HANDLE.fullmatch(handle):
+        return
+    state = state_of(handle)
+    open_ = {n for n, t in state["threads"].items() if threads.is_open(t)}
+    found = [f for f in answers.answered(text, open_) if f[1] != "discuss"]
+    if not found:
+        return
+    holder = index.writer(idx, handle)
+    if holder != sid:
+        print("boxstep: nothing recorded for %s. This session doesn't hold %s; session %s does." % (
+            ", ".join("#" + n for n, _, _, _ in found), handle, holder))
+        return
+    now, events = index.now_iso(), []
+    for number, verb, said, line in found:
+        if verb == "drop":
+            events.append(threads.drop(state, number, now, "operator", said, sid))
+        else:
+            event = threads.rule(state, number, said if verb == "answer" else verb, line, now, sid)
+            if event:
+                events.append(event)
+    if events:
+        threads.append(handle, events)
+        derive(handle)
 
 
 def told(result):
@@ -348,6 +384,8 @@ def note(text):
 def _settled(idx, ev):
     """True when an event would change nothing, so the lock isn't needed."""
     session = idx["sessions"].get(ev["session_id"])
+    if ev["event"] == "OperatorSaid":
+        return not session or not any(verb != "discuss" for _, verb, _, _ in answers.answered(ev.get("text")))
     if ev["event"] == "SessionEnded":
         return not session or bool(session.get("ended_at"))
     if not session:

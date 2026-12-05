@@ -14,7 +14,7 @@ words, read from that session's record: "go 9, go 10, go 11".
 | I2 | A session is placed in at most one instance, and once placed it never moves. | `core/test_index.py`, `test_i2_…`, `test_a_record_never_moves_…` |
 | I3 | A thread belongs to exactly one instance, and its number is never reused there. | `core/test_threads.py`, `test_i3_…`, `test_an_imported_list_goes_on_under_its_numbers` |
 | I4 | A thread changes state only through a proposal, a ruling, a drop or an outcome. No session event changes it. | `core/test_threads.py`, `test_i4_…` |
-| I5 | A ruling binds to exactly one version of a thread and is used at most once. | in part: `core/test_threads.py`, `test_a_ruled_thread_is_not_revised_…`. Nothing records a ruling yet |
+| I5 | A ruling binds to exactly one version of a thread and is used at most once. | in part: `core/test_threads.py`, `test_a_ruled_thread_is_not_revised_…`, `test_i5_…`. A ruling is recorded once and names its version; nothing uses one yet |
 | I6 | A handle is not given to another instance while its instance has open threads. | `core/test_index.py`, `test_i6_…` |
 
 "Live" in I1 means the instance's one writer (the operator's ruling #12, 2026-12-05, in

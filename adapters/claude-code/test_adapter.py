@@ -35,10 +35,15 @@ class HookEventsTest(unittest.TestCase):
         self.assertEqual((ev["role"], ev["title"]), (None, None))
 
     def test_a_prompt_stands_in_for_a_start_and_carries_the_title_for_a_rename(self):
-        started, renamed = self.events(hook_event_name="UserPromptSubmit", session_title="new", prompt="hi")
+        started, renamed, said = self.events(hook_event_name="UserPromptSubmit", session_title="new", prompt="hi")
         self.assertEqual((started["event"], started["source"]), ("SessionStarted", "prompt"))
         self.assertEqual(renamed, {"event": "SessionRenamed", "session_id": "s1", "title": "new"})
         self.assertNotIn("hi", repr((started, renamed)))
+        self.assertEqual(said, {"event": "OperatorSaid", "session_id": "s1", "text": "hi"})
+
+    def test_a_prompt_with_no_text_says_nothing(self):
+        events = self.events(hook_event_name="UserPromptSubmit", session_title="new")
+        self.assertEqual([e["event"] for e in events], ["SessionStarted", "SessionRenamed"])
 
     def test_session_end_carries_the_reason(self):
         self.assertEqual(self.events(hook_event_name="SessionEnd", reason="clear"),

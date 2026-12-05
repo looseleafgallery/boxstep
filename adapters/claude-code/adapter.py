@@ -40,7 +40,11 @@ def hook_events(payload):
     if kind == "SessionStart":
         return [started]
     # No hook fires at a rename; the next prompt carries the new title.
-    return [started, {"event": "SessionRenamed", "session_id": sid, "title": title}]
+    events = [started, {"event": "SessionRenamed", "session_id": sid, "title": title}]
+    if isinstance(payload.get("prompt"), str):
+        # What the operator typed. boxstep keeps only a line that answers one of the session's items.
+        events.append({"event": "OperatorSaid", "session_id": sid, "text": payload["prompt"]})
+    return events
 
 
 def is_harness(comm):
