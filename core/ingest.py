@@ -46,6 +46,7 @@ name would start at #1 and reuse numbers the operator has seen. --adopt moves th
 old folder keeps only retired.json, which names the new list, so the pane stops showing it, and
 --stdin and --list under the old name are refused and point at the new one.
 """
+import hashlib
 import json
 import os
 import re
@@ -263,6 +264,32 @@ def next_free(cache, cards):
 RETIRED = "retired.json"
 
 
+def item_text_hash(card):
+    """The hash of an item's headline, in the form ledger-check compares a grant's `Said:` in (#28)."""
+    text = str(card.get("question") or card.get("action") or "")
+    text = re.sub(r"\s+", " ", text.strip().strip('"\u201c\u201d').strip()).casefold()
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def read_item_hashes(cache):
+    try:
+        with open(os.path.join(cache, "cards.json")) as f:
+            hashes = json.load(f).get("item_hashes")
+    except (OSError, ValueError, AttributeError):
+        return {}
+    return hashes if isinstance(hashes, dict) else {}
+
+
+def keep_hashes(hashes, cards):
+    """Every item a list has held keeps its hash for good, so an answer by number stays checkable
+    after the item closes and drops out of the list."""
+    out = dict(hashes)
+    for c in cards:
+        if NUMBER.fullmatch(c["id"]):
+            out.setdefault(c["id"], item_text_hash(c))
+    return out
+
+
 def retired_to(cache):
     """The name a retired agent list moved to, or None."""
     try:
@@ -297,8 +324,9 @@ def adopt(new, old):
         return 3
     high_water = max([read_high_water(old_cache), read_high_water(new_cache)]
                      + [int(c["id"]) for c in old_cards + new_cards if NUMBER.fullmatch(c["id"])])
+    hashes = keep_hashes({**read_item_hashes(new_cache), **read_item_hashes(old_cache)}, old_cards)
     write_atomic(new_cache, "cards.json", {
-        "written_at": now_iso(), "writer": AGENT_PREFIX + new, "high_water": high_water,
+        "written_at": now_iso(), "writer": AGENT_PREFIX + new, "high_water": high_water, "item_hashes": hashes,
         "session_id": os.environ.get("CLAUDE_CODE_SESSION_ID") or None,
         "adopted_from": old, "cards": old_cards})
     write_atomic(old_cache, RETIRED, {"adopted_by": new, "at": now_iso(), "high_water": high_water})
@@ -403,6 +431,7 @@ def main(argv):
             print("refused, nothing written: %s" % e, file=sys.stderr)
             return 3
         doc["session_id"] = os.environ.get("CLAUDE_CODE_SESSION_ID") or None
+        doc["item_hashes"] = keep_hashes(read_item_hashes(cache), current)
     cards = merge(previous or [], current, now)
     seen = None if previous is None else {c["id"] for c in previous}
     doc["cards"] = cards

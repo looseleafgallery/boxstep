@@ -1,6 +1,6 @@
 # boxstep handoff
 
-Updated 2026-12-04T23:00Z.
+Updated 2026-12-04T23:36Z.
 
 ## State
 
@@ -21,6 +21,8 @@ Carried over as they were, on purpose: this move changes no behaviour. Each is a
 
 - `adapters/herdr/pick/pick.sh` reads `cards.json` itself to count open items. It becomes a call to
   the command line once that has a count command.
+- A tool outside this repo reads `item_hashes` out of `cards.json` itself. It becomes a call to the
+  command line once that can return an item's hash.
 - `core/` reaches herdr and Claude Code directly: `ingest.py` sends a herdr notification and reads
   `CLAUDE_CODE_SESSION_ID`; `inbox.py` runs `herdr pane list`, `agent focus` and `agent prompt`,
   and reads Claude Code transcripts for session names.
