@@ -402,6 +402,39 @@ class AgentLists(unittest.TestCase):
         self.assertEqual(len(inbox.for_agent(cards, None)), 4)
         self.assertEqual(inbox.for_agent(None, "dotfiles"), [])
 
+    def test_an_agents_pane_comes_from_the_index_which_knows_sessions_the_surface_reports_none_for(self):
+        doc = {"surface": "herdr", "agents": [
+            {"handle": "dev", "state": "live", "pane": "p1", "title": "dev"},             # held, shown in p1
+            {"handle": "dev", "state": "contended", "pane": "p2", "title": "dev"},        # not the holder
+            {"handle": "ops", "state": "live", "pane": None, "title": "ops"},             # shown nowhere
+            {"handle": "qa", "state": "idle", "pane": None},
+            {"handle": None, "state": "unindexed", "pane": "p3", "title": "scratch"},
+            {"handle": None, "state": "unindexed", "pane": "p4", "title": "dev"},         # a title never beats a handle
+        ]}
+        self.assertEqual(inbox.index_panes(doc), {"dev": "p1", "scratch": "p3"})
+        self.assertEqual(inbox.index_panes({}), {})
+
+    def test_session_panes_asks_boxstep_and_falls_back_to_transcripts_when_it_cannot(self):
+        orig_run, orig_old = inbox.subprocess.run, inbox.transcript_panes
+        asked = []
+
+        def run(cmd, **kw):
+            asked.append(cmd[1:])
+            return subprocess.CompletedProcess(cmd, 0, json.dumps(answer), "")
+        try:
+            inbox.subprocess.run = run
+            inbox.transcript_panes = lambda herdr: {"old": "p9"}
+            answer = {"surface": "herdr", "agents": [{"handle": "dev", "state": "live", "pane": "p1"}]}
+            self.assertEqual(inbox.session_panes("herdr"), {"dev": "p1"})
+            self.assertEqual(asked[0][1:], ["agents", "--json"])
+            self.assertTrue(asked[0][0].endswith("boxstep.py"))
+            answer = {"surface": None, "agents": []}  # no surface answered: the index can't place anyone
+            self.assertEqual(inbox.session_panes("herdr"), {"old": "p9"})
+            inbox.subprocess.run = lambda cmd, **kw: subprocess.CompletedProcess(cmd, 1, "", "boom")
+            self.assertEqual(inbox.session_panes("herdr"), {"old": "p9"})
+        finally:
+            inbox.subprocess.run, inbox.transcript_panes = orig_run, orig_old
+
     def test_focused_agent_and_live_agents(self):
         orig_run, orig_panes = inbox.subprocess.run, inbox.session_panes
         panes = {"result": {"panes": [{"pane_id": "p1", "focused": False}, {"pane_id": "p2", "focused": True}]}}

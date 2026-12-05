@@ -1,9 +1,13 @@
 # Inbox handoff
 
-Updated 2026-12-05T07:26Z.
+Updated 2026-12-05T07:53Z.
 
 ## State
 
+- The old pane (`core/inbox.py`) finds an agent's pane through `boxstep agents --json`
+  (`session_panes`, `index_panes`), so focus, `d` and `c` reach a session whose pane the
+  surface reports no session for. It falls back to transcript titles when boxstep or the
+  surface can't be asked.
 - `index.reconcile` judges a session by its process (`alive`, from the harness adapter's
   `running`) and takes placement from what the surface reports (`reported`, from the surface
   adapter's `pane_sessions`). `reconcile` in `core/boxstep.py` wires the two. Where herdr
