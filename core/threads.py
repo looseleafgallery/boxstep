@@ -101,7 +101,7 @@ def append(handle, events, state_dir=None):
     _repair(os.path.join(path, "events.jsonl"), state_dir)
     with open(os.path.join(path, "events.jsonl"), "a") as f:
         for event in events:
-            f.write(json.dumps(event, sort_keys=True) + "\n")
+            f.write(json.dumps(event) + "\n")  # key order is kept: a card reads back as it was sent
         f.flush()
         os.fsync(f.fileno())
 
