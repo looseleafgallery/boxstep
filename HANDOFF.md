@@ -1,6 +1,6 @@
 # boxstep handoff
 
-Updated 2026-12-05T22:46Z.
+Updated 2026-12-05T22:53Z.
 
 ## State
 
@@ -29,10 +29,13 @@ Updated 2026-12-05T22:46Z.
   - The view, step 3 (2026-12-05T07:44Z): `boxstep ui` shows `:agents` (enter goes to a pane, `l` shows its
     recent screen) and `:threads` (what waits on the operator, ranked; a thread opens with its
     context; `y` copies the answer to type; `p` asks its agent for a printout, `c` to explain
-    again, `d` drops it, each sent to the agent's session). herdr plugin `signal426.ui` opens either.
+    again, `d` drops it, each sent to the agent's session). herdr plugin `boxstep.ui` opens either.
     Not live until `install.sh` is re-run, and it has no key yet.
   - Terminals in the view (2026-12-05T20:37Z): `:terminals` lists the surface's panes with no agent, and `n`
     there opens a new terminal in a place of its own. Detail: `core/HANDOFF.md`.
+  - 2026-12-05T22:53Z: the view's herdr plugin is `boxstep.ui`, not `signal426.ui`. herdr reads the
+    id from the manifest, so a pull renames it with no install step; a key bound to the old id
+    opens nothing until it names the new one.
   - Starting an agent from the view (2026-12-05T22:46Z): `n` in `:agents` lists the harness's roles, then
     asks for a folder on a line that begins as home, and starts a session there in a place of
     its own. Detail: `core/HANDOFF.md`.
