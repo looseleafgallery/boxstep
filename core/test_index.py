@@ -151,26 +151,32 @@ class LifecycleTest(unittest.TestCase):
         self.assertEqual(index.require_writer(self.idx, "f"), "dev.2")
         self.assertFalse(index.unplaced(self.idx, "f"))
 
-    def test_a_copy_beside_its_running_original_leaves_the_original_the_writer(self):
+    def test_a_copy_beside_its_running_original_is_a_new_instance_and_its_writer(self):
         start(self.idx, "a")
-        index.session_ended(self.idx, "a", "other")
         start(self.idx, "f", source="fork")
-        start(self.idx, "a", source="resume")
-        index.session_linked(self.idx, "f", {"via": "fork", "session_id": "a", "moved": False})
-        self.assertIsNone(self.idx["sessions"]["a"]["ended_at"])
-        self.assertEqual(index.live_sessions(self.idx, "dev"), ["a", "f"])
-        with self.assertRaises(index.Contended):
-            index.require_writer(self.idx, "f")
-        index.session_ended(self.idx, "a", "other")
-        self.assertEqual(index.require_writer(self.idx, "f"), "dev")
+        before = dict(self.idx["sessions"]["a"])
+        res = index.session_linked(self.idx, "f", {"via": "fork", "session_id": "a", "moved": False})
+        self.assertEqual((res["handle"], res["created"]), ("dev.2", True))
+        self.assertEqual(self.idx["sessions"]["a"], before)
+        self.assertEqual(index.require_writer(self.idx, "f"), "dev.2")
+        self.assertEqual(index.require_writer(self.idx, "a"), "dev")
+        self.assertEqual(self.idx["instances"]["dev.2"]["role"], "dev")
 
-    def test_a_copy_of_a_session_that_is_not_running_is_its_instances_writer(self):
+    def test_a_copy_of_an_ended_session_is_a_new_instance_not_an_idle_one(self):
         start(self.idx, "a")
         index.session_ended(self.idx, "a", "other")
         start(self.idx, "f", source="fork")
-        index.session_linked(self.idx, "f", {"via": "fork", "session_id": "a"})
-        self.assertEqual(index.require_writer(self.idx, "f"), "dev")
+        res = index.session_linked(self.idx, "f", {"via": "fork", "session_id": "a"})
+        self.assertEqual((res["handle"], res["created"]), ("dev.2", True))
+        self.assertIsNone(index.writer(self.idx, "dev"))
         self.assertEqual(self.idx["sessions"]["a"]["end_reason"], "other")
+
+    def test_a_move_of_a_session_that_already_ended_keeps_its_instance(self):
+        start(self.idx, "a")
+        index.session_ended(self.idx, "a", "other")
+        start(self.idx, "f", source="fork")
+        res = index.session_linked(self.idx, "f", {"via": "fork", "session_id": "a", "moved": True})
+        self.assertEqual((res["handle"], res["created"]), ("dev", False))
 
     def test_a_fork_of_a_session_the_index_never_saw_follows_the_fresh_start_rule(self):
         start(self.idx, "f", source="fork")
@@ -496,26 +502,26 @@ def panes(env):
         idx = self.index()
         self.assertEqual((idx["sessions"]["a"]["end_reason"], index.writer(idx, "dev")), ("forked", "f"))
 
-    def test_a_copy_made_while_its_original_runs_is_contended(self):
+    def test_a_copy_made_while_its_original_runs_is_a_new_instance(self):
         self.hook(hook_event_name="SessionStart", session_id="a", source="startup", agent_type="dev",
                   transcript_path=self.transcript("a"))
         path = self.transcript("f", {"type": "derived-from", "sessionId": "f", "sessions": [{"id": "a", "via": "fork"}]})
         self.hook(hook_event_name="SessionStart", session_id="f", source="fork", agent_type="dev", transcript_path=path)
         res = self.boxstep("whoami", "--json", CLAUDE_CODE_SESSION_ID="f")
-        self.assertEqual(json.loads(res.stdout)["writer_session"], "a")
-        self.assertIn("held by session a", res.stderr)
-        self.assertIsNone(self.index()["sessions"]["a"]["ended_at"])
+        self.assertEqual((json.loads(res.stdout)["handle"], json.loads(res.stdout)["writer"], res.stderr), ("dev.2", True, ""))
+        idx = self.index()
+        self.assertEqual((index.writer(idx, "dev"), idx["sessions"]["a"]["ended_at"]), ("a", None))
 
     def test_a_pending_session_is_placed_by_its_next_prompt_or_its_end(self):
         self.hook(hook_event_name="SessionStart", session_id="a", source="startup", agent_type="dev")
-        for sid, event in (("f", "UserPromptSubmit"), ("g", "SessionEnd")):
+        for sid, event, home in (("f", "UserPromptSubmit", "dev.2"), ("g", "SessionEnd", "dev.3")):
             path = os.path.join(self.tmp.name, sid + ".jsonl")
             self.hook(hook_event_name="SessionStart", session_id=sid, source="fork", agent_type="dev", transcript_path=path)
             self.hook(hook_event_name="UserPromptSubmit", session_id=sid, agent_type="dev", transcript_path=path)
             self.assertIsNone(self.index()["sessions"][sid]["instance"])
             self.transcript(sid, {"type": "derived-from", "sessionId": sid, "sessions": [{"id": "a", "via": "fork"}]})
             self.hook(hook_event_name=event, session_id=sid, agent_type="dev", transcript_path=path, reason="other")
-            self.assertEqual(self.index()["sessions"][sid]["instance"], "dev")
+            self.assertEqual(self.index()["sessions"][sid]["instance"], home)
 
     def test_a_session_taken_for_a_child_and_shown_to_be_a_move_is_placed_and_noted(self):
         # A stand-in harness process named `claude` runs the new session's hook beneath it.

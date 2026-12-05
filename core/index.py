@@ -255,12 +255,15 @@ def session_linked(idx, sid, link, now=None):
         return None
     guess = session.get("child_of")
     session["linked"] = True
-    if parent and parent.get("instance"):
+    if parent and parent.get("instance") and via == "fork" and not link.get("moved"):
+        # A copy is a new instance of its original's role: always a new handle, never an idle one.
+        handle = next_handle(idx, idx["instances"][parent["instance"]]["role"])
+        idx["instances"][handle] = {"role": idx["instances"][parent["instance"]]["role"], "created_at": now}
+        _placed(idx, sid, handle)
+        result = {"handle": handle, "session_id": sid, "created": True, "earlier": []}
+    elif parent and parent.get("instance"):
         if via == "fork" and not parent.get("ended_at"):
-            if link.get("moved"):
-                _end(parent, "forked", now)
-            else:
-                _live(idx, session)  # a copy beside its running original waits behind it
+            _end(parent, "forked", now)
         _placed(idx, sid, parent["instance"])
         result = {"handle": parent["instance"], "session_id": sid, "created": False, "earlier": []}
     else:

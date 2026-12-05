@@ -1,6 +1,6 @@
 # Agent model
 
-Written 2026-12-01T23:09Z, updated 2026-12-05T05:44Z. The index of instances and sessions is
+Written 2026-12-01T23:09Z, updated 2026-12-05T05:50Z. The index of instances and sessions is
 built ("What is built"); threads and rulings are not. Lists are still keyed by session name; see
 "What this replaces".
 
@@ -49,6 +49,13 @@ architect relayed them; the answers were read from that session's record.
   it to the background), is the new session the same instance?"
   Answer (05:26:43Z): "14: same". Linked by `derived-from` in the new transcript, never by pane
   alone. The old session ends with reason `forked`.
+- **#16.** Question: "is an explicit fork (claude --resume X --fork-session) the same instance as
+  X, or a new instance of the role?"
+  Answer (05:49:23Z): "16: new". A copy is a new instance of its original's role, always with a
+  new handle. A move stays the same instance, as #14 ruled.
+- **#17.** Question: "reword I2 to 'a session is placed in at most one instance, and once placed
+  it never moves'?"
+  Answer (05:49:23Z): "go 17".
 
 ## The model
 
@@ -75,12 +82,12 @@ boxstep knows a role only as a name. It holds no list of roles and no rule about
 - After `/clear`, the new session joins the instance of the session that ended with reason `clear`
   in the same process. With no process to match on, the fresh-start rule applies.
 - A forked session is pending, in no instance, until its own record names the session it came
-  from. Then it joins that session's instance. It is placed by its first `boxstep` command, else
-  its next prompt or its end.
+  from. It is placed by its first `boxstep` command, else its next prompt or its end.
   - A move: the earlier session's record says it went on as the new one. The earlier session ends
-    with reason `forked` and the new one is the writer.
-  - A copy: the earlier session's record says nothing. The earlier session is left alone; while
-    it runs, the copy is contended behind it.
+    with reason `forked` and the new one joins its instance as the writer.
+  - A copy: the earlier session's record says nothing. The copy is a new instance of the earlier
+    session's role, with a new handle even when another instance of the role is idle, and the
+    earlier session is left alone, running or not.
 - A session started under a live session's process is that session's child and is never placed.
   Only Claude Code processes count as ancestors.
 - What is guessed at a session's start gives way to its own record whenever that appears: a session
@@ -154,9 +161,8 @@ Where the build departs from the architect's brief of 2026-12-05, and why.
 - **A move and a copy are told apart by the earlier session's transcript:** `continued-in` naming
   the new session means a move. This rests on one of each: one session Claude Code moved to the
   background, and one `--resume <id> --fork-session`, which left no such record.
-- **An explicit copy joins its original's instance** until the operator rules whether it should be
-  a new one (asked 2026-12-05). Beside a running original it is contended, as a resumed session
-  is; it does not end the original.
+- **An explicit copy first joined its original's instance,** contended beside a running original,
+  while #16 was open. Since "16: new" it is a new instance.
 - **A background move was not reproduced.** If it starts with source `startup` instead of `fork`,
   it is first taken for a child of the session it replaces, then placed as a move when its record appears.
   `hook-errors.log` will say so, with the source.
