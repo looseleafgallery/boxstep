@@ -959,6 +959,7 @@ class Program(unittest.TestCase):
 case "$1 $2" in
 "workspace create") echo "$@" >> "$(dirname "$0")/args"; echo '{"result": {"root_pane": {"pane_id": "w7:p1"}}}' ;;
 "agent start") echo "$@" >> "$(dirname "$0")/args"; echo '{"error":{"code":"agent_not_ready"}}'; exit 1 ;;
+"agent focus") echo "$@" >> "$(dirname "$0")/args" ;;
 esac
 """)
         os.chmod(herdr, 0o755)
@@ -969,8 +970,9 @@ esac
         self.assertIn("start an agent in which role?", out)
         with open(os.path.join(home, "args")) as f:
             self.assertEqual(f.read().splitlines(), [
-                "workspace create --cwd %s --label dev --focus" % home,
-                "agent start dev --kind claude --pane w7:p1 --timeout 20000 -- --agent dev --name dev"])
+                "workspace create --cwd %s --label dev --no-focus" % home,
+                "agent start dev --kind claude --pane w7:p1 --timeout 20000 -- --agent dev --name dev",
+                "agent focus w7:p1"])
 
     def test_d_and_y_take_an_instance_with_no_session_off_the_list_and_it_stays_off(self):
         tmp = tempfile.TemporaryDirectory()
