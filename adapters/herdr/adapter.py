@@ -188,6 +188,22 @@ def terminal_ids(env):
         return None
 
 
+def here(env, pane=None):
+    """Where the operator is: `pane` when the caller knows it, else the pane herdr has focused.
+    Returns {"pane", "id"}, or None when herdr can't be asked or has no such pane."""
+    binary = _binary(env)
+    if not binary:
+        return None
+    try:
+        panes = _call(binary, "pane", "list")["panes"]
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError):
+        return None
+    for p in panes:
+        if p.get("pane_id") == pane if pane else p.get("focused"):
+            return {"pane": p["pane_id"], "id": p.get("terminal_id") or None}
+    return None
+
+
 def open_terminal_beside(env, pane=None):
     """A new terminal for work beside the agent in `pane`: a tab of its own in that pane's
     workspace, started in its folder. With no pane, a workspace of its own. Returns

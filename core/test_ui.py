@@ -487,6 +487,13 @@ class StartOnTheFilter(unittest.TestCase):
         self.assertEqual((state.entry, state.filter), (None, "de"))
         self.assertEqual(keys(state, "ENTER")[0], "focus")
 
+    def test_what_the_view_opened_with_is_said_on_the_filter_line_until_the_first_key(self):
+        state = self.opened()
+        state.message = "this pane belongs to no agent; pick one"
+        self.assertEqual(ui.screen(state, NOW, 120, 10)[-1][0], "/     this pane belongs to no agent; pick one")
+        keys(state, "d")
+        self.assertIn("type to filter", ui.screen(state, NOW, 120, 10)[-1][0])
+
     def test_enter_with_nothing_shown_goes_nowhere_and_leaves_the_keys(self):
         state = self.opened()
         self.assertIsNone(keys(state, "z", "z", "ENTER"))
@@ -1255,6 +1262,71 @@ esac
         self.assertIn("  /z", out)             # the title shows the filter as it is typed
         self.assertIn("enter go to it", out)
         self.assertIn("n new agent", out)       # after esc, the usual keys on the bottom line
+
+    def here(self, focused, link=None, **more):
+        """`ui --kind agents --here` with a stand-in herdr: an agent `dev` in w1:p1, a terminal
+        in w9:p1, and `focused` the pane herdr says the operator is in."""
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        home = os.path.realpath(tmp.name)
+        herdr = os.path.join(home, "herdr")
+        panes = [{"pane_id": "w1:p1", "tab_id": "w1:t1", "workspace_id": "w1", "agent": "claude", "terminal_id": "term_1",
+                  "agent_session": {"value": "a"}, "focused": focused == "w1:p1"},
+                 {"pane_id": "w9:p1", "tab_id": "w9:t1", "workspace_id": "w9", "agent": None, "terminal_id": "term_9",
+                  "cwd": "/code/app", "focused": focused == "w9:p1"}]
+        with open(herdr, "w") as f:
+            f.write("""#!/bin/sh
+case "$1 $2" in
+"agent list") echo '{"result": {"agents": [{"pane_id": "w1:p1", "tab_id": "w1:t1", "workspace_id": "w1", "agent_session": {"value": "a"}, "agent_status": "idle"}]}}' ;;
+"workspace list") echo '{"result": {"workspaces": [{"workspace_id": "w1", "label": "dev"}, {"workspace_id": "w9", "label": "mine"}]}}' ;;
+"tab list") echo '{"result": {"tabs": []}}' ;;
+"pane list") cat <<'JSON'
+%s
+JSON
+;;
+esac
+""" % json.dumps({"result": {"panes": panes}}))
+        os.chmod(herdr, 0o755)
+        env = dict({"HOME": home, "PATH": "/usr/bin:/bin", "TERM": "xterm-256color", "HERDR_BIN_PATH": herdr,
+                    "XDG_STATE_HOME": os.path.join(home, "state"), "XDG_CACHE_HOME": os.path.join(home, "cache")}, **more)
+        subprocess.run([sys.executable, os.path.join(HERE, "boxstep.py"), "hook", "claude-code"], text=True, capture_output=True,
+                       env=env, check=True, input=json.dumps(
+                           {"hook_event_name": "SessionStart", "session_id": "a", "source": "startup", "agent_type": "dev"}))
+        if link:
+            import index
+            with index.changing(os.path.join(home, "state", "boxstep")) as idx:
+                index.terminal_linked(idx, "herdr", link, "dev")
+        return env
+
+    def test_here_opens_the_view_of_the_agent_whose_pane_is_focused(self):
+        code, out = self.run_ui("--kind", "agents", "--here", send=b"q", env=self.here("w1:p1"), shown=b"its threads")
+        self.assertEqual(code, 0)
+        self.assertIn(":agents  dev", out)
+        self.assertIn("terminals linked to it", out)
+
+    def test_here_in_a_terminal_linked_to_an_agent_opens_that_agents_view(self):
+        code, out = self.run_ui("--kind", "agents", "--here", send=b"q", env=self.here("w9:p1", link="term_9"), shown=b"its threads")
+        self.assertEqual(code, 0)
+        self.assertIn(":agents  dev", out)
+        self.assertIn("app", out)  # the terminal he is in, under the terminals linked to it
+
+    def test_here_takes_the_pane_named_by_whoever_opened_the_view_over_the_focused_one(self):
+        env = self.here("w9:p1", BOXSTEP_HERE="w1:p1")  # focus says his own terminal; the key said dev's pane
+        code, out = self.run_ui("--kind", "agents", "--here", send=b"q", env=env, shown=b"its threads")
+        self.assertEqual(code, 0)
+        self.assertIn(":agents  dev", out)
+
+    def test_here_in_a_terminal_of_his_own_opens_the_list_on_its_filter_and_says_so(self):
+        code, out = self.run_ui("--kind", "agents", "--here", send=b"\x1bq", env=self.here("w9:p1"), shown=b"pick one")
+        self.assertEqual(code, 0)
+        self.assertIn("this pane belongs to no agent; pick one", out)
+        self.assertIn(":agents  1", out)
+        self.assertNotIn("its threads", out)
+
+    def test_here_goes_with_the_agents_kind_only(self):
+        out = subprocess.run([sys.executable, os.path.join(HERE, "boxstep.py"), "ui", "--kind", "threads", "--here"],
+                             capture_output=True, text=True)
+        self.assertEqual((out.returncode, out.stderr.strip()), (2, "boxstep: --here opens an agent's view, so it goes with --kind agents"))
 
     def test_d_and_y_take_an_instance_with_no_session_off_the_list_and_it_stays_off(self):
         tmp = tempfile.TemporaryDirectory()

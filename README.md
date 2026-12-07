@@ -26,7 +26,8 @@ letters, enter goes to the agent. Esc gives the other keys.
 
 **One agent's work in one place.** `l` or right-arrow opens an agent's own view: its panes, the
 terminals you linked to it, and its threads. `n` there opens a terminal beside the agent, already
-linked. Left-arrow goes back.
+linked. Left-arrow goes back. A key of its own can open the view of the agent you are with: run
+from an agent's pane, or from a terminal linked to one, `boxstep ui --here` starts there.
 
 **Look before you go.** In that view, `l` again shows what a pane last showed, without leaving.
 

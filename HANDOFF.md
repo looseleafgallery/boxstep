@@ -1,9 +1,12 @@
 # boxstep handoff
 
-Updated 2026-12-07T19:34Z.
+Updated 2026-12-07T19:49Z.
 
 ## State
 
+- **A view of the agent you are with** (2026-12-07T19:49Z): `boxstep ui --kind agents --here`, and
+  the plugin pane `agent`, open the view of the agent whose pane, or linked terminal, you are
+  in. Detail: `core/HANDOFF.md`.
 - **The agents list opens on its filter** (2026-12-07T19:34Z): from its key, type to narrow the
   list and press enter to go; esc gives the other keys. `boxstep ui --filter`. Detail:
   `core/HANDOFF.md`.
