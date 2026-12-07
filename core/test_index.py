@@ -81,6 +81,38 @@ class LifecycleTest(unittest.TestCase):
         index.session_ended(self.idx, "a", "other")
         self.assertEqual(start(self.idx, "b", role="qa")["handle"], "qa")
 
+    def test_a_renamed_role_keeps_its_instances_and_a_new_session_continues_the_one_with_threads(self):
+        start(self.idx, "a", role="old")
+        index.session_ended(self.idx, "a", "other")
+        start(self.idx, "b", role="new")
+        index.session_ended(self.idx, "b", "other")
+        self.with_threads("old")
+        self.assertEqual(start(self.idx, "c", role="new")["handle"], "new")
+        index.session_ended(self.idx, "c", "other")
+        self.assertEqual(index.role_renamed(self.idx, "old", "new"), ["old"])
+        self.assertEqual(self.idx["instances"]["old"]["role"], "new")
+        self.assertEqual(self.instance_of("a"), "old")
+        res = start(self.idx, "d", role="new")
+        self.assertEqual((res["handle"], res["created"]), ("old", False))
+        self.assertEqual(start(self.idx, "e", role="old")["handle"], "old.2")
+
+    def test_renaming_a_role_moves_every_instance_of_it_and_no_other(self):
+        for sid, role in (("a", "old"), ("b", "old"), ("c", "qa")):
+            start(self.idx, sid, role=role)
+        self.assertEqual(index.role_renamed(self.idx, "old", "new"), ["old", "old.2"])
+        self.assertEqual({h: i["role"] for h, i in self.idx["instances"].items()},
+                         {"old": "new", "old.2": "new", "qa": "qa"})
+        self.assertEqual([self.instance_of(s) for s in "abc"], ["old", "old.2", "qa"])
+
+    def test_renaming_a_role_with_no_instance_or_to_itself_changes_nothing(self):
+        start(self.idx, "a")
+        before = json.dumps(self.idx, sort_keys=True)
+        with self.assertRaises(LookupError):
+            index.role_renamed(self.idx, "nope", "new")
+        with self.assertRaises(ValueError):
+            index.role_renamed(self.idx, "dev", "dev")
+        self.assertEqual(json.dumps(self.idx, sort_keys=True), before)
+
     def test_a_session_with_no_role_is_not_indexed(self):
         self.assertIsNone(start(self.idx, "a", role=None))
         self.assertEqual(self.idx, index.empty())
@@ -455,6 +487,38 @@ class CommandTest(unittest.TestCase):
         self.assertEqual(self.boxstep("whoami", CLAUDE_CODE_SESSION_ID="nope").returncode, 1)
         res = self.boxstep("whoami")
         self.assertEqual((res.returncode, res.stdout), (1, ""))
+
+    def test_role_moves_an_instance_and_its_threads_to_the_new_role(self):
+        self.hook(hook_event_name="SessionStart", session_id="a", source="startup", agent_type="old")
+        res = self.boxstep("propose", stdin=json.dumps({"question": "keep it?"}), CLAUDE_CODE_SESSION_ID="a")
+        self.assertEqual((res.returncode, res.stdout), (0, "old #1\n"))
+        hashed = self.boxstep("item-hash", "old", "1").stdout
+        self.hook(hook_event_name="SessionEnd", session_id="a", reason="other")
+        self.hook(hook_event_name="SessionStart", session_id="b", source="startup", agent_type="new")
+        self.hook(hook_event_name="SessionEnd", session_id="b", reason="other")
+        res = self.boxstep("role", "old", "new")
+        self.assertEqual((res.returncode, res.stdout), (0, "role old is now new: old\n"))
+        self.hook(hook_event_name="SessionStart", session_id="c", source="startup", agent_type="new")
+        doc = json.loads(self.boxstep("list", "--json", CLAUDE_CODE_SESSION_ID="c").stdout)
+        self.assertEqual((doc["handle"], doc["next"], [c["id"] for c in doc["open"]]), ("old", 2, ["1"]))
+        self.assertEqual(self.boxstep("item-hash", "old", "1").stdout, hashed)
+        who = json.loads(self.boxstep("whoami", "--json", CLAUDE_CODE_SESSION_ID="c").stdout)
+        self.assertEqual((who["handle"], who["role"], who["others"]), ("old", "new", ["new"]))
+
+    def test_role_is_refused_from_a_session_and_changes_nothing(self):
+        self.hook(hook_event_name="SessionStart", session_id="a", source="startup", agent_type="old")
+        for sid in ("a", "not-indexed"):
+            res = self.boxstep("role", "old", "new", CLAUDE_CODE_SESSION_ID=sid)
+            self.assertEqual(res.returncode, 3)
+            self.assertIn("refused, nothing written", res.stderr)
+        self.assertEqual(self.index()["instances"]["old"]["role"], "old")
+
+    def test_role_fails_for_a_role_with_no_instance_and_for_a_malformed_call(self):
+        self.hook(hook_event_name="SessionStart", session_id="a", source="startup", agent_type="dev")
+        self.assertEqual(self.boxstep("role", "nope", "new").returncode, 1)
+        for args in (("dev", "dev"), ("dev", "Not A Role"), ("dev",)):
+            self.assertEqual(self.boxstep("role", *args).returncode, 2, args)
+        self.assertEqual(self.index()["instances"]["dev"]["role"], "dev")
 
     def test_a_running_session_is_indexed_at_its_first_prompt_and_renamed_at_the_next(self):
         self.hook(hook_event_name="UserPromptSubmit", session_id="a", session_title="dev")

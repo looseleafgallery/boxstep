@@ -39,6 +39,11 @@ When several instances of a role have no session, a new session continues the on
 questions. If none has any, it continues the lowest handle. If two or more have, it starts a new
 instance and is told which exist, since boxstep can't know which you meant.
 
+When you rename a role where you define your agents, tell boxstep too, from a terminal:
+`boxstep role <old> <new>`. The role's instances keep their handles and their questions, and a
+session started in the new role continues them. Without it, the new name is a new role with a
+new, empty instance, and the old one's questions stay behind.
+
 Two kinds of session are never tracked: one with no role, and one started from inside another
 session, such as a subagent.
 
