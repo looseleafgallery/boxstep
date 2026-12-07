@@ -294,6 +294,20 @@ def session_renamed(idx, sid, title):
         session["title"] = title
 
 
+def role_renamed(idx, old, new):
+    """RoleRenamed: the operator gave a role a new name. Every instance of `old` becomes an instance
+    of `new`, so a session started in the new role continues their work. Returns their handles.
+    INVARIANT: I2, I3, I6. Only the role changes: handles, sessions and threads stay as they are."""
+    if old == new:
+        raise ValueError("the new role is the same as the old one")
+    moved = sorted((h for h, i in idx["instances"].items() if i["role"] == old), key=lambda h: (len(h), h))
+    if not moved:
+        raise LookupError("no instance has the role %s" % old)
+    for handle in moved:
+        idx["instances"][handle]["role"] = new
+    return moved
+
+
 def session_ended(idx, sid, reason, now=None):
     """SessionEnded, from the harness or, for a session that left no event, from the surface."""
     session = idx["sessions"].get(sid)

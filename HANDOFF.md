@@ -1,8 +1,13 @@
 # boxstep handoff
 
-Updated 2026-12-05T23:18Z.
+Updated 2026-12-07T14:45Z.
 
 ## State
+
+- **A role can be renamed** (2026-12-07T14:45Z): `boxstep role <old> <new>`, from a terminal. An
+  agent role was renamed where it is defined, and its instance, with open threads, stayed under
+  the old role, so a session started in the new role got a new, empty instance. Detail:
+  `core/HANDOFF.md`.
 
 - The inbox was moved here, with no change in behaviour, from two other repos of the operator's:
   the app, its tests and the answers guard from one, the picker and the jump script from the other.

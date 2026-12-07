@@ -4,6 +4,7 @@
 Usage:
   boxstep whoami [--json]     the instance the calling session belongs to
   boxstep agents --json       every instance and every agent pane, one row each
+  boxstep role OLD NEW        every instance of role OLD becomes one of role NEW; from a terminal only
   boxstep ui [--kind KIND]    the full-screen view of a kind: agents, or the threads that wait on the operator
   boxstep hook ADAPTER        a harness adapter's hook entry: its hook input on stdin
   boxstep item-hash HANDLE N [--version V]
@@ -503,6 +504,25 @@ def cmd_whoami(as_json):
     return 0
 
 
+def cmd_role(old, new):
+    """The operator's, from a terminal: a session can't move another role's work into its own."""
+    if not threads.HANDLE.fullmatch(old) or not threads.HANDLE.fullmatch(new) or old == new:
+        print("boxstep: role takes the role's old name and a different new one", file=sys.stderr)
+        return 2
+    sid, _ = first(adapters(), "caller_session", os.environ)
+    if sid:
+        return refused("a role is renamed from a terminal, not from a session")
+    with index.changing() as idx:
+        import_lists(idx)
+        try:
+            moved = index.role_renamed(idx, old, new)
+        except LookupError as e:
+            print("boxstep: %s" % e, file=sys.stderr)
+            return 1
+    print("role %s is now %s: %s" % (old, new, ", ".join(moved)))
+    return 0
+
+
 def cmd_agents():
     print(json.dumps(agent_rows(adapters()), indent=1))
     return 0
@@ -953,6 +973,8 @@ def main(argv):
         return cmd_whoami("--json" in argv)
     if argv == ["agents", "--json"]:
         return cmd_agents()
+    if argv[:1] == ["role"] and len(argv) == 3:
+        return cmd_role(argv[1], argv[2])
     if argv[:1] == ["ui"]:
         rest = [a for a in argv[1:] if a != "--paint-once"]
         if rest == [] or (len(rest) == 2 and rest[0] == "--kind"):

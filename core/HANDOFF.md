@@ -1,8 +1,22 @@
 # Inbox handoff
 
-Updated 2026-12-05T23:24Z.
+Updated 2026-12-07T14:45Z.
 
 ## State
+
+- `boxstep role <old> <new>` (2026-12-07T14:45Z): `index.role_renamed` gives every instance of
+  role `old` the role `new`; `cmd_role` in `core/boxstep.py` runs it under the index lock. Only
+  the instance's `role` in `index.json` changes. The handle stays, so the thread log, numbers,
+  hashes and `agent-<handle>/cards.json` are untouched, and the fresh-start rule then continues
+  the instance for a session of the new role.
+  - Refused from any session (a caller the harness adapter names), indexed or not: a session
+    could otherwise take another role's open threads. `--adopt` could not do this job: it
+    moves threads to another handle and refuses a number the new handle has used.
+  - Not changed: a session's own `role` in the index, which is what it was started as. A session
+    of the old role that is still pending is placed by the old name.
+  - Not handled: the old and the new role both having an instance with open threads. The
+    fresh-start rule then starts a new instance and names the two, as for any role.
+  - Not run against a real store, only in tests.
 
 - The view's herdr plugin opens as a popup the size of the window, not a zoomed pane
   (2026-12-05T23:24Z). A zoomed plugin pane is a pane, so after going to a pane from the view
