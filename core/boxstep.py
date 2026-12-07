@@ -5,9 +5,10 @@ Usage:
   boxstep whoami [--json]     the instance the calling session belongs to
   boxstep agents --json       every instance and every agent pane, one row each
   boxstep role OLD NEW        every instance of role OLD becomes one of role NEW; from a terminal only
-  boxstep ui [--kind KIND] [--filter]
+  boxstep ui [--kind KIND] [--filter] [--here]
                               the full-screen view of a kind: agents, or the threads that wait on the operator;
-                              with --filter it opens on its filter line, ready to type
+                              with --filter it opens on its filter line, ready to type; with --here it
+                              opens on the view of the agent whose pane, or linked terminal, you are in
   boxstep hook ADAPTER        a harness adapter's hook entry: its hook input on stdin
   boxstep item-hash HANDLE N [--version V]
                               the hash of thread N's headline in HANDLE's instance
@@ -692,7 +693,22 @@ def start_agent(mods, role, folder):
     return surface.start_agent(os.environ, executable, args, path, name)[1]
 
 
-def cmd_ui(kind, paint_once, quick=False):
+def agent_here(mods):
+    """The handle of the agent the operator is with: the instance whose session is shown in the
+    pane he is in, or the one that pane's terminal is linked to. None when it is neither. The
+    pane is the one named in BOXSTEP_HERE by whoever opened the view, else the one the surface
+    has focused."""
+    surface = next((m for m in mods if hasattr(m, "here")), None)
+    at = surface.here(os.environ, os.environ.get("BOXSTEP_HERE") or None) if surface else None
+    if not at:
+        return None
+    for row in agent_rows(mods)["agents"]:
+        if row.get("handle") and row.get("pane") == at["pane"] and row.get("surface") == surface.NAME:
+            return row["handle"]
+    return index.links(index.read(), surface.NAME).get(at.get("id"))
+
+
+def cmd_ui(kind, paint_once, quick=False, here=False):
     """The full-screen view. It reads through agent_rows (agents and terminals) and thread_rows, and goes to a pane or
     reads its screen through the surface adapter that showed it."""
     import ui
@@ -764,12 +780,14 @@ def cmd_ui(kind, paint_once, quick=False):
             return None, "nothing here can read a pane on %s" % (row.get("surface") or "an unknown surface")
         return mod.read(os.environ, row["pane"], 200)
 
+    desk = agent_here(mods) if here else None
     try:
         return ui.main(load, focus, read, copy_text,
                        lambda row, verb: tell(mods, row, verb),
                        lambda row, version, answer: rule_and_watch(mods, row, version, answer), kind, paint_once, new, close, hide,
                        lambda: harness_roles(mods), lambda role, folder: start_agent(mods, role, folder),
-                       link=link, unlink=unlink, beside=beside, quick=quick)
+                       link=link, unlink=unlink, beside=beside, quick=quick or (here and not desk), desk=desk,
+                       message="this pane belongs to no agent; pick one" if here and not desk else "")
     except ValueError as e:
         print("boxstep: %s" % e, file=sys.stderr)
         return 2
@@ -1020,9 +1038,12 @@ def main(argv):
     if argv[:1] == ["role"] and len(argv) == 3:
         return cmd_role(argv[1], argv[2])
     if argv[:1] == ["ui"]:
-        rest = [a for a in argv[1:] if a not in ("--paint-once", "--filter")]
+        rest = [a for a in argv[1:] if a not in ("--paint-once", "--filter", "--here")]
         if rest == [] or (len(rest) == 2 and rest[0] == "--kind"):
-            return cmd_ui(rest[1] if rest else "agents", "--paint-once" in argv, "--filter" in argv)
+            if "--here" in argv and rest and rest[1] != "agents":
+                print("boxstep: --here opens an agent's view, so it goes with --kind agents", file=sys.stderr)
+                return 2
+            return cmd_ui(rest[1] if rest else "agents", "--paint-once" in argv, "--filter" in argv, "--here" in argv)
     if argv[:1] == ["item-hash"] and (len(argv) == 3 or (len(argv) == 5 and argv[3] == "--version")):
         return cmd_item_hash(argv[1], argv[2], argv[4] if len(argv) == 5 else "1")
     number = len(argv) > 1 and bool(ingest.NUMBER.fullmatch(argv[1]))

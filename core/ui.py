@@ -729,6 +729,8 @@ def press(state, key, now):
         return results.get(key)
     if state.entry is not None:
         mark, text = state.entry
+        if state.quick:
+            state.message = ""  # what the view opened with is said until the first key
         if mark == "/" and key in ("UP", "DOWN"):
             visible = state.visible(now)
             if visible:
@@ -905,7 +907,7 @@ def _foot(state, usual, width, height, lines):
     elif state.entry is not None:
         foot = state.entry[0] + state.entry[1]
         if state.quick:
-            foot += "     type to filter   enter go to it   up/down move   right its view   esc for the keys"
+            foot += "     " + (clean(state.message) or "type to filter   enter go to it   up/down move   right its view   esc for the keys")
     else:
         foot = clean(state.message) or usual
     plain = state.confirm is not None or state.entry is not None or state.message
@@ -1081,7 +1083,7 @@ def watch(check, late, wait=WATCH_S, clock=time.time, sleep=time.sleep):
 
 
 def run(stdscr, load, focus, read, copy, tell, rule, kind="agents", paint_once=False, new=None, close=None, hide=None,
-        roles=None, start=None, link=None, unlink=None, beside=None, quick=False):
+        roles=None, start=None, link=None, unlink=None, beside=None, quick=False, desk=None, message=""):
     curses.curs_set(0)
     try:
         curses.use_default_colors()
@@ -1090,8 +1092,11 @@ def run(stdscr, load, focus, read, copy, tell, rule, kind="agents", paint_once=F
     curses.set_escdelay(25)
     styles = {"": 0, "head": curses.A_BOLD, "selected": curses.A_REVERSE, "dim": curses.A_DIM}
     state = State(kind)
-    if quick:
+    if desk and kind == "agents":
+        state.desk = {"handle": desk, "at": None}
+    elif quick:
         state.entry, state.quick = ("/", ""), True
+        state.message = message
     stdscr.timeout(RELOAD_S * 1000)
 
     def reload():
@@ -1194,9 +1199,9 @@ def run(stdscr, load, focus, read, copy, tell, rule, kind="agents", paint_once=F
 
 
 def main(load, focus, read, copy, tell, rule, kind="agents", paint_once=False, new=None, close=None, hide=None,
-         roles=None, start=None, link=None, unlink=None, beside=None, quick=False):
+         roles=None, start=None, link=None, unlink=None, beside=None, quick=False, desk=None, message=""):
     if kind not in KINDS:
         raise ValueError("no kind called %s; there is: %s" % (kind, ", ".join(KINDS)))
     locale.setlocale(locale.LC_ALL, "")  # so the terminal's characters are read whole
     return curses.wrapper(run, load, focus, read, copy, tell, rule, kind, paint_once, new, close, hide, roles, start,
-                          link, unlink, beside, quick)
+                          link, unlink, beside, quick, desk, message)

@@ -1,9 +1,19 @@
 # Inbox handoff
 
-Updated 2026-12-07T19:34Z.
+Updated 2026-12-07T19:49Z.
 
 ## State
 
+- Opening on the agent you are with (2026-12-07T19:49Z): `boxstep ui --kind agents --here` opens
+  one agent's view at once. `agent_here` in `core/boxstep.py` asks the surface adapter where the
+  operator is (`here`: the pane named in `BOXSTEP_HERE`, else the focused one), then takes the
+  instance whose session is shown in that pane, else the one its terminal is linked to (I7).
+  With neither, the list opens on its filter and says the pane belongs to no agent. The herdr
+  plugin has a pane `agent` that runs it (plugin 0.3.3); a key should open it with
+  `--env BOXSTEP_HERE=$HERDR_ACTIVE_PANE_ID`, since herdr gives a key's command the pane it was
+  pressed in. Tested with a stand-in herdr. Not seen: the popup from a key inside herdr, and
+  whether herdr still reports the pane underneath as focused while a popup is open (the reason
+  the key passes the pane itself).
 - Opening on the filter (2026-12-07T19:34Z): `boxstep ui --filter` starts with the filter line
   open and `state.quick` set, and the herdr plugin's `agents` pane now runs it (plugin 0.3.2).
   Typing narrows the list; up and down move; enter leaves the line and acts as enter on the

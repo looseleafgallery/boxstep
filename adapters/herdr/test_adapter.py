@@ -94,6 +94,16 @@ esac"""
         self.assertEqual(adapter.terminal_ids(dict(env, HERDR_PANE_ID="w5:p1")), ["term_1", "term_4"])  # the agent's too
         self.assertIsNone(adapter.terminal_ids({"PATH": "/nonexistent", "HOME": "/nonexistent"}))
 
+    def test_here_is_the_pane_the_caller_names_or_else_the_one_herdr_has_focused(self):
+        env, _ = self.herdr("""echo '{"result": {"panes": [{"pane_id": "w1:p1", "terminal_id": "term_1"}, {"pane_id": "w3:p1", "terminal_id": "term_3", "focused": true}, {"pane_id": "w4:p2"}]}}'""")
+        self.assertEqual(adapter.here(env), {"pane": "w3:p1", "id": "term_3"})
+        self.assertEqual(adapter.here(env, "w1:p1"), {"pane": "w1:p1", "id": "term_1"})
+        self.assertEqual(adapter.here(env, "w4:p2"), {"pane": "w4:p2", "id": None})
+        self.assertIsNone(adapter.here(env, "w9:p9"))  # a pane herdr doesn't have
+        env, _ = self.herdr("""echo '{"result": {"panes": [{"pane_id": "w1:p1"}]}}'""")
+        self.assertIsNone(adapter.here(env))  # nothing focused
+        self.assertIsNone(adapter.here({"PATH": "/nonexistent", "HOME": "/nonexistent"}))
+
     BESIDE = """echo "$@" >> "$(dirname "$0")/args"
 case "$1 $2" in
 "pane get") echo '{"result": {"pane": {"pane_id": "w7:p1", "workspace_id": "w7", "cwd": "/home/u", "foreground_cwd": "/code/app"}}}' ;;
