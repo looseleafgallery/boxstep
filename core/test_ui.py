@@ -2,6 +2,7 @@
 
   python3 -m unittest core/test_ui.py
 """
+import json
 import os
 import pty
 import select
@@ -71,7 +72,7 @@ class ReadKeys(unittest.TestCase):
     def test_a_character_outside_ascii_is_one_key_and_an_unnamed_function_key_is_none(self):
         import curses
         self.assertEqual([ui.key_of(got) for got in ("b", "é", "\n", "\x1b", "\x7f", "\x01", curses.KEY_UP, curses.KEY_RIGHT, curses.KEY_RESIZE, curses.KEY_F1)],
-                         ["b", "é", "ENTER", "ESC", "BACKSPACE", None, "UP", None, None, None])
+                         ["b", "é", "ENTER", "ESC", "BACKSPACE", None, "UP", "RIGHT", None, None])
 
 
 LONG = "git -C /somewhere/long/enough/to/wrap/on/any/screen worktree add --detach /somewhere/else/that/is/long/too 2cd24ffbba06b7d8ce2f52740f73394242268465"
@@ -245,7 +246,7 @@ class Keys(unittest.TestCase):
 
     def test_terminals_are_a_list_of_their_own_and_enter_goes_to_one(self):
         state = self.terminals(self.terminal(), self.terminal("w4:p1", "nvim"))
-        self.assertEqual([cells for _, cells in state.visible(NOW)], [["repo", "-", "repo / 1"], ["repo", "nvim", "repo / 1"]])
+        self.assertEqual([cells for _, cells in state.visible(NOW)], [["repo", "-", "-", "repo / 1"], ["repo", "nvim", "-", "repo / 1"]])
         self.assertEqual(ui.screen(state, NOW, 100, 10)[0][0], ":terminals  2")
         result = keys(state, "G", "ENTER")
         self.assertEqual((result[0], result[1]["pane"]), ("focus", "w4:p1"))
@@ -396,9 +397,10 @@ class Keys(unittest.TestCase):
         self.assertEqual(state.message, "no kind called pods; there is: agents, threads, terminals")
         self.assertEqual(keys(state, ":", "q", "ENTER"), "quit")
 
-    def test_l_asks_for_the_selected_agents_screen_and_it_opens_at_its_end(self):
+    def test_l_in_an_agents_view_asks_for_its_panes_screen_and_it_opens_at_its_end(self):
         state = self.three()
-        result = keys(state, "j", "l")
+        self.assertEqual(keys(state, "j", "l"), "reload")  # the agent's own view
+        result = keys(state, "l")
         self.assertEqual((result[0], result[1]["pane"]), ("read", "w1:p2"))
         ui.show_screen(state, result[1], "\n".join("line %d\x1b[2J" % i for i in range(50)))
         lines = ui.screen(state, NOW, 60, 12)
@@ -414,9 +416,11 @@ class Keys(unittest.TestCase):
         self.assertIn("41-50 of 50", ui.screen(state, NOW, 60, 12)[0][0])
         self.assertEqual(keys(state, "r")[0], "read")
         self.assertEqual(keys(state, "ENTER")[0], "focus")
-        self.assertIsNone(keys(state, "ESC"))  # back to the list, not out
+        self.assertIsNone(keys(state, "ESC"))  # back to the agent's view, not out
         self.assertIsNone(state.detail)
-        self.assertIsNone(keys(state, "G", "l"))
+        self.assertEqual(keys(state, "ESC"), "reload")  # and then to the list
+        self.assertEqual(keys(state, "G", "l"), "reload")
+        self.assertIsNone(keys(state, "l"))
         self.assertEqual(state.message, "dev.2 has no pane to read (idle)")
 
     def test_q_quits_r_reloads_and_any_key_closes_the_keys(self):
@@ -427,6 +431,187 @@ class Keys(unittest.TestCase):
         self.assertIsNone(keys(state, "q"))  # closes the keys, does not quit
         self.assertFalse(state.help)
         self.assertEqual(keys(state, "q"), "quit")
+
+
+class AgentView(unittest.TestCase):
+    """One agent's own view: its panes, the terminals linked to it, its threads."""
+
+    def term(self, pane, linked_to=None, dir="repo", **more):
+        return row(None, state="terminal", pane=pane, title=dir, role=None, observed=None, task=None, session_id=None,
+                   place="main / 2", dir=dir, id="term-" + pane, linked_to=linked_to, **more)
+
+    def everything(self):
+        return {"agents": [row("dev", pane="w1:p1"), row("qa", pane="w2:p1")],
+                "terminals": [self.term("w1:p2", "dev", dir="app"), self.term("w3:p1"), self.term("w2:p2", "qa", dir="tests")],
+                "threads": [trow("dev", 3), trow("qa", 1), trow("dev", 4, group="ruled", headline="Merged?")],
+                "surface": "herdr"}
+
+    def opened(self, *more):
+        state = ui.State()
+        state.loaded(self.everything(), NOW)
+        self.assertEqual(keys(state, "l"), "reload")
+        keys(state, *more)
+        return state
+
+    def parts(self, state):
+        return [(part, r.get("pane") if part != "thread" else r["number"]) for part, r in ui.desk_rows(state)]
+
+    def test_l_and_right_open_the_view_of_the_selected_agent_and_left_or_esc_go_back_to_it(self):
+        for into, back in (("l", "ESC"), ("RIGHT", "LEFT"), ("l", "h")):
+            state = ui.State()
+            state.loaded(self.everything(), NOW)
+            self.assertEqual(keys(state, "j", into), "reload")
+            self.assertEqual(state.desk["handle"], "qa")
+            self.assertEqual(ui.screen(state, NOW, 100, 30)[0], (":agents  qa", "head"))
+            self.assertEqual(keys(state, back), "reload")
+            self.assertIsNone(state.desk)
+            self.assertEqual(state.selected, ui.agent_key(row("qa", pane="w2:p1")))  # the same row is selected
+
+    def test_a_row_with_no_instance_has_no_view_and_l_reads_its_screen_as_before(self):
+        state = loaded(row(None, state="unindexed", title="stray"))
+        self.assertEqual(keys(state, "l")[0], "read")
+        self.assertIsNone(state.desk)
+
+    def test_it_lists_its_panes_then_its_linked_terminals_then_its_threads_and_nothing_of_another_agents(self):
+        state = self.opened()
+        self.assertEqual(self.parts(state), [("pane", "w1:p1"), ("terminal", "w1:p2"), ("thread", "3"), ("thread", "4")])
+        text = text_of(state)
+        for shown in ("its panes", "terminals linked to it", "its threads", "app", "dev#3", "Merged?"):
+            self.assertIn(shown, text)
+        for other in ("qa", "tests"):
+            self.assertNotIn(other, text)
+        self.assertLess(text.index("its panes"), text.index("terminals linked to it"))
+        self.assertLess(text.index("terminals linked to it"), text.index("its threads"))
+
+    def test_an_agent_with_nothing_says_so_in_each_part(self):
+        state = ui.State()
+        state.loaded({"agents": [row("dev", state="idle", pane=None)], "terminals": [], "threads": [], "surface": "herdr"}, NOW)
+        keys(state, "l")
+        text = text_of(state)
+        self.assertIn("none; n opens one", text)
+        self.assertIn("nothing open", text)
+
+    def test_enter_goes_to_a_pane_or_a_terminal_and_opens_a_thread_with_its_usual_keys(self):
+        state = self.opened()
+        result = keys(state, "ENTER")
+        self.assertEqual((result[0], result[1]["pane"]), ("focus", "w1:p1"))
+        result = keys(state, "j", "ENTER")
+        self.assertEqual((result[0], result[1]["pane"]), ("focus", "w1:p2"))
+        self.assertIsNone(keys(state, "j", "ENTER"))
+        self.assertEqual(state.detail["key"], ("dev", "3"))
+        self.assertIn(":threads  dev#3", ui.screen(state, NOW, 100, 30)[0][0])
+        self.assertEqual(keys(state, "p")[0], "tell")       # an open thread's keys work here
+        self.assertEqual(keys(state, "y")[0], "copy")
+        self.assertEqual(keys(state, "ENTER")[0], "focus")  # enter again: to its agent's pane
+        self.assertIsNone(keys(state, "ESC"))
+        self.assertEqual(state.desk["handle"], "dev")       # back to the agent's view, not the list
+
+    def test_the_selection_moves_through_all_three_parts_and_stays_on_its_row_over_a_reload(self):
+        state = self.opened("G")
+        self.assertEqual(state.desk["at"], ("thread", "dev", "4"))
+        keys(state, "k", "k")
+        self.assertEqual(state.desk["at"][0], "terminal")
+        data = self.everything()
+        data["terminals"].insert(0, self.term("w1:p3", "dev", dir="docs"))
+        state.loaded(data, NOW)
+        selected = [t for t, style in ui.screen(state, NOW, 100, 30) if style == "selected"]
+        self.assertEqual(len(selected), 1)
+        self.assertTrue(selected[0].startswith("app"))
+
+    def test_l_on_a_pane_or_terminal_reads_its_screen_and_on_a_thread_opens_it(self):
+        state = self.opened()
+        self.assertEqual(keys(state, "l")[0], "read")
+        result = keys(state, "j", "RIGHT")
+        self.assertEqual((result[0], result[1]["pane"]), ("read", "w1:p2"))
+        keys(state, "j", "l")
+        self.assertEqual(state.detail["type"], "thread")
+
+    def test_n_asks_for_a_terminal_beside_the_agents_pane_or_for_the_instance_when_it_has_none(self):
+        result = keys(self.opened(), "n")
+        self.assertEqual((result[0], result[1]["handle"], result[1]["pane"]), ("beside", "dev", "w1:p1"))
+        state = ui.State()
+        state.loaded({"agents": [row("dev", state="idle", pane=None)], "terminals": [], "threads": [], "surface": "herdr"}, NOW)
+        self.assertEqual(keys(state, "l", "n"), ("beside", {"handle": "dev"}))
+
+    def test_u_unlinks_a_terminal_d_closes_a_pane_or_terminal_and_neither_touches_a_thread(self):
+        state = self.opened("j")
+        result = keys(state, "u")
+        self.assertEqual((result[0], result[1]["pane"]), ("unlink", "w1:p2"))
+        self.assertIsNone(keys(state, "d"))
+        self.assertIn("close the terminal", state.confirm[0])
+        self.assertEqual(keys(state, "y")[0], "close")
+        self.assertIsNone(keys(state, "k", "u"))  # a pane is not a linked terminal
+        self.assertIsNone(keys(state, "G", "u"))
+        self.assertIsNone(keys(state, "d"))       # a thread is dropped from inside it, not from here
+        self.assertIsNone(state.confirm)
+
+    def test_a_thread_that_closes_while_open_in_the_view_closes_there_and_says_so(self):
+        state = self.opened("j", "j", "ENTER")
+        data = self.everything()
+        data["threads"] = [t for t in data["threads"] if t["number"] != "3"]
+        state.loaded(data, NOW)
+        self.assertIsNone(state.detail)
+        self.assertEqual(state.message, "dev#3 is closed or gone")
+
+    def test_switching_kind_leaves_the_view(self):
+        state = self.opened()
+        self.assertEqual(keys(state, ":", "t", "e", "ENTER"), "reload")
+        self.assertIsNone(state.desk)
+        self.assertEqual(state.kind, "terminals")
+
+
+class Links(unittest.TestCase):
+    """:terminals lists every terminal; a linked one carries its agent's handle."""
+
+    def term(self, pane, linked_to=None, dir="repo", **more):
+        more.setdefault("id", "term-" + pane)
+        return row(None, state="terminal", pane=pane, title=dir, role=None, observed=None, task=None, session_id=None,
+                   place="main / 2", dir=dir, linked_to=linked_to, **more)
+
+    def terminals(self, *rows):
+        state = ui.State("terminals")
+        state.loaded({"agents": [row("dev"), row("dev", state="contended", pane="w1:p9"), row("qa", pane="w2:p1")],
+                      "terminals": list(rows), "surface": "herdr"}, NOW)
+        return state
+
+    def test_every_terminal_is_listed_and_a_linked_one_is_tagged_with_its_agent(self):
+        state = self.terminals(self.term("w1:p2", "dev.2", dir="app"), self.term("w3:p1"))
+        self.assertEqual([cells for _, cells in state.visible(NOW)], [["app", "-", "dev.2", "main / 2"], ["repo", "-", "-", "main / 2"]])
+        self.assertIn("AGENT", ui.screen(state, NOW, 100, 10)[1][0])
+        keys(state, "/", *"dev.2", "ENTER")  # the filter finds a terminal by its agent
+        self.assertEqual([r["pane"] for r, _ in state.visible(NOW)], ["w1:p2"])
+
+    def test_L_lists_each_agent_once_and_enter_links_the_terminal_to_the_one_picked(self):
+        state = self.terminals(self.term("w3:p1"))
+        self.assertIsNone(keys(state, "L"))
+        self.assertEqual(state.linking["handles"], ["dev", "qa"])
+        self.assertIn("link repo to which agent?   1 of 2", ui.screen(state, NOW, 100, 10)[0][0])
+        result = keys(state, "j", "ENTER")
+        self.assertEqual((result[0], result[1]["pane"], result[2]), ("link", "w3:p1", "qa"))
+        self.assertIsNone(state.linking)
+
+    def test_L_starts_on_the_agent_a_terminal_is_linked_to_and_any_other_key_cancels(self):
+        state = self.terminals(self.term("w3:p1", "qa"))
+        keys(state, "L")
+        self.assertEqual(state.linking["at"], 1)
+        self.assertIsNone(keys(state, "x"))
+        self.assertEqual((state.linking, state.message), (None, "cancelled: nothing linked"))
+
+    def test_a_terminal_the_surface_gives_no_id_for_is_not_linked_and_says_why(self):
+        state = self.terminals(self.term("w3:p1", id=None))
+        self.assertIsNone(keys(state, "L"))
+        self.assertIsNone(state.linking)
+        self.assertEqual(state.message, "this terminal can't be told from another, so it can't be linked")
+
+    def test_u_unlinks_a_linked_terminal_and_says_so_of_one_that_is_not(self):
+        state = self.terminals(self.term("w1:p2", "dev"), self.term("w3:p1"))
+        result = keys(state, "u")
+        self.assertEqual((result[0], result[1]["pane"]), ("unlink", "w1:p2"))
+        self.assertIsNone(keys(state, "j", "u"))
+        self.assertEqual(state.message, "repo is linked to no agent")
+
+    def test_l_in_terminals_still_reads_the_screen(self):
+        self.assertEqual(keys(self.terminals(self.term("w3:p1")), "l")[0], "read")
 
 
 class Screen(unittest.TestCase):
@@ -973,6 +1158,36 @@ esac
                 "workspace create --cwd %s --label dev --no-focus" % home,
                 "agent start dev --kind claude --pane w7:p1 --timeout 20000 -- --agent dev --name dev",
                 "agent focus w7:p1"])
+
+    def test_n_in_an_agents_view_opens_a_terminal_unshown_links_it_to_the_agent_and_then_goes_to_it(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        home = os.path.realpath(tmp.name)
+        herdr = os.path.join(home, "herdr")
+        with open(herdr, "w") as f:
+            f.write("""#!/bin/sh
+case "$1 $2" in
+"agent list") echo '{"result": {"agents": []}}' ;;
+"workspace list") echo '{"result": {"workspaces": []}}' ;;
+"pane list") echo '{"result": {"panes": []}}' ;;
+"workspace create") echo "$@" >> "$(dirname "$0")/args"; echo '{"result": {"root_pane": {"pane_id": "w9:p1", "terminal_id": "term_9"}}}' ;;
+"agent focus") echo "$@" >> "$(dirname "$0")/args" ;;
+esac
+""")
+        os.chmod(herdr, 0o755)
+        env = {"HOME": home, "PATH": "/usr/bin:/bin", "TERM": "xterm-256color", "HERDR_BIN_PATH": herdr,
+               "XDG_STATE_HOME": os.path.join(home, "state"), "XDG_CACHE_HOME": os.path.join(home, "cache")}
+        for event in ({"hook_event_name": "SessionStart", "session_id": "a", "source": "startup", "agent_type": "dev"},
+                      {"hook_event_name": "SessionEnd", "session_id": "a", "reason": "other"}):
+            subprocess.run([sys.executable, os.path.join(HERE, "boxstep.py"), "hook", "claude-code"], input=json.dumps(event),
+                           text=True, capture_output=True, env=env, check=True)
+        code, out = self.run_ui(send=b"ln", env=env)
+        self.assertEqual(code, 0)
+        self.assertIn("terminals linked to it", out)
+        with open(os.path.join(home, "args")) as f:
+            self.assertEqual(f.read().splitlines(), ["workspace create --cwd %s --no-focus" % home, "agent focus w9:p1"])
+        with open(os.path.join(home, "state", "boxstep", "index.json")) as f:
+            self.assertEqual(json.load(f)["terminals"]["herdr"]["term_9"]["instance"], "dev")
 
     def test_d_and_y_take_an_instance_with_no_session_off_the_list_and_it_stays_off(self):
         tmp = tempfile.TemporaryDirectory()

@@ -330,6 +330,40 @@ def hidden(idx, handle):
     return bool(idx["instances"][handle].get("hidden_at"))
 
 
+def terminal_linked(idx, surface, terminal, handle, now=None):
+    """TerminalLinked: the operator said a terminal of his is work for an instance. A terminal that
+    was linked to another instance moves to this one.
+    INVARIANT: I7. Kept under the terminal, so it has one instance or none."""
+    if handle not in idx["instances"]:
+        raise ValueError("there is no instance called %s" % handle)
+    if not surface or not terminal:
+        raise ValueError("this terminal can't be told from another, so it can't be linked")
+    idx.setdefault("terminals", {}).setdefault(surface, {})[terminal] = {"instance": handle, "at": now or now_iso()}
+
+
+def terminal_unlinked(idx, surface, terminal):
+    """TerminalUnlinked: the operator took a terminal back as his own. Returns the handle it was
+    linked to, or None."""
+    was = (idx.get("terminals") or {}).get(surface, {}).pop(terminal, None)
+    return was["instance"] if was else None
+
+
+def terminals_listed(idx, surface, terminals):
+    """Drops the links of terminals the surface no longer has. `terminals` is every terminal it
+    has now, whatever runs in it; None means it didn't answer, and nothing is dropped.
+    INVARIANT: I7. A link ends with its terminal."""
+    if terminals is None:
+        return
+    held = (idx.get("terminals") or {}).get(surface) or {}
+    for gone in set(held) - set(terminals):
+        del held[gone]
+
+
+def links(idx, surface):
+    """{terminal: the handle it is linked to}, for one surface."""
+    return {t: link["instance"] for t, link in ((idx.get("terminals") or {}).get(surface) or {}).items()}
+
+
 def reconcile(idx, surface, pane_ids, now=None, alive=None, reported=None):
     """Brings live sessions in line with what the surface shows. `pane_ids` is every pane the
     surface has, agent or not; None means it didn't answer. `alive(session)` says whether the

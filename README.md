@@ -21,7 +21,11 @@ long. Enter goes to its pane.
 
 ![The folder a new agent starts in, on the bottom line](docs/img/new-agent-folder.png)
 
-**Look before you go.** `l` shows what an agent's pane last showed, without leaving the view.
+**One agent's work in one place.** `l` or right-arrow opens an agent's own view: its panes, the
+terminals you linked to it, and its threads. `n` there opens a terminal beside the agent, already
+linked. Left-arrow goes back.
+
+**Look before you go.** In that view, `l` again shows what a pane last showed, without leaving.
 
 ![An agent's recent screen, read from its pane](docs/img/agent-screen.png)
 
@@ -30,6 +34,7 @@ long. Enter goes to its pane.
 ![Taking an idle agent off the list, after a confirmation](docs/img/remove-idle.png)
 
 **Terminals.** The panes that hold no agent have a list of their own, with `n` for a new one.
+One linked to an agent carries that agent's handle; `L` links one, `u` makes it yours alone again.
 
 ![The terminals list: three terminals named by folder](docs/img/terminals.png)
 

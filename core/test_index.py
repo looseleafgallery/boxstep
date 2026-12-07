@@ -27,6 +27,49 @@ def start(idx, sid, role="dev", source="startup", now="2026-01-01T00:00:00Z", **
                                             "source": source, "harness": "h"}, **more), now)
 
 
+class LinkTest(unittest.TestCase):
+    """I7: a terminal is linked to at most one instance, and a link ends with its terminal."""
+
+    def setUp(self):
+        self.idx = index.empty()
+        start(self.idx, "a")
+        start(self.idx, "b", role="qa")
+
+    def test_i7_a_terminal_is_linked_to_one_instance_and_linking_it_again_moves_it(self):
+        index.terminal_linked(self.idx, "s", "t1", "dev")
+        index.terminal_linked(self.idx, "s", "t2", "dev")
+        self.assertEqual(index.links(self.idx, "s"), {"t1": "dev", "t2": "dev"})  # an instance has many
+        index.terminal_linked(self.idx, "s", "t1", "qa")
+        self.assertEqual(index.links(self.idx, "s"), {"t1": "qa", "t2": "dev"})
+        self.assertEqual(index.links(self.idx, "another surface"), {})
+
+    def test_i7_a_link_ends_with_its_terminal_and_a_later_terminal_is_never_linked_by_it(self):
+        index.terminal_linked(self.idx, "s", "t1", "dev")
+        index.terminal_linked(self.idx, "s", "t2", "dev")
+        index.terminals_listed(self.idx, "s", None)  # the surface didn't answer: nothing is dropped
+        self.assertEqual(index.links(self.idx, "s"), {"t1": "dev", "t2": "dev"})
+        index.terminals_listed(self.idx, "s", ["t2", "t3"])
+        self.assertEqual(index.links(self.idx, "s"), {"t2": "dev"})
+        index.terminals_listed(self.idx, "s", ["t1", "t2"])  # the same name again is not the same link
+        self.assertEqual(index.links(self.idx, "s"), {"t2": "dev"})
+
+    def test_a_link_is_to_the_instance_so_it_outlives_the_session(self):
+        index.terminal_linked(self.idx, "s", "t1", "dev")
+        index.session_ended(self.idx, "a", "exit")
+        self.assertEqual(start(self.idx, "c")["handle"], "dev")  # a new session continues the instance
+        self.assertEqual(index.links(self.idx, "s"), {"t1": "dev"})
+
+    def test_unlinking_gives_the_handle_it_had_and_a_link_needs_an_instance_and_a_terminal(self):
+        index.terminal_linked(self.idx, "s", "t1", "dev")
+        self.assertEqual(index.terminal_unlinked(self.idx, "s", "t1"), "dev")
+        self.assertIsNone(index.terminal_unlinked(self.idx, "s", "t1"))
+        self.assertEqual(index.links(self.idx, "s"), {})
+        with self.assertRaises(ValueError):
+            index.terminal_linked(self.idx, "s", "t1", "nobody")
+        with self.assertRaises(ValueError):
+            index.terminal_linked(self.idx, "s", None, "dev")
+
+
 class LifecycleTest(unittest.TestCase):
     def setUp(self):
         self.idx = index.empty()
@@ -615,6 +658,35 @@ def terminals(env):
         self.assertEqual([(r["state"], r["title"], r["pane"], r["place"], r["surface"], r["handle"], r["waiting"]) for r in doc["terminals"]],
                          [("terminal", "repo", "p2", "repo / 1", "surf", None, 0), ("terminal", "nvim", "p3", "y", "surf", None, 0)])
         self.assertEqual(json.loads(self.boxstep("agents", "--json").stdout)["terminals"], [])  # no surface: none
+
+    def test_agents_says_which_instance_a_terminal_is_linked_to_until_the_terminal_is_gone(self):
+        fake = os.path.join(self.tmp.name, "adapters")
+        os.makedirs(os.path.join(fake, "surf"))
+        with open(os.path.join(fake, "surf", "adapter.py"), "w") as f:
+            f.write("""import os
+NAME = 'surf'
+def pane_ids(env):
+    return ['p1', 'p2', 'p3']
+def panes(env):
+    return []
+def terminals(env):
+    return [{'pane': 'p2', 'id': 't-a', 'title': None, 'place': 'x', 'dir': 'app'},
+            {'pane': 'p3', 'id': 't-b', 'title': None, 'place': 'y', 'dir': 'tmp'}]
+def terminal_ids(env):
+    return env['TERMINALS'].split()
+""")
+        os.symlink(os.path.join(os.path.dirname(HERE), "adapters", "claude-code"), os.path.join(fake, "claude-code"))
+        self.hook(hook_event_name="SessionStart", session_id="a", source="startup", agent_type="dev")
+        state = os.path.join(self.env["XDG_STATE_HOME"], "boxstep")
+        with index.changing(state) as idx:
+            index.terminal_linked(idx, "surf", "t-a", "dev")
+            index.terminal_linked(idx, "surf", "t-gone", "dev")
+        agents = lambda listed: json.loads(self.boxstep("agents", "--json", BOXSTEP_ADAPTERS=fake, TERMINALS=listed).stdout)
+        doc = agents("t-a t-b t-gone")
+        self.assertEqual([(r["pane"], r["id"], r["linked_to"]) for r in doc["terminals"]], [("p2", "t-a", "dev"), ("p3", "t-b", None)])
+        self.assertEqual(index.links(self.index(), "surf"), {"t-a": "dev", "t-gone": "dev"})
+        agents("t-a t-b")  # the surface no longer has t-gone
+        self.assertEqual(index.links(self.index(), "surf"), {"t-a": "dev"})
 
     def test_a_pane_is_joined_to_its_session_through_the_attach_client_it_holds(self):
         fake = os.path.join(self.tmp.name, "adapters")
