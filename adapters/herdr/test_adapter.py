@@ -125,28 +125,44 @@ esac"""
         with open(os.path.join(tmp, "args")) as f:
             return f.read().splitlines()
 
-    def test_start_agent_makes_a_workspace_of_its_own_and_starts_the_agent_there(self):
+    def test_start_agent_makes_a_workspace_of_its_own_and_shows_it_once_the_agent_has_started(self):
         env, tmp = self.herdr(self.START % ("true", "fish"))
         self.assertEqual(adapter.start_agent(env, "claude", ["--agent", "dev", "--name", "dev-app"], "/code/app", "dev-app"), ("w7:p1", None))
         self.assertEqual(self.asked(tmp), [
-            "workspace create --cwd /code/app --label dev-app --focus",
-            "agent start dev-app --kind claude --pane w7:p1 --timeout 20000 -- --agent dev --name dev-app"])
+            "workspace create --cwd /code/app --label dev-app --no-focus",
+            "agent start dev-app --kind claude --pane w7:p1 --timeout 20000 -- --agent dev --name dev-app",
+            "agent focus w7:p1"])
 
     def test_an_agent_that_waits_on_a_question_of_its_own_has_started(self):
         env, tmp = self.herdr(self.START % ("""echo '{"error":{"code":"agent_not_ready"}}'; exit 1""", "fish"))
         self.assertEqual(adapter.start_agent(env, "claude", [], "/code/app", "dev"), ("w7:p1", None))
-        self.assertEqual(len(self.asked(tmp)), 2)  # nothing closed
+        self.assertEqual(self.asked(tmp)[-1], "agent focus w7:p1")  # shown, and nothing closed
+        self.assertNotIn("pane close w7:p1", self.asked(tmp))
         env, tmp = self.herdr(self.START % ("echo 'timed out' >&2; exit 1", "/usr/local/bin/claude"))
         self.assertEqual(adapter.start_agent(env, "claude", [], "/code/app", "dev"), ("w7:p1", None))  # slow, but running
+        self.assertEqual(self.asked(tmp)[-1], "agent focus w7:p1")
         self.assertNotIn("pane close w7:p1", self.asked(tmp))
 
-    def test_an_agent_that_did_not_start_leaves_no_workspace_behind(self):
+    def test_an_agent_that_did_not_start_leaves_no_workspace_behind_and_what_was_on_screen_stays(self):
         env, tmp = self.herdr(self.START % ("echo 'claude: command not found' >&2; exit 1", "fish"))
         self.assertEqual(adapter.start_agent(env, "claude", [], "/code/app", "dev"), (None, "herdr could not start dev: claude: command not found"))
         self.assertEqual(self.asked(tmp)[-1], "pane close w7:p1")
+        # Nothing asked herdr to show anything: the view that asked is still the thing on screen.
+        self.assertEqual([a for a in self.asked(tmp) if "focus" in a.replace("--no-focus", "")], [])
         env, _ = self.herdr('echo "server is not running" >&2; exit 1')
         self.assertEqual(adapter.start_agent(env, "claude", [], "/code/app", "dev"), (None, "herdr could not open a place for dev: server is not running"))
         self.assertEqual(adapter.start_agent({"PATH": "/nonexistent", "HOME": "/nonexistent"}, "claude", [], "/", "dev"), (None, "herdr can't be found"))
+
+    def test_an_agent_that_started_but_could_not_be_shown_says_so_and_is_left_running(self):
+        script = """echo "$@" >> "$(dirname "$0")/args"
+case "$1 $2" in
+"workspace create") echo '{"result": {"root_pane": {"pane_id": "w7:p1"}}}' ;;
+"agent focus") echo "pane w7:p1 not found" >&2; exit 1 ;;
+esac"""
+        env, tmp = self.herdr(script)
+        self.assertEqual(adapter.start_agent(env, "claude", [], "/code/app", "dev"),
+                         ("w7:p1", "dev started, but herdr could not go to w7:p1: pane w7:p1 not found"))
+        self.assertNotIn("pane close w7:p1", self.asked(tmp))
 
     def test_close_closes_the_pane_or_says_why_it_could_not(self):
         env, tmp = self.herdr('echo "$@" > "%s/args"' % "$(dirname \"$0\")")

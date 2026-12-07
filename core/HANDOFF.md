@@ -1,6 +1,6 @@
 # Inbox handoff
 
-Updated 2026-12-07T14:45Z.
+Updated 2026-12-07T18:46Z.
 
 ## State
 
@@ -99,6 +99,13 @@ Updated 2026-12-07T14:45Z.
   to trust the folder, counts as started and the view goes to it. Seen against herdr 0.9.5 by
   hand: `agent start` typed the command with its arguments. Not seen: the keys pressed in the
   view inside herdr, and a start that reaches a ready prompt.
+  - 2026-12-07T18:46Z: the surface adapter makes the new place unshown and goes to it only once
+    the agent has started, so a start that fails leaves the view on screen with the reason.
+    Before, the place was shown first; on 2026-12-07 a refused start left the view running but
+    off screen, and every key that opens a view was refused until that process ended (herdr
+    allows one popup). Tested with a stand-in herdr only. Not seen: a refused start inside
+    herdr, and what herdr does to a popup when another workspace takes the screen. A started
+    agent that herdr cannot go to is left running and the view says so.
 - Terminals in the view (2026-12-05T18:41Z): `agent_rows` also returns `terminals`, the surface's
   panes with no agent (`terminals` in a surface adapter). `:agents` lists them after the agents;
   enter and `l` work on them, and `n` opens a new one (`open_terminal`). It is for running with

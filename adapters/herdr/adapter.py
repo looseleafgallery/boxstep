@@ -204,15 +204,18 @@ def _runs(binary, pane, executable):
 
 
 def start_agent(env, executable, args, cwd, name):
-    """A new agent in a workspace of its own, shown: `executable` with `args`, started in `cwd`
-    and labelled `name`. Returns (its pane, None), or (None, why it couldn't); a workspace made
-    for an agent that did not start is closed again."""
+    """A new agent in a workspace of its own, shown once it has started: `executable` with `args`,
+    started in `cwd` and labelled `name`. Returns (its pane, None), or (None, why it couldn't); a
+    workspace made for an agent that did not start is closed again.
+
+    INVARIANT: nothing is shown until the agent has started, so a start that fails leaves the
+    caller's view on screen to say why."""
     binary = _binary(env)
     if not binary:
         return None, "herdr can't be found"
     pane = None
     try:
-        out = subprocess.run([binary, "workspace", "create", "--cwd", cwd, "--label", name, "--focus"],
+        out = subprocess.run([binary, "workspace", "create", "--cwd", cwd, "--label", name, "--no-focus"],
                              capture_output=True, text=True, timeout=5)
         if out.returncode:
             return None, "herdr could not open a place for %s: %s" % (name, (out.stderr or out.stdout).strip()[:120] or "exit %d" % out.returncode)
@@ -223,7 +226,8 @@ def start_agent(env, executable, args, cwd, name):
             why = "herdr could not start %s: %s" % (name, (out.stderr or out.stdout).strip()[:120] or "exit %d" % out.returncode)
             close(env, pane)
             return None, why
-        return pane, None
+        unseen = focus(env, pane)
+        return pane, "%s started, but %s" % (name, unseen) if unseen else None
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as exc:
         if pane:
             close(env, pane)

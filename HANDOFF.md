@@ -1,6 +1,6 @@
 # boxstep handoff
 
-Updated 2026-12-07T14:45Z.
+Updated 2026-12-07T18:46Z.
 
 ## State
 
@@ -48,6 +48,8 @@ Updated 2026-12-07T14:45Z.
   - Starting an agent from the view (2026-12-05T22:46Z): `n` in `:agents` lists the harness's roles, then
     asks for a folder on a line that begins as home, and starts a session there in a place of
     its own. Detail: `core/HANDOFF.md`.
+    - 2026-12-07T18:46Z: the new place is shown only once the agent has started, so a failed
+      start leaves the view up with the reason instead of off screen and blocking the keys.
   - 2026-12-05T19:04Z: `d` in `:agents` closes a row's pane after a `y`; `f` in `:threads` lists
     one agent's threads.
   - 2026-12-05T19:15Z: `d` in `:agents` also takes an instance with no session off the list, until a
