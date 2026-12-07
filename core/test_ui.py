@@ -433,6 +433,66 @@ class Keys(unittest.TestCase):
         self.assertEqual(keys(state, "q"), "quit")
 
 
+class StartOnTheFilter(unittest.TestCase):
+    """The view opened on its filter line: type to narrow, enter goes straight to the selected row."""
+
+    def opened(self, *rows):
+        state = ui.State()
+        state.entry, state.quick = ("/", ""), True  # as run() sets it for --filter
+        state.loaded({"agents": list(rows) or [row("architect", pane="w1:p1"), row("dev", pane="w1:p2"), row("dev.2", pane="w1:p3")],
+                      "terminals": [], "threads": [], "surface": "herdr"}, NOW)
+        return state
+
+    def test_typing_narrows_the_list_at_once_and_letters_that_are_keys_elsewhere_are_typed(self):
+        state = self.opened()
+        self.assertIsNone(keys(state, "d", "e", "v"))
+        self.assertEqual([r["handle"] for r, _ in state.visible(NOW)], ["dev", "dev.2"])
+        self.assertIsNone(keys(state, "q", "n", "l", "j"))  # none of these acts
+        self.assertEqual((state.filter, state.desk, state.starting), ("devqnlj", None, None))
+        foot = ui.screen(state, NOW, 120, 10)[-1][0]
+        self.assertTrue(foot.startswith("/devqnlj"))
+        self.assertIn("enter go to it", foot)
+
+    def test_enter_goes_straight_to_the_selected_rows_pane_and_the_arrows_choose_it(self):
+        state = self.opened()
+        result = keys(state, "d", "e", "ENTER")
+        self.assertEqual((result[0], result[1]["pane"]), ("focus", "w1:p2"))
+        state = self.opened()
+        result = keys(state, "d", "e", "DOWN", "DOWN", "ENTER")  # it stops at the last row
+        self.assertEqual((result[0], result[1]["pane"]), ("focus", "w1:p3"))
+        state = self.opened()
+        result = keys(state, "DOWN", "UP", "UP", "ENTER")  # with nothing typed, the list as it is
+        self.assertEqual((result[0], result[1]["pane"]), ("focus", "w1:p1"))
+
+    def test_right_opens_the_selected_agents_view_and_the_filter_stays_for_the_way_back(self):
+        state = self.opened()
+        self.assertEqual(keys(state, "d", "e", "DOWN", "RIGHT"), "reload")
+        self.assertEqual((state.desk["handle"], state.entry, state.filter), ("dev.2", None, "de"))
+        keys(state, "LEFT")
+        self.assertEqual([r["handle"] for r, _ in state.visible(NOW)], ["dev", "dev.2"])
+
+    def test_esc_clears_what_was_typed_and_gives_the_usual_keys(self):
+        state = self.opened()
+        self.assertIsNone(keys(state, "d", "ESC"))
+        self.assertEqual((state.entry, state.filter, state.quick, len(state.visible(NOW))), (None, "", False, 3))
+        self.assertIsNone(keys(state, "j"))
+        self.assertEqual(state.selected, ui.agent_key(row("dev", pane="w1:p2")))
+        self.assertEqual(keys(state, "q"), "quit")
+
+    def test_a_filter_typed_later_with_slash_keeps_its_enter_and_gains_the_arrows(self):
+        state = self.opened()
+        keys(state, "ESC", "/", "d", "e", "DOWN")
+        self.assertEqual(state.selected, ui.agent_key(row("dev.2", pane="w1:p3")))
+        self.assertIsNone(keys(state, "ENTER"))  # enter keeps the filter, as it always has
+        self.assertEqual((state.entry, state.filter), (None, "de"))
+        self.assertEqual(keys(state, "ENTER")[0], "focus")
+
+    def test_enter_with_nothing_shown_goes_nowhere_and_leaves_the_keys(self):
+        state = self.opened()
+        self.assertIsNone(keys(state, "z", "z", "ENTER"))
+        self.assertEqual((state.entry, state.quick), (None, False))
+
+
 class AgentView(unittest.TestCase):
     """One agent's own view: its panes, the terminals linked to it, its threads."""
 
@@ -1188,6 +1248,13 @@ esac
             self.assertEqual(f.read().splitlines(), ["workspace create --cwd %s --no-focus" % home, "agent focus w9:p1"])
         with open(os.path.join(home, "state", "boxstep", "index.json")) as f:
             self.assertEqual(json.load(f)["terminals"]["herdr"]["term_9"]["instance"], "dev")
+
+    def test_filter_opens_the_view_on_its_filter_line_and_esc_gives_the_keys(self):
+        code, out = self.run_ui("--kind", "agents", "--filter", send=b"zq\x1bq", shown=b"type to filter")
+        self.assertEqual(code, 0)       # the first q was typed into the filter; the one after esc quit
+        self.assertIn("  /z", out)             # the title shows the filter as it is typed
+        self.assertIn("enter go to it", out)
+        self.assertIn("n new agent", out)       # after esc, the usual keys on the bottom line
 
     def test_d_and_y_take_an_instance_with_no_session_off_the_list_and_it_stays_off(self):
         tmp = tempfile.TemporaryDirectory()

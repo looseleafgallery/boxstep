@@ -1,6 +1,6 @@
 id = "boxstep.ui"
 name = "boxstep"
-version = "0.3.1"
+version = "0.3.2"
 min_herdr_version = "0.7.4"
 description = "The full-screen view: agents and terminals, with a jump to one, and the threads that wait on you"
 platforms = ["macos", "linux"]
@@ -13,8 +13,9 @@ title = "Agents"
 placement = "popup"
 width = "100%"
 height = "100%"
-# Runs from this plugin's folder. Enter goes to the agent's pane, n starts an agent, q closes.
-command = ["python3", "boxstep.py", "ui", "--kind", "agents"]
+# Runs from this plugin's folder. It opens on its filter: type to narrow the list, enter goes to
+# the selected agent's pane, esc gives the keys (n starts an agent, q closes).
+command = ["python3", "boxstep.py", "ui", "--kind", "agents", "--filter"]
 
 [[panes]]
 id = "threads"

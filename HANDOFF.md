@@ -1,9 +1,12 @@
 # boxstep handoff
 
-Updated 2026-12-07T19:08Z.
+Updated 2026-12-07T19:34Z.
 
 ## State
 
+- **The agents list opens on its filter** (2026-12-07T19:34Z): from its key, type to narrow the
+  list and press enter to go; esc gives the other keys. `boxstep ui --filter`. Detail:
+  `core/HANDOFF.md`.
 - **An agent's own view** (2026-12-07T19:08Z): in `:agents`, `l` or right-arrow opens one agent's
   panes, the terminals linked to it and its threads; `n` there opens a terminal beside it, already
   linked. `:terminals` shows which agent each terminal is linked to; `L` links, `u` unlinks. A

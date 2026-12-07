@@ -5,7 +5,9 @@ Usage:
   boxstep whoami [--json]     the instance the calling session belongs to
   boxstep agents --json       every instance and every agent pane, one row each
   boxstep role OLD NEW        every instance of role OLD becomes one of role NEW; from a terminal only
-  boxstep ui [--kind KIND]    the full-screen view of a kind: agents, or the threads that wait on the operator
+  boxstep ui [--kind KIND] [--filter]
+                              the full-screen view of a kind: agents, or the threads that wait on the operator;
+                              with --filter it opens on its filter line, ready to type
   boxstep hook ADAPTER        a harness adapter's hook entry: its hook input on stdin
   boxstep item-hash HANDLE N [--version V]
                               the hash of thread N's headline in HANDLE's instance
@@ -690,7 +692,7 @@ def start_agent(mods, role, folder):
     return surface.start_agent(os.environ, executable, args, path, name)[1]
 
 
-def cmd_ui(kind, paint_once):
+def cmd_ui(kind, paint_once, quick=False):
     """The full-screen view. It reads through agent_rows (agents and terminals) and thread_rows, and goes to a pane or
     reads its screen through the surface adapter that showed it."""
     import ui
@@ -767,7 +769,7 @@ def cmd_ui(kind, paint_once):
                        lambda row, verb: tell(mods, row, verb),
                        lambda row, version, answer: rule_and_watch(mods, row, version, answer), kind, paint_once, new, close, hide,
                        lambda: harness_roles(mods), lambda role, folder: start_agent(mods, role, folder),
-                       link=link, unlink=unlink, beside=beside)
+                       link=link, unlink=unlink, beside=beside, quick=quick)
     except ValueError as e:
         print("boxstep: %s" % e, file=sys.stderr)
         return 2
@@ -1018,9 +1020,9 @@ def main(argv):
     if argv[:1] == ["role"] and len(argv) == 3:
         return cmd_role(argv[1], argv[2])
     if argv[:1] == ["ui"]:
-        rest = [a for a in argv[1:] if a != "--paint-once"]
+        rest = [a for a in argv[1:] if a not in ("--paint-once", "--filter")]
         if rest == [] or (len(rest) == 2 and rest[0] == "--kind"):
-            return cmd_ui(rest[1] if rest else "agents", "--paint-once" in argv)
+            return cmd_ui(rest[1] if rest else "agents", "--paint-once" in argv, "--filter" in argv)
     if argv[:1] == ["item-hash"] and (len(argv) == 3 or (len(argv) == 5 and argv[3] == "--version")):
         return cmd_item_hash(argv[1], argv[2], argv[4] if len(argv) == 5 else "1")
     number = len(argv) > 1 and bool(ingest.NUMBER.fullmatch(argv[1]))
