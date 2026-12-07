@@ -166,6 +166,7 @@ def terminals(env):
             tab.update({t["tab_id"]: t.get("label") for t in _call(binary, "tab", "list", "--workspace", w)["tabs"]})
         return [{
             "pane": p["pane_id"],
+            "id": p.get("terminal_id") or None,
             "title": p.get("terminal_title") or None,
             "place": "%s / %s" % (ws.get(p.get("workspace_id")) or p.get("workspace_id"),
                                   tab.get(p.get("tab_id")) or p.get("tab_id")),
@@ -173,6 +174,43 @@ def terminals(env):
         } for p in panes if not p.get("agent") and p["pane_id"] != env.get("HERDR_PANE_ID")]
     except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError):
         return None
+
+
+def terminal_ids(env):
+    """herdr's own id for every terminal it has, whatever runs in it, or None when it can't be
+    asked. A pane's name can be given again after it closes; this id is not."""
+    binary = _binary(env)
+    if not binary:
+        return None
+    try:
+        return [p["terminal_id"] for p in _call(binary, "pane", "list")["panes"] if p.get("terminal_id")]
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError):
+        return None
+
+
+def open_terminal_beside(env, pane=None):
+    """A new terminal for work beside the agent in `pane`: a tab of its own in that pane's
+    workspace, started in its folder. With no pane, a workspace of its own. Returns
+    ({"pane", "id"}, None), or (None, why it couldn't).
+
+    INVARIANT: it is not shown; the caller goes to it once it has recorded what it is for."""
+    binary = _binary(env)
+    if not binary:
+        return None, "herdr can't be found"
+    try:
+        if pane:
+            beside = _call(binary, "pane", "get", pane)["pane"]
+            asked = ["tab", "create", "--workspace", beside["workspace_id"],
+                     "--cwd", beside.get("foreground_cwd") or beside.get("cwd") or env.get("HOME") or os.path.expanduser("~")]
+        else:
+            asked = ["workspace", "create", "--cwd", env.get("HOME") or os.path.expanduser("~")]
+        out = subprocess.run([binary, *asked, "--no-focus"], capture_output=True, text=True, timeout=5)
+        if out.returncode:
+            return None, "herdr could not open a terminal: %s" % ((out.stderr or out.stdout).strip()[:120] or "exit %d" % out.returncode)
+        made = json.loads(out.stdout)["result"]["root_pane"]
+        return {"pane": made["pane_id"], "id": made.get("terminal_id") or None}, None
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as exc:
+        return None, "herdr could not open a terminal: %s" % exc
 
 
 def open_terminal(env):

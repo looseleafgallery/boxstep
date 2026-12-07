@@ -1,9 +1,14 @@
 # boxstep handoff
 
-Updated 2026-12-07T18:46Z.
+Updated 2026-12-07T19:08Z.
 
 ## State
 
+- **An agent's own view** (2026-12-07T19:08Z): in `:agents`, `l` or right-arrow opens one agent's
+  panes, the terminals linked to it and its threads; `n` there opens a terminal beside it, already
+  linked. `:terminals` shows which agent each terminal is linked to; `L` links, `u` unlinks. A
+  link is the operator's, kept in `index.json`, and ends with its terminal (I7, added the same
+  day). Detail: `core/HANDOFF.md`.
 - **A role can be renamed** (2026-12-07T14:45Z): `boxstep role <old> <new>`, from a terminal. An
   agent role was renamed where it is defined, and its instance, with open threads, stayed under
   the old role, so a session started in the new role got a new, empty instance. Detail:

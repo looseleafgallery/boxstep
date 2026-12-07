@@ -73,7 +73,7 @@ class SurfaceTest(unittest.TestCase):
         self.assertEqual(adapter.focus({"PATH": "/nonexistent", "HOME": "/nonexistent"}, "w1:p2"), "herdr can't be found")
 
     LISTS = """case "$1 $2" in
-"pane list") echo '{"result": {"panes": [{"pane_id": "w1:p1", "tab_id": "w1:t1", "workspace_id": "w1", "agent": "claude", "cwd": "/home/u"}, {"pane_id": "w3:p1", "tab_id": "w3:t1", "workspace_id": "w3", "agent": null, "cwd": "/home/u", "foreground_cwd": "/home/u/repo", "terminal_title": null}, {"pane_id": "w4:p2", "tab_id": "w4:t9", "workspace_id": "w4", "agent": null, "cwd": "/tmp", "terminal_title": "nvim"}, {"pane_id": "w5:p1", "tab_id": "w5:t1", "workspace_id": "w5", "agent": null, "cwd": "/home/u"}]}}' ;;
+"pane list") echo '{"result": {"panes": [{"pane_id": "w1:p1", "tab_id": "w1:t1", "workspace_id": "w1", "agent": "claude", "cwd": "/home/u", "terminal_id": "term_1"}, {"pane_id": "w3:p1", "tab_id": "w3:t1", "workspace_id": "w3", "agent": null, "cwd": "/home/u", "foreground_cwd": "/home/u/repo", "terminal_title": null}, {"pane_id": "w4:p2", "tab_id": "w4:t9", "workspace_id": "w4", "agent": null, "cwd": "/tmp", "terminal_title": "nvim", "terminal_id": "term_4"}, {"pane_id": "w5:p1", "tab_id": "w5:t1", "workspace_id": "w5", "agent": null, "cwd": "/home/u"}]}}' ;;
 "workspace list") echo '{"result": {"workspaces": [{"workspace_id": "w1", "label": "~"}, {"workspace_id": "w3", "label": "repo"}, {"workspace_id": "w4"}, {"workspace_id": "w5", "label": "view"}]}}' ;;
 "tab list") echo "$4" >> "$(dirname "$0")/asked"; echo '{"result": {"tabs": [{"tab_id": "w3:t1", "label": "1"}]}}' ;;
 "agent focus") echo '{"error":{"code":"agent_not_found"}}'; exit 1 ;;
@@ -83,11 +83,38 @@ esac"""
     def test_terminals_are_the_panes_with_no_agent_but_the_callers_own(self):
         env, tmp = self.herdr(self.LISTS)
         self.assertEqual(adapter.terminals(dict(env, HERDR_PANE_ID="w5:p1")), [
-            {"pane": "w3:p1", "title": None, "place": "repo / 1", "dir": "repo"},
-            {"pane": "w4:p2", "title": "nvim", "place": "w4 / w4:t9", "dir": "tmp"}])
+            {"pane": "w3:p1", "id": None, "title": None, "place": "repo / 1", "dir": "repo"},
+            {"pane": "w4:p2", "id": "term_4", "title": "nvim", "place": "w4 / w4:t9", "dir": "tmp"}])
         with open(os.path.join(tmp, "asked")) as f:
             self.assertNotIn("w1", f.read().split())  # a workspace of agents only is not asked about
         self.assertIsNone(adapter.terminals({"PATH": "/nonexistent", "HOME": "/nonexistent"}))
+
+    def test_terminal_ids_are_herdrs_own_for_every_terminal_whatever_runs_in_it(self):
+        env, _ = self.herdr(self.LISTS)
+        self.assertEqual(adapter.terminal_ids(dict(env, HERDR_PANE_ID="w5:p1")), ["term_1", "term_4"])  # the agent's too
+        self.assertIsNone(adapter.terminal_ids({"PATH": "/nonexistent", "HOME": "/nonexistent"}))
+
+    BESIDE = """echo "$@" >> "$(dirname "$0")/args"
+case "$1 $2" in
+"pane get") echo '{"result": {"pane": {"pane_id": "w7:p1", "workspace_id": "w7", "cwd": "/home/u", "foreground_cwd": "/code/app"}}}' ;;
+"tab create") %s ;;
+"workspace create") echo '{"result": {"root_pane": {"pane_id": "w9:p1", "terminal_id": "term_9"}}}' ;;
+esac"""
+
+    def test_a_terminal_beside_an_agent_is_a_tab_in_its_workspace_and_folder_and_is_not_shown(self):
+        env, tmp = self.herdr(self.BESIDE % """echo '{"result": {"root_pane": {"pane_id": "w7:p2", "terminal_id": "term_8"}}}'""")
+        self.assertEqual(adapter.open_terminal_beside(env, "w7:p1"), ({"pane": "w7:p2", "id": "term_8"}, None))
+        self.assertEqual(self.asked(tmp), ["pane get w7:p1", "tab create --workspace w7 --cwd /code/app --no-focus"])
+
+    def test_with_no_agent_pane_the_terminal_gets_a_workspace_of_its_own_still_not_shown(self):
+        env, tmp = self.herdr(self.BESIDE % "true")
+        self.assertEqual(adapter.open_terminal_beside(env), ({"pane": "w9:p1", "id": "term_9"}, None))
+        self.assertEqual(self.asked(tmp), ["workspace create --cwd %s --no-focus" % tmp])
+
+    def test_a_terminal_that_could_not_be_opened_says_why(self):
+        env, _ = self.herdr(self.BESIDE % 'echo "workspace w7 not found" >&2; exit 1')
+        self.assertEqual(adapter.open_terminal_beside(env, "w7:p1"), (None, "herdr could not open a terminal: workspace w7 not found"))
+        self.assertEqual(adapter.open_terminal_beside({"PATH": "/nonexistent", "HOME": "/nonexistent"}, "w7:p1"), (None, "herdr can't be found"))
 
     def test_focus_goes_to_a_terminal_by_its_tab(self):
         env, tmp = self.herdr(self.LISTS)

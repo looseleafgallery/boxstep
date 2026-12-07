@@ -1,9 +1,36 @@
 # Inbox handoff
 
-Updated 2026-12-07T18:46Z.
+Updated 2026-12-07T19:08Z.
 
 ## State
 
+- An agent's own view, and terminals linked to an agent (2026-12-07T19:08Z).
+  - **The link.** `index.json` holds `terminals`: `{surface: {terminal id: {instance, at}}}`. It
+    is kept under the terminal, so a terminal has one instance or none (I7). It changes only in
+    `core/index.py`: `terminal_linked` (TerminalLinked; linking again moves it),
+    `terminal_unlinked` (TerminalUnlinked) and `terminals_listed`, which drops the links of
+    terminals the surface no longer has. `agent_rows` calls that on each read, only when
+    something is linked, and stands in for hearing a terminal close. The link is to the
+    instance, so it outlives a session. Nothing is inferred from a folder or a place.
+  - **Why the surface's id and not the pane.** herdr names panes `w7:p2` and can give a name
+    again; it also gives each terminal an id of its own (`terminal_id`), which the adapter
+    returns as `id` on a terminal row and from `terminal_ids`. A terminal with no id can't be
+    linked, and the view says so. Not known: whether herdr keeps these ids when it restores a
+    saved session; if it doesn't, links end at a restart.
+  - **The view.** In `:agents`, `l` or right-arrow opens the selected agent's view (`state.desk`
+    in `core/ui.py`): its panes, its linked terminals, its threads. The load for it, kind
+    `desk` in `cmd_ui`, carries all three lists from one read of the surface. `n` there has the
+    surface adapter open a terminal unshown (`open_terminal_beside`: a tab in the agent's
+    workspace, in its folder), links it, and only then goes to it, so a failure leaves the view
+    up. `:terminals` shows each terminal's agent; `L` picks one to link to, `u` unlinks.
+  - **What `l` was.** A pane's recent screen is now one level deeper: `l` in the agent's view,
+    and still `l` in `:terminals` and on an `:agents` row with no instance.
+  - Not built: an agent seeing or typing into its linked terminals; a command to link from
+    outside the view; the agent's last message in its view.
+  - Tested with stand-ins for herdr. Seen against herdr 0.9.5 by hand: `workspace create
+    --no-focus` and `tab create --workspace --no-focus` return `root_pane` with `pane_id` and
+    `terminal_id`, and `agents --json` gives each real terminal its id. Not seen: the keys
+    pressed in the view inside herdr.
 - `boxstep role <old> <new>` (2026-12-07T14:45Z): `index.role_renamed` gives every instance of
   role `old` the role `new`; `cmd_role` in `core/boxstep.py` runs it under the index lock. Only
   the instance's `role` in `index.json` changes. The handle stays, so the thread log, numbers,

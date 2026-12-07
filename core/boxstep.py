@@ -723,6 +723,39 @@ def cmd_ui(kind, paint_once):
             return str(e)
         return None
 
+    def link(row, handle):
+        try:
+            with index.changing() as idx:
+                index.terminal_linked(idx, row.get("surface"), row.get("id"), handle)
+        except ValueError as e:
+            return str(e)
+        return None
+
+    def unlink(row):
+        with index.changing() as idx:
+            index.terminal_unlinked(idx, row.get("surface"), row.get("id"))
+        return None
+
+    def beside(agent):
+        """A new terminal linked to an agent, then shown: None, or why it couldn't."""
+        mod = surface(agent, "open_terminal_beside") if agent.get("pane") else next(
+            (m for m in mods if hasattr(m, "open_terminal_beside")), None)
+        if not mod:
+            return "nothing here can open a terminal"
+        made, why = mod.open_terminal_beside(os.environ, agent.get("pane"))
+        if why:
+            return why
+        why = link({"surface": mod.NAME, "id": made["id"]}, agent.get("handle"))
+        if why:
+            return "a terminal was opened, but not linked: %s" % why
+        return mod.focus(os.environ, made["pane"])
+
+    def load(kind):
+        if kind == "threads":
+            return thread_rows(mods)
+        rows = agent_rows(mods)
+        return dict(rows, threads=thread_rows(mods, agents=rows)["threads"]) if kind == "desk" else rows
+
     def read(row):
         mod = surface(row, "read")
         if not mod:
@@ -730,10 +763,11 @@ def cmd_ui(kind, paint_once):
         return mod.read(os.environ, row["pane"], 200)
 
     try:
-        return ui.main(lambda kind: thread_rows(mods) if kind == "threads" else agent_rows(mods), focus, read, copy_text,
+        return ui.main(load, focus, read, copy_text,
                        lambda row, verb: tell(mods, row, verb),
                        lambda row, version, answer: rule_and_watch(mods, row, version, answer), kind, paint_once, new, close, hide,
-                       lambda: harness_roles(mods), lambda role, folder: start_agent(mods, role, folder))
+                       lambda: harness_roles(mods), lambda role, folder: start_agent(mods, role, folder),
+                       link=link, unlink=unlink, beside=beside)
     except ValueError as e:
         print("boxstep: %s" % e, file=sys.stderr)
         return 2
@@ -743,14 +777,14 @@ def cmd_ui(kind, paint_once):
 REF = re.compile(r"\s*(?:(%s)(?:\s*#|\s+))?#?(\d+)\s*" % threads.HANDLE.pattern)
 
 
-def thread_rows(mods, now=None):
+def thread_rows(mods, now=None, agents=None):
     """Every open thread of every instance, and those closed in the last 24 hours, one row each:
     first those that wait on the operator, ranked by how many open threads each one holds up and
     then oldest first; then those ruled with no outcome yet; then those that wait on something
     else; then the closed, newest first. Each row carries the pane of the session that holds its
     instance, when one is shown."""
     now = now or time.time()
-    agents = agent_rows(mods)
+    agents = agents or agent_rows(mods)
     held = {row["handle"]: row for row in agents["agents"] if row.get("handle") and row.get("state") == "live"}
     idx = index.read()
     found = []
@@ -876,10 +910,18 @@ def agent_rows(mods):
             "place": pane["place"], "dir": pane["dir"],
         })
     terminals = surface.terminals(os.environ) if panes is not None and hasattr(surface, "terminals") else None
+    linked = index.links(idx, surface.NAME) if terminals is not None else {}
+    if linked and hasattr(surface, "terminal_ids"):
+        listed = surface.terminal_ids(os.environ)
+        if listed is not None and set(linked) - set(listed):
+            with index.changing() as idx:
+                index.terminals_listed(idx, surface.NAME, listed)
+                linked = index.links(idx, surface.NAME)
     return {"agents": rows, "surface": surface.NAME if panes is not None else None, "terminals": [{
         "handle": None, "role": None, "state": "terminal", "session_id": None,
         "title": t.get("title") or t.get("dir") or "terminal", "observed": None, "waiting": 0, "oldest_waiting": None,
         "task": None, "surface": surface.NAME, "pane": t["pane"], "place": t.get("place"), "dir": t.get("dir"),
+        "id": t.get("id"), "linked_to": linked.get(t.get("id")),
     } for t in terminals or []]}
 
 

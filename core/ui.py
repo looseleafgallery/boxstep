@@ -42,15 +42,15 @@ KEYS = [
     ("j / k, arrows", "move, or scroll an open thread or screen"),
     ("G, space / b", "last; a page down / up, in an open thread or screen"),
     ("enter", ":agents :terminals go to the pane.  :threads open the thread; again, go to its agent's pane"),
-    ("l", ":agents :terminals the pane's recent screen.  :threads open the thread"),
-    ("n", ":agents start an agent: its role, then its folder.  :terminals open a new terminal"),
+    ("l, right", ":agents the agent's own view.  there and in :terminals: a pane's recent screen.  :threads open it"),
+    ("n", ":agents start an agent: its role, then its folder.  :terminals, or an agent's view: a new terminal"),
+    ("L / u", ":terminals link the terminal to an agent you pick / make a linked one yours alone again"),
     ("g", ":threads on a go item in the list: send go at once.  elsewhere: first"),
     ("a", ":threads answer the thread: g or n on a go item, or type your answer to a decision; it is sent"),
     ("", "  to the agent's session for the version on screen, and recorded there"),
     ("y", ":threads copy the answer to type in the agent's session"),
     ("Y", "in an open thread: copy a command or a line of its text, whole; with several, pick one"),
-    ("p", ":threads ask the thread's agent to write what you need to decide it; it appears under context"),
-    ("c", ":threads ask the thread's agent to explain it again in its session"),
+    ("p / c", ":threads ask its agent to write what you need to decide it / to explain it again"),
     ("d", ":threads drop it.  :agents :terminals close the pane, or remove a row with no session (y)"),
     ("v", "in an open thread: show or fold its earlier versions"),
     ("f", ":threads only the selected thread's agent; again, or esc, every agent"),
@@ -108,13 +108,15 @@ def agent_cells(row, now):
 
 # ── :terminals ───────────────────────────────────────────────────────────────
 
-TERMINAL_HEAD = ["TERMINAL", "TITLE", "PLACE"]
+TERMINAL_HEAD = ["TERMINAL", "TITLE", "AGENT", "PLACE"]
 
 
 def terminal_cells(row, now):
-    """A terminal is named by its folder; its own title is shown when it has one."""
+    """A terminal is named by its folder; its own title is shown when it has one. One linked to an
+    agent carries that agent's handle; one with none is the operator's own."""
     folder, title = clean(row.get("dir")), clean(row.get("title"))
-    return [folder or title or "terminal", title if title and title != folder else "-", clean(row.get("place")) or "-"]
+    return [folder or title or "terminal", title if title and title != folder else "-",
+            clean(row.get("linked_to")) or "-", clean(row.get("place")) or "-"]
 
 
 # ── :threads ─────────────────────────────────────────────────────────────────
@@ -299,7 +301,7 @@ def thread_lines(row, now, width, unfold=False):
 # kind: (header, a row's key, a row's cells, the columns that narrow first)
 LISTS = {
     "agents": (AGENT_HEAD, agent_key, agent_cells, (6, 7)),
-    "terminals": (TERMINAL_HEAD, agent_key, terminal_cells, (0, 2)),
+    "terminals": (TERMINAL_HEAD, agent_key, terminal_cells, (0, 3)),
     "threads": (THREAD_HEAD, thread_key, thread_cells, (5, 2)),
 }
 
@@ -350,6 +352,8 @@ class State:
         self.answering = None  # (row, version) while an answer to a decision is being typed
         self.picking = None   # {"name", "pieces", "at"} while a piece of a thread's text is picked to copy
         self.starting = None  # {"roles", "at", "role"} while a new agent's role, then its folder, is chosen
+        self.desk = None      # {"handle", "at"} while one agent's own view is open, over :agents
+        self.linking = None   # {"row", "handles", "at"} while the agent a terminal is linked to is picked
         self.again = None     # the thread whose one command Y just copied: the next key, if Y, lists the rest
         self.help = False
         self.message = ""
@@ -398,13 +402,16 @@ class State:
         list closes, and the view says so."""
         before = self.index(self.visible(now))
         self.data[self.kind] = list((data or {}).get(self.kind) or [])
+        for kind in KINDS:  # a load can carry more than was asked for: an agent's view needs all three
+            if kind != self.kind and kind in (data or {}):
+                self.data[kind] = list(data[kind] or [])
         self.surface = (data or {}).get("surface")
         visible = self.visible(now)
         keys = [self.key(row) for row, _ in visible]
         if self.selected not in keys:
             self.shifted = self.selected is not None and bool(keys)
             self.selected = keys[min(before, len(keys) - 1)] if keys else None
-        if self.detail and self.detail["type"] == "thread" and self.kind == "threads" and not self.opened():
+        if self.detail and self.detail["type"] == "thread" and (self.kind == "threads" or self.desk) and not self.opened():
             self.message = "%s#%s is closed or gone" % tuple(clean(part) for part in self.detail["key"])
             self.detail = self.picking = None
 
@@ -512,6 +519,95 @@ def _start(state, key):
         return "quit"
     else:
         state.starting, state.message = None, "cancelled: nothing started"
+    return None
+
+
+def desk_rows(state):
+    """What an agent's view lists, as [(part, row)]: its panes, the terminals linked to it, its
+    threads."""
+    handle = state.desk["handle"]
+    return ([("pane", row) for row in state.data["agents"] if row.get("handle") == handle]
+            + [("terminal", row) for row in state.data["terminals"] if row.get("linked_to") == handle]
+            + [("thread", row) for row in state.data["threads"] if row.get("handle") == handle])
+
+
+def desk_key(part, row):
+    return (part,) + tuple(thread_key(row) if part == "thread" else agent_key(row))
+
+
+def _desk_at(state, rows):
+    found = [desk_key(part, row) for part, row in rows]
+    return found.index(state.desk["at"]) if state.desk["at"] in found else 0
+
+
+def _in_desk(state, key):
+    """A key in an agent's view."""
+    rows = desk_rows(state)
+    at = _desk_at(state, rows)
+    part, row = rows[at] if rows else (None, None)
+    if key in ("ESC", "h", "LEFT", "BACKSPACE"):
+        state.desk = None
+        return "reload"
+    if key == "q":
+        return "quit"
+    if key == "?":
+        state.help = True
+    elif key == "r":
+        return "reload"
+    elif key == "n":
+        shown = next((r for p, r in rows if p == "pane" and r.get("pane")), None)
+        return ("beside", shown or {"handle": state.desk["handle"]})
+    elif key in ("j", "DOWN", "k", "UP", "g", "G") and rows:
+        at = {"j": at + 1, "DOWN": at + 1, "k": at - 1, "UP": at - 1, "g": 0, "G": len(rows) - 1}[key]
+        state.desk["at"] = desk_key(*rows[max(0, min(at, len(rows) - 1))])
+    elif row is None:
+        pass
+    elif part == "thread" and key in ("ENTER", "l"):
+        state.detail = {"type": "thread", "key": thread_key(row), "scroll": 0, "unfold": False}
+    elif key == "ENTER":
+        return _go(state, row)
+    elif key == "l":
+        if not row.get("pane"):
+            state.message = "%s has no pane to read (%s)" % (clean(row.get("handle") or row.get("title")) or "it", clean(row.get("state")))
+            return None
+        return ("read", row)
+    elif key == "d" and part != "thread":
+        return _close(state, row)
+    elif key == "u" and part == "terminal":
+        return ("unlink", row)
+    return None
+
+
+def link_with(state, row):
+    """L on a terminal: lists the agents to pick the one it is linked to."""
+    handles = []
+    for agent in state.data["agents"]:
+        if agent.get("handle") and agent["handle"] not in handles:
+            handles.append(agent["handle"])
+    if not row.get("id"):
+        state.message = "this terminal can't be told from another, so it can't be linked"
+    elif not handles:
+        state.message = "there is no agent to link it to"
+    else:
+        at = handles.index(row["linked_to"]) if row.get("linked_to") in handles else 0
+        state.linking = {"row": row, "handles": handles, "at": at}
+
+
+def _link(state, key):
+    """A key while the agent a terminal is linked to is picked."""
+    linking = state.linking
+    if key in ("j", "DOWN", "k", "UP", "g", "G"):
+        at = {"j": linking["at"] + 1, "DOWN": linking["at"] + 1, "k": linking["at"] - 1, "UP": linking["at"] - 1,
+              "g": 0, "G": len(linking["handles"]) - 1}[key]
+        linking["at"] = max(0, min(at, len(linking["handles"]) - 1))
+    elif key == "ENTER":
+        state.linking = None
+        return ("link", linking["row"], linking["handles"][linking["at"]])
+    elif key == "q":
+        state.linking = None
+        return "quit"
+    else:
+        state.linking, state.message = None, "cancelled: nothing linked"
     return None
 
 
@@ -625,7 +721,7 @@ def _in_detail(state, key, again=None):
 def press(state, key, now):
     """One key. `key` is a character, or a name: UP, DOWN, LEFT, PGUP, PGDN, ENTER, ESC, BACKSPACE.
     Returns None, "quit", "reload", ("new",), ("roles",), ("start", role, folder), ("close", row), ("hide", row), ("focus", row), ("read", row), ("copy", text, what to say),
-    ("tell", row, verb) or ("rule", row, version, answer)."""
+    ("tell", row, verb), ("rule", row, version, answer), ("beside", agent row), ("link", row, handle) or ("unlink", row)."""
     if state.confirm is not None:
         (_, results, *cancelled), state.confirm = state.confirm, None
         state.message = "" if key in results else (cancelled or ["cancelled: nothing sent"])[0]
@@ -639,7 +735,7 @@ def press(state, key, now):
         elif key == "ENTER":
             state.entry = None
             if mark == ":":
-                state.detail = None
+                state.detail = state.desk = None
                 return switch(state, text)
             if mark == "=":
                 (row, version), state.answering = state.answering, None
@@ -676,12 +772,18 @@ def press(state, key, now):
         return _pick(state, key)
     if state.starting is not None:
         return _start(state, key)
+    if state.linking is not None:
+        return _link(state, key)
+    if key == "RIGHT":
+        key = "l"
     if key == ":":
         state.entry = (":", "")
         return None
     if state.detail is not None and (state.detail["type"] != "thread" or state.opened()):
         return _in_detail(state, key, again)
     state.detail = None
+    if state.desk is not None:
+        return _in_desk(state, key)
     visible = state.visible(now)
     at = state.index(visible)
     row = visible[at][0] if visible else None
@@ -729,6 +831,16 @@ def press(state, key, now):
         return _go(state, row)
     elif state.kind in ("agents", "terminals") and key == "d":
         return _close(state, row)
+    elif state.kind == "agents" and key == "l" and row.get("handle"):
+        state.desk = {"handle": row["handle"], "at": None}
+        return "reload"
+    elif state.kind == "terminals" and key == "L":
+        link_with(state, row)
+    elif state.kind == "terminals" and key == "u":
+        if not row.get("linked_to"):
+            state.message = "%s is linked to no agent" % (clean(row.get("dir") or row.get("title")) or "it")
+            return None
+        return ("unlink", row)
     elif state.kind in ("agents", "terminals") and key == "l":
         if not row.get("pane"):
             state.message = "%s has no pane to read (%s)" % (clean(row.get("handle") or row.get("title")) or "it", clean(row.get("state")))
@@ -753,8 +865,10 @@ def show_screen(state, row, text):
 # ── drawing ──────────────────────────────────────────────────────────────────
 
 FOOT = {
-    "agents": "enter go to pane   n new agent   l its screen   d close or remove   / filter   : kind   ? keys   q quit",
-    "terminals": "enter go to it   n new terminal   l its screen   d close   / filter   : kind   ? keys   q quit",
+    "agents": "enter go to pane   l its view   n new agent   d close or remove   / filter   : kind   ? keys   q quit",
+    "terminals": "enter go to it   n new terminal   l its screen   L link to an agent   u unlink   d close   / filter   : kind   ? keys   q quit",
+    "desk": "enter go to it, or open the thread   n new linked terminal   l its screen   u unlink   d close   esc back   ? keys   q quit",
+    "link": "enter link it   j/k move   esc back",
     "threads": "enter open   g go   a answer   y copy   p printout   c discuss   d drop   f its agent only   / filter   : kind   ? keys   q quit",
     "thread": "a answer   y/Y copy   p printout   c discuss   d drop   enter go to pane   v versions   esc back",
     "pick": "enter copy it   j/k move   esc back",
@@ -806,6 +920,51 @@ def _start_screen(state, width, height):
     return _foot(state, FOOT["start"], width, height, lines)
 
 
+def _link_screen(state, width, height):
+    linking = state.linking
+    room = max(height - 3, 0)
+    at = linking["at"]
+    top = max(0, at - room + 1) if at >= room else 0
+    name = clean(linking["row"].get("dir") or linking["row"].get("title")) or "terminal"
+    lines = [((":terminals  link %s to which agent?   %d of %d" % (name, at + 1, len(linking["handles"])))[:width], "head"), ("", "")]
+    for i, handle in list(enumerate(linking["handles"]))[top:top + room]:
+        lines.append((("  " + clean(handle))[:max(width, 0)], "selected" if i == at else ""))
+    return _foot(state, FOOT["link"], width, height, lines)
+
+
+DESK = (  # part, its heading, the table's head, a row's cells, the columns that narrow first, what an empty one says
+    ("pane", "its panes", AGENT_HEAD, agent_cells, (6, 7), "no session runs in it"),
+    ("terminal", "terminals linked to it", ["TERMINAL", "TITLE", "PLACE"],
+     lambda row, now: [c for i, c in enumerate(terminal_cells(row, now)) if i != 2], (0, 2), "none; n opens one"),
+    ("thread", "its threads", THREAD_HEAD, thread_cells, (5, 2), "nothing open"),
+)
+
+
+def _desk_screen(state, now, width, height):
+    rows = desk_rows(state)
+    at = _desk_at(state, rows)
+    body, chosen, n = [], 0, 0
+    for part, heading, head, cells, give, nothing in DESK:
+        mine = [row for p, row in rows if p == part]
+        body += [("", ""), (heading[:width], "head")]
+        if not mine:
+            body.append((("  " + nothing)[:width], "dim"))
+            continue
+        head, lines = table(head, [cells(row, now) for row in mine], width, give)
+        body.append((head, "dim"))
+        for row, text in zip(mine, lines):
+            if n == at:
+                chosen = len(body)
+            quiet = part == "thread" and row.get("group") != "waiting"
+            body.append((text, "selected" if n == at else "dim" if quiet else ""))
+            n += 1
+    room = max(height - 2, 0)
+    top = max(0, chosen - room + 1) if chosen >= room else 0
+    lines = [((":agents  %s" % clean(state.desk["handle"]))[:width], "head")] + body[top:top + room]
+    usual = ("" if state.surface else "no surface: panes unknown   ") + FOOT["desk"]
+    return _foot(state, usual, width, height, lines)
+
+
 def _detail_screen(state, now, width, height):
     detail = state.detail
     if detail["type"] == "thread":
@@ -834,8 +993,12 @@ def screen(state, now, width, height):
         return _pick_screen(state, width, height)
     if state.starting is not None:
         return _start_screen(state, width, height)
+    if state.linking is not None:
+        return _link_screen(state, width, height)
     if state.detail is not None and (state.detail["type"] != "thread" or state.opened()):
         return _detail_screen(state, now, width, height)
+    if state.desk is not None:
+        return _desk_screen(state, now, width, height)
     visible = state.visible(now)
     if state.filter:
         count = "%d of %d" % (len(visible), len(state.of_agent()))
@@ -870,7 +1033,7 @@ def screen(state, now, width, height):
     return _foot(state, usual, width, height, lines)
 
 
-NAMES = {curses.KEY_UP: "UP", curses.KEY_DOWN: "DOWN", curses.KEY_LEFT: "LEFT", curses.KEY_NPAGE: "PGDN",
+NAMES = {curses.KEY_UP: "UP", curses.KEY_DOWN: "DOWN", curses.KEY_LEFT: "LEFT", curses.KEY_RIGHT: "RIGHT", curses.KEY_NPAGE: "PGDN",
          curses.KEY_PPAGE: "PGUP", curses.KEY_ENTER: "ENTER", 10: "ENTER", 13: "ENTER",
          27: "ESC", curses.KEY_BACKSPACE: "BACKSPACE", 127: "BACKSPACE", 8: "BACKSPACE"}
 
@@ -903,7 +1066,7 @@ def watch(check, late, wait=WATCH_S, clock=time.time, sleep=time.sleep):
 
 
 def run(stdscr, load, focus, read, copy, tell, rule, kind="agents", paint_once=False, new=None, close=None, hide=None,
-        roles=None, start=None):
+        roles=None, start=None, link=None, unlink=None, beside=None):
     curses.curs_set(0)
     try:
         curses.use_default_colors()
@@ -916,7 +1079,7 @@ def run(stdscr, load, focus, read, copy, tell, rule, kind="agents", paint_once=F
 
     def reload():
         try:
-            state.loaded(load(state.kind), time.time())
+            state.loaded(load("desk" if state.desk else state.kind), time.time())
         except Exception as exc:  # the view stays up and says what failed
             state.message = "could not load: %s" % clean(exc)
 
@@ -938,7 +1101,7 @@ def run(stdscr, load, focus, read, copy, tell, rule, kind="agents", paint_once=F
         try:
             got = stdscr.get_wch()
         except curses.error:  # the timer
-            if state.entry is None and not state.help and state.picking is None and state.starting is None:
+            if state.entry is None and not state.help and state.picking is None and state.starting is None and state.linking is None:
                 reload()
             continue
         key = key_of(got)
@@ -956,6 +1119,19 @@ def run(stdscr, load, focus, read, copy, tell, rule, kind="agents", paint_once=F
             state.message = why
         elif result and result[0] == "roles":
             start_with(state, roles() if roles else [])
+        elif result and result[0] == "beside":
+            why = beside(result[1]) if beside else "nothing here can open a terminal"
+            if not why:
+                return 0
+            state.message = why
+        elif result and result[0] == "link":
+            why = link(result[1], result[2]) if link else "nothing here can link a terminal"
+            reload()
+            state.message = why or "linked to %s" % clean(result[2])
+        elif result and result[0] == "unlink":
+            why = unlink(result[1]) if unlink else "nothing here can unlink a terminal"
+            reload()
+            state.message = why or "unlinked from %s: it is yours alone again" % clean(result[1].get("linked_to"))
         elif result and result[0] == "start":
             state.message = "starting %s" % clean(result[1])
             paint()
@@ -1001,8 +1177,9 @@ def run(stdscr, load, focus, read, copy, tell, rule, kind="agents", paint_once=F
 
 
 def main(load, focus, read, copy, tell, rule, kind="agents", paint_once=False, new=None, close=None, hide=None,
-         roles=None, start=None):
+         roles=None, start=None, link=None, unlink=None, beside=None):
     if kind not in KINDS:
         raise ValueError("no kind called %s; there is: %s" % (kind, ", ".join(KINDS)))
     locale.setlocale(locale.LC_ALL, "")  # so the terminal's characters are read whole
-    return curses.wrapper(run, load, focus, read, copy, tell, rule, kind, paint_once, new, close, hide, roles, start)
+    return curses.wrapper(run, load, focus, read, copy, tell, rule, kind, paint_once, new, close, hide, roles, start,
+                          link, unlink, beside)

@@ -6,7 +6,7 @@ Updated 2026-12-05T07:44Z.
 
 - `boxstep ui` (`core/ui.py`, plugin `boxstep.ui` in `adapters/herdr/ui/`) shows the same rows
   and goes to a pane. It is meant to take this picker's place once the operator has used it; the
-  picker is unchanged until then. In the view `l` shows the selected agent's recent screen.
+  picker is unchanged until then. In the view `l` opens the selected agent's own view, where `l` again shows its recent screen.
 
 - alt+f opens the `boxstep.pick` popup: every agent pane by its instance handle (`dev`,
   `dev.2`) when boxstep has indexed its session, else its terminal title, with its waiting count,
