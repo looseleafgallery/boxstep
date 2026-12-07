@@ -54,7 +54,7 @@ KEYS = [
     ("d", ":threads drop it.  :agents :terminals close the pane, or remove a row with no session (y)"),
     ("v", "in an open thread: show or fold its earlier versions"),
     ("f", ":threads only the selected thread's agent; again, or esc, every agent"),
-    ("/ and :", "filter this list (enter keeps it, esc clears it) / switch kind: agents, threads, terminals"),
+    ("/ and :", "filter this list (enter keeps it, esc clears it; arrows work) / switch kind: agents, threads, terminals"),
     ("r / ?", "reload now / these keys"),
     ("esc / q", "back: close this, clear the filter, then quit / quit"),
 ]
@@ -347,6 +347,7 @@ class State:
         self.only = None      # the handle of the one agent whose threads are listed, or None for all
         self.shifted = False  # a reload took the selected row away and chose another: the next g only says so
         self.entry = None     # (":" or "/", text typed so far) while a line is being typed
+        self.quick = False    # the view opened on its filter: enter there goes straight to the selected row
         self.detail = None    # an open thread or screen: {"type", "scroll", ...}
         self.confirm = None   # (the question, {key: what it returns}) while one of those keys is waited for
         self.answering = None  # (row, version) while an answer to a decision is being typed
@@ -728,6 +729,18 @@ def press(state, key, now):
         return results.get(key)
     if state.entry is not None:
         mark, text = state.entry
+        if mark == "/" and key in ("UP", "DOWN"):
+            visible = state.visible(now)
+            if visible:
+                at = state.index(visible) + (1 if key == "DOWN" else -1)
+                state.selected = state.key(visible[max(0, min(at, len(visible) - 1))][0])
+            return None
+        if mark == "/" and (key == "RIGHT" or (key == "ENTER" and state.quick)):
+            # The filter stays and the key acts on the selected row, as it does in the list.
+            state.entry, state.quick = None, False
+            return press(state, key, now)
+        if key in ("ESC", "ENTER"):
+            state.quick = False
         if key == "ESC":
             state.entry = None
             if mark == "/":
@@ -891,6 +904,8 @@ def _foot(state, usual, width, height, lines):
         foot = "start %s in (enter starts it, esc cancels): %s" % (clean(state.starting["role"]), state.entry[1])
     elif state.entry is not None:
         foot = state.entry[0] + state.entry[1]
+        if state.quick:
+            foot += "     type to filter   enter go to it   up/down move   right its view   esc for the keys"
     else:
         foot = clean(state.message) or usual
     plain = state.confirm is not None or state.entry is not None or state.message
@@ -1066,7 +1081,7 @@ def watch(check, late, wait=WATCH_S, clock=time.time, sleep=time.sleep):
 
 
 def run(stdscr, load, focus, read, copy, tell, rule, kind="agents", paint_once=False, new=None, close=None, hide=None,
-        roles=None, start=None, link=None, unlink=None, beside=None):
+        roles=None, start=None, link=None, unlink=None, beside=None, quick=False):
     curses.curs_set(0)
     try:
         curses.use_default_colors()
@@ -1075,6 +1090,8 @@ def run(stdscr, load, focus, read, copy, tell, rule, kind="agents", paint_once=F
     curses.set_escdelay(25)
     styles = {"": 0, "head": curses.A_BOLD, "selected": curses.A_REVERSE, "dim": curses.A_DIM}
     state = State(kind)
+    if quick:
+        state.entry, state.quick = ("/", ""), True
     stdscr.timeout(RELOAD_S * 1000)
 
     def reload():
@@ -1177,9 +1194,9 @@ def run(stdscr, load, focus, read, copy, tell, rule, kind="agents", paint_once=F
 
 
 def main(load, focus, read, copy, tell, rule, kind="agents", paint_once=False, new=None, close=None, hide=None,
-         roles=None, start=None, link=None, unlink=None, beside=None):
+         roles=None, start=None, link=None, unlink=None, beside=None, quick=False):
     if kind not in KINDS:
         raise ValueError("no kind called %s; there is: %s" % (kind, ", ".join(KINDS)))
     locale.setlocale(locale.LC_ALL, "")  # so the terminal's characters are read whole
     return curses.wrapper(run, load, focus, read, copy, tell, rule, kind, paint_once, new, close, hide, roles, start,
-                          link, unlink, beside)
+                          link, unlink, beside, quick)

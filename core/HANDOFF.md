@@ -1,9 +1,17 @@
 # Inbox handoff
 
-Updated 2026-12-07T19:08Z.
+Updated 2026-12-07T19:34Z.
 
 ## State
 
+- Opening on the filter (2026-12-07T19:34Z): `boxstep ui --filter` starts with the filter line
+  open and `state.quick` set, and the herdr plugin's `agents` pane now runs it (plugin 0.3.2).
+  Typing narrows the list; up and down move; enter leaves the line and acts as enter on the
+  selected row; right-arrow likewise; esc clears the filter and gives the usual keys. `quick`
+  ends with the first enter or esc, so a filter begun later with `/` keeps its old enter. Up,
+  down and right now also work in a `/` filter, where they did nothing. `:threads` and
+  `:terminals` open as before. Not seen: the popup opened by its key inside herdr, and whether
+  herdr reads a changed manifest command without the plugin being loaded again.
 - An agent's own view, and terminals linked to an agent (2026-12-07T19:08Z).
   - **The link.** `index.json` holds `terminals`: `{surface: {terminal id: {instance, at}}}`. It
     is kept under the terminal, so a terminal has one instance or none (I7). It changes only in

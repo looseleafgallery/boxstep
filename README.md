@@ -21,6 +21,9 @@ long. Enter goes to its pane.
 
 ![The folder a new agent starts in, on the bottom line](docs/img/new-agent-folder.png)
 
+**Type to find one.** Opened from its key, the agents list starts on its filter: type a few
+letters, enter goes to the agent. Esc gives the other keys.
+
 **One agent's work in one place.** `l` or right-arrow opens an agent's own view: its panes, the
 terminals you linked to it, and its threads. `n` there opens a terminal beside the agent, already
 linked. Left-arrow goes back.
