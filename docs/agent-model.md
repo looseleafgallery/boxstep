@@ -104,7 +104,8 @@ boxstep's core names no harness and no multiplexer. Two kinds of adapter connect
 - A **harness adapter** turns the harness's hooks into session events (started, renamed, ended)
   and passes on what you typed. Claude Code is the one here.
 - A **surface adapter** says where sessions are shown, and goes to, reads, opens and closes
-  panes. herdr is the one here.
+  panes. herdr is the one here. What core asks of one is
+  [`../core/SURFACE.md`](../core/SURFACE.md).
 
 ## Known limits
 
