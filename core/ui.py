@@ -1188,9 +1188,10 @@ def run(stdscr, load, focus, read, copy, tell, rule, kind="agents", paint_once=F
     state = State(kind)
     if desk and kind == "agents":
         open_desk(state, desk)
-    elif quick:
-        state.entry, state.quick = ("/", ""), True
+    else:
         state.message = message
+        if quick:
+            state.entry, state.quick = ("/", ""), True
     stdscr.timeout(RELOAD_S * 1000)
 
     def reload():

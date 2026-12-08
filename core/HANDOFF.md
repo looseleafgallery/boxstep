@@ -8,14 +8,15 @@ Updated 2026-12-07T19:49Z.
   one agent's view at once. `agent_here` in `core/boxstep.py` asks the surface adapter where the
   operator is (`here`: the pane named in `BOXSTEP_HERE`, else the focused one), then takes the
   instance whose session is shown in that pane, else the one its terminal is linked to (I7).
-  With neither, the list opens on its filter and says the pane belongs to no agent. The herdr
+  With neither, the list opens and says the pane belongs to no agent. The herdr
   plugin has a pane `agent` that runs it (plugin 0.3.3); a key should open it with
   `--env BOXSTEP_HERE=$HERDR_ACTIVE_PANE_ID`, since herdr gives a key's command the pane it was
   pressed in. Tested with a stand-in herdr. Not seen: the popup from a key inside herdr, and
   whether herdr still reports the pane underneath as focused while a popup is open (the reason
   the key passes the pane itself).
 - Opening on the filter (2026-12-07T19:34Z): `boxstep ui --filter` starts with the filter line
-  open and `state.quick` set, and the herdr plugin's `agents` pane now runs it (plugin 0.3.2).
+  open and `state.quick` set. The herdr plugin's `agents` pane ran it from plugin 0.3.2 until
+  0.3.4 (2026-12-08T00:24Z), when the operator went back to the plain list; nothing runs it now.
   Typing narrows the list; up and down move; enter leaves the line and acts as enter on the
   selected row; right-arrow likewise; esc clears the filter and gives the usual keys. `quick`
   ends with the first enter or esc, so a filter begun later with `/` keeps its old enter. Up,
