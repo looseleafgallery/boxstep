@@ -1,17 +1,20 @@
 # boxstep handoff
 
-Updated 2026-12-08T00:10Z.
+Updated 2026-12-08T00:24Z.
 
 ## State
 
+- **The agents list opens plain again** (2026-12-08T00:24Z): the plugin's `agents` pane no longer
+  passes `--filter`, and `--here` from a pane with no agent opens the plain list. The operator
+  found he rarely searches for an agent. `boxstep ui --filter` is still there.
 - **The agent's view is tabs** (2026-12-08T00:10Z): the agent on one line, then `threads`,
   `terminals`, `screen` and, for an agent in several panes, `panes`, one shown at a time; tab and
   shift-tab move between them, and each list part has its list's own keys. See `core/HANDOFF.md`.
 - **A view of the agent you are with** (2026-12-07T19:49Z): `boxstep ui --kind agents --here`, and
   the plugin pane `agent`, open the view of the agent whose pane, or linked terminal, you are
   in. Detail: `core/HANDOFF.md`.
-- **The agents list opens on its filter** (2026-12-07T19:34Z): from its key, type to narrow the
-  list and press enter to go; esc gives the other keys. `boxstep ui --filter`. Detail:
+- **The agents list can open on its filter** (2026-12-07T19:34Z): type to narrow the
+  list and press enter to go; esc gives the other keys. `boxstep ui --filter`; no key runs it now. Detail:
   `core/HANDOFF.md`.
 - **An agent's own view** (2026-12-07T19:08Z): in `:agents`, `l` or right-arrow opens one agent's
   panes, the terminals linked to it and its threads; `n` there opens a terminal beside it, already

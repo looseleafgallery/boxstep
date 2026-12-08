@@ -1458,10 +1458,11 @@ esac
         self.assertEqual(code, 0)
         self.assertIn(":agents  dev", out)
 
-    def test_here_in_a_terminal_of_his_own_opens_the_list_on_its_filter_and_says_so(self):
-        code, out = self.run_ui("--kind", "agents", "--here", send=b"\x1bq", env=self.here("w9:p1"), shown=b"pick one")
-        self.assertEqual(code, 0)
+    def test_here_in_a_terminal_of_his_own_opens_the_list_with_its_usual_keys_and_says_so(self):
+        code, out = self.run_ui("--kind", "agents", "--here", send=b"q", env=self.here("w9:p1"), shown=b"pick one")
+        self.assertEqual(code, 0)       # q quits: no filter line is open
         self.assertIn("this pane belongs to no agent; pick one", out)
+        self.assertNotIn("type to filter", out)
         self.assertIn(":agents  1", out)
         self.assertNotIn("its threads", out)
 

@@ -21,8 +21,8 @@ long. Enter goes to its pane.
 
 ![The folder a new agent starts in, on the bottom line](docs/img/new-agent-folder.png)
 
-**Type to find one.** Opened from its key, the agents list starts on its filter: type a few
-letters, enter goes to the agent. Esc gives the other keys.
+**Type to find one.** `/` filters the list as you type; up and down move, enter keeps the
+filter. `boxstep ui --filter` opens the list on its filter, for a key that should start there.
 
 **One agent's work in one place.** `l` or right-arrow opens an agent's own view: its panes, the
 terminals you linked to it, and its threads. `n` there opens a terminal beside the agent, already

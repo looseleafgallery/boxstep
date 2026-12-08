@@ -786,7 +786,7 @@ def cmd_ui(kind, paint_once, quick=False, here=False):
                        lambda row, verb: tell(mods, row, verb),
                        lambda row, version, answer: rule_and_watch(mods, row, version, answer), kind, paint_once, new, close, hide,
                        lambda: harness_roles(mods), lambda role, folder: start_agent(mods, role, folder),
-                       link=link, unlink=unlink, beside=beside, quick=quick or (here and not desk), desk=desk,
+                       link=link, unlink=unlink, beside=beside, quick=quick, desk=desk,
                        message="this pane belongs to no agent; pick one" if here and not desk else "")
     except ValueError as e:
         print("boxstep: %s" % e, file=sys.stderr)
