@@ -397,9 +397,8 @@ class Keys(unittest.TestCase):
         self.assertEqual(state.message, "no kind called pods; there is: agents, threads, terminals")
         self.assertEqual(keys(state, ":", "q", "ENTER"), "quit")
 
-    def test_l_in_an_agents_view_asks_for_its_panes_screen_and_it_opens_at_its_end(self):
-        state = self.three()
-        self.assertEqual(keys(state, "j", "l"), "reload")  # the agent's own view
+    def test_l_on_a_pane_with_no_instance_asks_for_its_screen_and_it_opens_at_its_end(self):
+        state = loaded(row(None, state="unindexed", title="dev", pane="w1:p2"))
         result = keys(state, "l")
         self.assertEqual((result[0], result[1]["pane"]), ("read", "w1:p2"))
         ui.show_screen(state, result[1], "\n".join("line %d\x1b[2J" % i for i in range(50)))
@@ -416,12 +415,11 @@ class Keys(unittest.TestCase):
         self.assertIn("41-50 of 50", ui.screen(state, NOW, 60, 12)[0][0])
         self.assertEqual(keys(state, "r")[0], "read")
         self.assertEqual(keys(state, "ENTER")[0], "focus")
-        self.assertIsNone(keys(state, "ESC"))  # back to the agent's view, not out
+        self.assertIsNone(keys(state, "ESC"))  # back to the list, not out
         self.assertIsNone(state.detail)
-        self.assertEqual(keys(state, "ESC"), "reload")  # and then to the list
-        self.assertEqual(keys(state, "G", "l"), "reload")
+        state = loaded(row(None, state="unindexed", title="stray", pane=None))
         self.assertIsNone(keys(state, "l"))
-        self.assertEqual(state.message, "dev.2 has no pane to read (idle)")
+        self.assertEqual(state.message, "stray has no pane to read (unindexed)")
 
     def test_q_quits_r_reloads_and_any_key_closes_the_keys(self):
         state = self.three()
@@ -467,8 +465,9 @@ class StartOnTheFilter(unittest.TestCase):
     def test_right_opens_the_selected_agents_view_and_the_filter_stays_for_the_way_back(self):
         state = self.opened()
         self.assertEqual(keys(state, "d", "e", "DOWN", "RIGHT"), "reload")
-        self.assertEqual((state.desk["handle"], state.entry, state.filter), ("dev.2", None, "de"))
+        self.assertEqual((state.desk["handle"], state.entry, state.filter), ("dev.2", None, ""))
         keys(state, "LEFT")
+        self.assertEqual(state.filter, "de")
         self.assertEqual([r["handle"] for r, _ in state.visible(NOW)], ["dev", "dev.2"])
 
     def test_esc_clears_what_was_typed_and_gives_the_usual_keys(self):
@@ -501,7 +500,8 @@ class StartOnTheFilter(unittest.TestCase):
 
 
 class AgentView(unittest.TestCase):
-    """One agent's own view: its panes, the terminals linked to it, its threads."""
+    """One agent's own view: the agent on one line, then its parts as tabs, one shown at a time.
+    A part is a list narrowed to the agent, with that list's keys."""
 
     def term(self, pane, linked_to=None, dir="repo", **more):
         return row(None, state="terminal", pane=pane, title=dir, role=None, observed=None, task=None, session_id=None,
@@ -509,19 +509,21 @@ class AgentView(unittest.TestCase):
 
     def everything(self):
         return {"agents": [row("dev", pane="w1:p1"), row("qa", pane="w2:p1")],
-                "terminals": [self.term("w1:p2", "dev", dir="app"), self.term("w3:p1"), self.term("w2:p2", "qa", dir="tests")],
-                "threads": [trow("dev", 3), trow("qa", 1), trow("dev", 4, group="ruled", headline="Merged?")],
+                "terminals": [self.term("w1:p2", "dev", dir="app"), self.term("w3:p1"), self.term("w2:p2", "qa", dir="tests"),
+                              self.term("w1:p3", "dev", dir="docs")],
+                "threads": [trow("dev", 3), trow("qa", 1), trow("dev", 4, group="ruled", headline="Merged?"),
+                            trow("dev", 5, kind="go", headline="Push it")],
                 "surface": "herdr"}
 
-    def opened(self, *more):
+    def opened(self, *more, data=None):
         state = ui.State()
-        state.loaded(self.everything(), NOW)
+        state.loaded(data or self.everything(), NOW)
         self.assertEqual(keys(state, "l"), "reload")
         keys(state, *more)
         return state
 
-    def parts(self, state):
-        return [(part, r.get("pane") if part != "thread" else r["number"]) for part, r in ui.desk_rows(state)]
+    def shown(self, state):
+        return [r["number"] if state.kind == "threads" else r["pane"] for r, _ in state.visible(NOW)]
 
     def test_l_and_right_open_the_view_of_the_selected_agent_and_left_or_esc_go_back_to_it(self):
         for into, back in (("l", "ESC"), ("RIGHT", "LEFT"), ("l", "h")):
@@ -529,9 +531,10 @@ class AgentView(unittest.TestCase):
             state.loaded(self.everything(), NOW)
             self.assertEqual(keys(state, "j", into), "reload")
             self.assertEqual(state.desk["handle"], "qa")
-            self.assertEqual(ui.screen(state, NOW, 100, 30)[0], (":agents  qa", "head"))
+            self.assertTrue(ui.screen(state, NOW, 100, 30)[0][0].startswith(":agents  qa"))
             self.assertEqual(keys(state, back), "reload")
             self.assertIsNone(state.desk)
+            self.assertEqual(state.kind, "agents")
             self.assertEqual(state.selected, ui.agent_key(row("qa", pane="w2:p1")))  # the same row is selected
 
     def test_a_row_with_no_instance_has_no_view_and_l_reads_its_screen_as_before(self):
@@ -539,81 +542,216 @@ class AgentView(unittest.TestCase):
         self.assertEqual(keys(state, "l")[0], "read")
         self.assertIsNone(state.desk)
 
-    def test_it_lists_its_panes_then_its_linked_terminals_then_its_threads_and_nothing_of_another_agents(self):
+    def test_the_top_says_the_agent_on_one_line_and_its_parts_with_counts_and_the_one_shown_marked(self):
+        lines = ui.screen(self.opened(), NOW, 100, 30)
+        self.assertEqual(lines[0], (":agents  dev  live, idle  task of dev  main / 1", "head"))
+        self.assertEqual(lines[1][0], "[threads 2]   terminals 2    screen ")  # two wait on him; the ruled one is listed, not counted
+        self.assertTrue(lines[2][0].startswith("THREAD"))
+
+    def test_it_opens_on_the_agents_threads_and_shows_one_part_at_a_time_and_nothing_of_another_agents(self):
         state = self.opened()
-        self.assertEqual(self.parts(state), [("pane", "w1:p1"), ("terminal", "w1:p2"), ("thread", "3"), ("thread", "4")])
+        self.assertEqual((state.desk["part"], self.shown(state)), ("threads", ["3", "4", "5"]))
         text = text_of(state)
-        for shown in ("its panes", "terminals linked to it", "its threads", "app", "dev#3", "Merged?"):
-            self.assertIn(shown, text)
-        for other in ("qa", "tests"):
+        self.assertIn("dev#3", text)
+        for other in ("qa#1", "app", "tests", "TERMINAL"):
             self.assertNotIn(other, text)
-        self.assertLess(text.index("its panes"), text.index("terminals linked to it"))
-        self.assertLess(text.index("terminals linked to it"), text.index("its threads"))
-
-    def test_an_agent_with_nothing_says_so_in_each_part(self):
-        state = ui.State()
-        state.loaded({"agents": [row("dev", state="idle", pane=None)], "terminals": [], "threads": [], "surface": "herdr"}, NOW)
-        keys(state, "l")
+        self.assertIsNone(keys(state, "TAB"))
+        self.assertEqual((state.desk["part"], self.shown(state)), ("terminals", ["w1:p2", "w1:p3"]))
         text = text_of(state)
-        self.assertIn("none; n opens one", text)
-        self.assertIn("nothing open", text)
+        self.assertIn("[terminals 2]", text)
+        for other in ("dev#3", "tests", "THREAD"):
+            self.assertNotIn(other, text)
 
-    def test_enter_goes_to_a_pane_or_a_terminal_and_opens_a_thread_with_its_usual_keys(self):
+    def test_tab_and_shift_tab_go_round_the_parts_and_a_digit_jumps_to_one(self):
         state = self.opened()
-        result = keys(state, "ENTER")
-        self.assertEqual((result[0], result[1]["pane"]), ("focus", "w1:p1"))
-        result = keys(state, "j", "ENTER")
-        self.assertEqual((result[0], result[1]["pane"]), ("focus", "w1:p2"))
-        self.assertIsNone(keys(state, "j", "ENTER"))
+        seen = []
+        for key in ("TAB", "TAB", "TAB", "BTAB", "BTAB", "BTAB", "2", "3", "1", "4", "0"):
+            keys(state, key)
+            seen.append(state.desk["part"])
+        self.assertEqual(seen, ["terminals", "screen", "threads", "screen", "terminals", "threads",
+                                "terminals", "screen", "threads", "threads", "threads"])  # there is no fourth part, and no 0
+
+    def test_each_part_keeps_its_own_selected_row_over_a_tab_away_and_a_reload(self):
+        state = self.opened("j", "TAB", "j")
+        self.assertEqual(state.selected, ui.agent_key(self.term("w1:p3")))
+        keys(state, "BTAB")
+        self.assertEqual(state.selected, ("dev", "4"))
+        data = self.everything()
+        data["threads"].insert(0, trow("dev", 2))
+        state.loaded(data, NOW)
+        self.assertEqual(state.selected, ("dev", "4"))
+        keys(state, "TAB")
+        self.assertEqual(state.selected, ui.agent_key(self.term("w1:p3")))
+
+    def test_the_threads_part_takes_every_key_the_threads_list_has(self):
+        state = self.opened()
+        self.assertIsNone(keys(state, "ENTER"))
         self.assertEqual(state.detail["key"], ("dev", "3"))
-        self.assertIn(":threads  dev#3", ui.screen(state, NOW, 100, 30)[0][0])
         self.assertEqual(keys(state, "p")[0], "tell")       # an open thread's keys work here
-        self.assertEqual(keys(state, "y")[0], "copy")
         self.assertEqual(keys(state, "ENTER")[0], "focus")  # enter again: to its agent's pane
         self.assertIsNone(keys(state, "ESC"))
-        self.assertEqual(state.desk["handle"], "dev")       # back to the agent's view, not the list
+        self.assertEqual((state.desk["handle"], state.desk["part"]), ("dev", "threads"))  # back to the part, not the list
+        self.assertEqual(keys(state, "y")[0], "copy")
+        self.assertEqual(keys(state, "p")[:1] + keys(state, "c")[:1], ("tell", "tell"))
+        self.assertIsNone(keys(state, "d"))
+        self.assertIn("drop dev#3?", state.confirm[0])
+        self.assertEqual(keys(state, "y"), ("tell", state.visible(NOW)[0][0], "drop"))
+        self.assertIsNone(keys(state, "a"))
+        self.assertEqual(state.entry, ("=", ""))            # a decision: a line to type the answer on
+        keys(state, "ESC")
+        self.assertIsNone(keys(state, "g"))                 # as in :threads, g is go, and a decision takes none
+        self.assertIn("is a decision", state.message)
+        result = keys(state, "G", "g")
+        self.assertEqual((result[0], result[1]["number"], result[3]), ("rule", "5", "go"))
 
-    def test_the_selection_moves_through_all_three_parts_and_stays_on_its_row_over_a_reload(self):
+    def test_g_after_a_reload_took_the_selected_thread_away_only_says_so(self):
         state = self.opened("G")
-        self.assertEqual(state.desk["at"], ("thread", "dev", "4"))
-        keys(state, "k", "k")
-        self.assertEqual(state.desk["at"][0], "terminal")
         data = self.everything()
-        data["terminals"].insert(0, self.term("w1:p3", "dev", dir="docs"))
+        data["threads"] = data["threads"][:-1] + [trow("dev", 6, kind="go", headline="Tag it")]
         state.loaded(data, NOW)
-        selected = [t for t, style in ui.screen(state, NOW, 100, 30) if style == "selected"]
-        self.assertEqual(len(selected), 1)
-        self.assertTrue(selected[0].startswith("app"))
+        self.assertIsNone(keys(state, "g"))
+        self.assertIn("the list changed", state.message)
 
-    def test_l_on_a_pane_or_terminal_reads_its_screen_and_on_a_thread_opens_it(self):
+    def test_f_says_the_threads_are_already_one_agents(self):
         state = self.opened()
-        self.assertEqual(keys(state, "l")[0], "read")
-        result = keys(state, "j", "RIGHT")
-        self.assertEqual((result[0], result[1]["pane"]), ("read", "w1:p2"))
-        keys(state, "j", "l")
-        self.assertEqual(state.detail["type"], "thread")
+        self.assertIsNone(keys(state, "f"))
+        self.assertEqual(state.message, "these are only dev's threads; :threads lists every agent's")
 
-    def test_n_asks_for_a_terminal_beside_the_agents_pane_or_for_the_instance_when_it_has_none(self):
-        result = keys(self.opened(), "n")
-        self.assertEqual((result[0], result[1]["handle"], result[1]["pane"]), ("beside", "dev", "w1:p1"))
-        state = ui.State()
-        state.loaded({"agents": [row("dev", state="idle", pane=None)], "terminals": [], "threads": [], "surface": "herdr"}, NOW)
-        self.assertEqual(keys(state, "l", "n"), ("beside", {"handle": "dev"}))
-
-    def test_u_unlinks_a_terminal_d_closes_a_pane_or_terminal_and_neither_touches_a_thread(self):
-        state = self.opened("j")
+    def test_the_terminals_part_goes_to_one_reads_its_screen_unlinks_and_closes_it(self):
+        state = self.opened("TAB", "j")
+        result = keys(state, "ENTER")
+        self.assertEqual((result[0], result[1]["pane"]), ("focus", "w1:p3"))
+        result = keys(state, "RIGHT")
+        self.assertEqual((result[0], result[1]["pane"]), ("read", "w1:p3"))
         result = keys(state, "u")
-        self.assertEqual((result[0], result[1]["pane"]), ("unlink", "w1:p2"))
+        self.assertEqual((result[0], result[1]["pane"]), ("unlink", "w1:p3"))
         self.assertIsNone(keys(state, "d"))
         self.assertIn("close the terminal", state.confirm[0])
         self.assertEqual(keys(state, "y")[0], "close")
-        self.assertIsNone(keys(state, "k", "u"))  # a pane is not a linked terminal
-        self.assertIsNone(keys(state, "G", "u"))
-        self.assertIsNone(keys(state, "d"))       # a thread is dropped from inside it, not from here
-        self.assertIsNone(state.confirm)
+
+    def test_the_selection_stays_in_the_terminals_part_after_one_is_unlinked(self):
+        state = self.opened("TAB", "j")
+        data = self.everything()
+        data["terminals"][3]["linked_to"] = None
+        state.loaded(data, NOW)
+        self.assertEqual((state.desk["part"], state.selected), ("terminals", ui.agent_key(self.term("w1:p2"))))
+        self.assertIn("[terminals 1]", text_of(state))
+
+    def test_slash_filters_the_part_shown_and_esc_clears_the_filter_before_it_leaves_the_view(self):
+        state = self.opened("TAB", "/", "d", "o", "c", "ENTER")
+        self.assertEqual(self.shown(state), ["w1:p3"])
+        self.assertIn("/doc", ui.screen(state, NOW, 100, 30)[0][0])
+        self.assertIsNone(keys(state, "ESC"))
+        self.assertEqual((state.filter, state.desk["handle"], len(self.shown(state))), ("", "dev", 2))
+        self.assertEqual(keys(state, "ESC"), "reload")
+        self.assertIsNone(state.desk)
+
+    def test_the_lists_own_filter_waits_for_the_way_back_and_a_parts_filter_ends_with_a_tab(self):
+        state = ui.State()
+        state.loaded(self.everything(), NOW)
+        keys(state, "/", "d", "e", "ENTER", "l", "/", "3", "ENTER")
+        self.assertEqual((state.filter, self.shown(state)), ("3", ["3"]))
+        keys(state, "TAB")
+        self.assertEqual((state.filter, len(self.shown(state))), ("", 2))
+        keys(state, "h")
+        self.assertEqual((state.filter, [r["handle"] for r, _ in state.visible(NOW)]), ("de", ["dev"]))
+
+    def test_the_screen_part_asks_for_the_agents_screen_shows_it_from_its_end_and_scrolls(self):
+        state = self.opened("TAB")
+        self.assertIsNone(ui.desk_wants(state))             # a list needs nothing read
+        self.assertEqual(keys(state, "TAB"), "fill")
+        self.assertEqual(ui.desk_wants(state)["pane"], "w1:p1")
+        self.assertIn("reading its screen", text_of(state))
+        ui.desk_filled(state, "\n".join("line %d" % n for n in range(1, 41)), None)
+        lines = [t for t, _ in ui.screen(state, NOW, 100, 13)]
+        self.assertEqual((lines[1], lines[2], lines[11]), (" threads 2    terminals 2   [screen]", "line 31", "line 40"))
+        keys(state, "k")
+        self.assertEqual(ui.screen(state, NOW, 100, 13)[2][0], "line 30")
+        keys(state, "g")
+        self.assertEqual(ui.screen(state, NOW, 100, 13)[2][0], "line 1")
+        keys(state, "G")
+        ui.desk_filled(state, "\n".join("line %d" % n for n in range(1, 43)), None)   # read again: it follows the end
+        self.assertEqual(ui.screen(state, NOW, 100, 13)[11][0], "line 42")
+        result = keys(state, "ENTER")
+        self.assertEqual((result[0], result[1]["pane"]), ("focus", "w1:p1"))
+        self.assertEqual(keys(state, "r"), "reload")
+
+    def test_what_could_not_be_read_is_said_in_the_screen_part(self):
+        state = self.opened("3")
+        ui.desk_filled(state, None, "herdr did not answer")
+        self.assertIn("herdr did not answer", text_of(state))
+
+    def test_an_agent_with_no_session_has_no_screen_part_and_each_part_says_what_it_lacks(self):
+        state = self.opened(data={"agents": [row("dev", state="idle", pane=None, observed=None, task=None)],
+                                  "terminals": [], "threads": [], "surface": "herdr"})
+        lines = [t for t, _ in ui.screen(state, NOW, 100, 30)]
+        self.assertEqual(lines[:2], [":agents  dev  idle, no session", "[threads 0]   terminals 0 "])
+        self.assertIn("  nothing open", lines)
+        keys(state, "TAB")
+        self.assertIn("  none linked to it; n opens one", [t for t, _ in ui.screen(state, NOW, 100, 30)])
+        keys(state, "TAB")
+        self.assertEqual(state.desk["part"], "threads")  # round again: two parts
+
+    def test_an_agent_in_more_than_one_pane_has_a_panes_part_with_the_agents_lists_keys(self):
+        data = self.everything()
+        data["agents"].insert(1, row("dev", state="contended", pane="w1:p9", session_id="s-other"))
+        state = self.opened(data=data)
+        lines = [t for t, _ in ui.screen(state, NOW, 100, 30)]
+        self.assertIn("live, idle, 2 panes", lines[0])
+        self.assertEqual(lines[1], "[threads 2]   terminals 2    screen    panes 2 ")
+        keys(state, "4", "j")
+        self.assertEqual(self.shown(state), ["w1:p1", "w1:p9"])
+        result = keys(state, "l")                           # its screen, not a view inside the view
+        self.assertEqual((result[0], result[1]["pane"]), ("read", "w1:p9"))
+        result = keys(state, "ENTER")
+        self.assertEqual((result[0], result[1]["pane"]), ("focus", "w1:p9"))
+        self.assertIsNone(keys(state, "d"))
+        self.assertIn("close dev's pane?", state.confirm[0])
+
+    def test_a_part_the_agent_no_longer_has_gives_way_to_the_first(self):
+        state = self.opened("3")
+        data = self.everything()
+        data["agents"][0] = row("dev", state="idle", pane=None)
+        state.loaded(data, NOW)
+        self.assertEqual((state.desk["part"], state.kind), ("threads", "threads"))
+        self.assertIn("[threads 2]", text_of(state))
+
+    def test_n_asks_for_a_terminal_beside_the_agents_pane_from_any_part_or_for_the_instance_when_it_has_none(self):
+        for part in ("1", "2", "3"):
+            result = keys(self.opened(part), "n")
+            self.assertEqual((result[0], result[1]["handle"], result[1]["pane"]), ("beside", "dev", "w1:p1"))
+        state = self.opened(data={"agents": [row("dev", state="idle", pane=None)], "terminals": [], "threads": [], "surface": "herdr"})
+        self.assertEqual(keys(state, "n"), ("beside", {"handle": "dev"}))
+
+    def test_the_bottom_line_names_the_keys_of_the_part_shown_and_g_only_on_a_go_item(self):
+        state = self.opened()
+        foot = ui.screen(state, NOW, 200, 30)[-1][0]
+        self.assertTrue(foot.startswith("tab next part   esc back   enter open   a answer"))
+        self.assertNotIn("g go", foot)
+        self.assertNotIn("unlink", foot)
+        keys(state, "G")
+        self.assertIn("enter open   g go   a answer", ui.screen(state, NOW, 200, 30)[-1][0])
+        keys(state, "TAB")
+        foot = ui.screen(state, NOW, 200, 30)[-1][0]
+        self.assertIn("u unlink", foot)
+        self.assertNotIn("answer", foot)
+        keys(state, "TAB")
+        foot = ui.screen(state, NOW, 200, 30)[-1][0]
+        self.assertIn("r read again", foot)
+        self.assertNotIn("filter", foot)  # text has no filter
+
+    def test_a_part_is_one_entry(self):
+        notes = ("notes", "terminals", lambda state: True, lambda state: 7, "none", "enter go to it")
+        before, ui.PARTS = ui.PARTS, ui.PARTS + (notes,)
+        self.addCleanup(setattr, ui, "PARTS", before)
+        state = self.opened("4")
+        self.assertEqual((state.desk["part"], state.kind), ("notes", "terminals"))
+        lines = [t for t, _ in ui.screen(state, NOW, 200, 30)]
+        self.assertTrue(lines[1].endswith("[notes 7]"))
+        self.assertIn("tab next part   esc back   enter go to it   / filter", lines[-1])
 
     def test_a_thread_that_closes_while_open_in_the_view_closes_there_and_says_so(self):
-        state = self.opened("j", "j", "ENTER")
+        state = self.opened("ENTER")
         data = self.everything()
         data["threads"] = [t for t in data["threads"] if t["number"] != "3"]
         state.loaded(data, NOW)
@@ -621,10 +759,14 @@ class AgentView(unittest.TestCase):
         self.assertEqual(state.message, "dev#3 is closed or gone")
 
     def test_switching_kind_leaves_the_view(self):
-        state = self.opened()
+        state = self.opened("TAB")
         self.assertEqual(keys(state, ":", "t", "e", "ENTER"), "reload")
         self.assertIsNone(state.desk)
         self.assertEqual(state.kind, "terminals")
+        self.assertEqual(len(state.visible(NOW)), 4)  # every terminal again
+
+    def test_tab_is_read_as_a_key(self):
+        self.assertEqual((ui.key_of("\t"), ui.key_of(ui.curses.KEY_BTAB)), ("TAB", "BTAB"))
 
 
 class Links(unittest.TestCase):
@@ -718,7 +860,7 @@ class Screen(unittest.TestCase):
     def test_the_keys_screen_lists_every_key(self):
         state = loaded(row("dev"))
         keys(state, "?")
-        text = " ".join(t for t, _ in ui.screen(state, NOW, 100, 20))
+        text = " ".join(t for t, _ in ui.screen(state, NOW, 100, 21))
         for name, _ in ui.KEYS:
             self.assertIn(name, text)
 
@@ -1250,7 +1392,7 @@ esac
                            text=True, capture_output=True, env=env, check=True)
         code, out = self.run_ui(send=b"ln", env=env)
         self.assertEqual(code, 0)
-        self.assertIn("terminals linked to it", out)
+        self.assertIn("terminals 0", out)
         with open(os.path.join(home, "args")) as f:
             self.assertEqual(f.read().splitlines(), ["workspace create --cwd %s --no-focus" % home, "agent focus w9:p1"])
         with open(os.path.join(home, "state", "boxstep", "index.json")) as f:
@@ -1299,20 +1441,20 @@ esac
         return env
 
     def test_here_opens_the_view_of_the_agent_whose_pane_is_focused(self):
-        code, out = self.run_ui("--kind", "agents", "--here", send=b"q", env=self.here("w1:p1"), shown=b"its threads")
+        code, out = self.run_ui("--kind", "agents", "--here", send=b"q", env=self.here("w1:p1"), shown=b"[threads")
         self.assertEqual(code, 0)
         self.assertIn(":agents  dev", out)
-        self.assertIn("terminals linked to it", out)
+        self.assertIn("terminals 0", out)
 
     def test_here_in_a_terminal_linked_to_an_agent_opens_that_agents_view(self):
-        code, out = self.run_ui("--kind", "agents", "--here", send=b"q", env=self.here("w9:p1", link="term_9"), shown=b"its threads")
+        code, out = self.run_ui("--kind", "agents", "--here", send=b"\tq", env=self.here("w9:p1", link="term_9"), shown=b"[threads")
         self.assertEqual(code, 0)
         self.assertIn(":agents  dev", out)
-        self.assertIn("app", out)  # the terminal he is in, under the terminals linked to it
+        self.assertIn("app", out)  # the terminal he is in, one tab along
 
     def test_here_takes_the_pane_named_by_whoever_opened_the_view_over_the_focused_one(self):
         env = self.here("w9:p1", BOXSTEP_HERE="w1:p1")  # focus says his own terminal; the key said dev's pane
-        code, out = self.run_ui("--kind", "agents", "--here", send=b"q", env=env, shown=b"its threads")
+        code, out = self.run_ui("--kind", "agents", "--here", send=b"q", env=env, shown=b"[threads")
         self.assertEqual(code, 0)
         self.assertIn(":agents  dev", out)
 
