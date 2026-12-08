@@ -1,6 +1,6 @@
 """boxstep ui: one full-screen view of boxstep's kinds, a list at a time.
 
-  :agents    every instance and every agent pane; enter goes to its pane, l shows its screen,
+  :agents    every instance and every agent pane; enter goes to its pane, l opens its own view,
              d closes its pane, or takes a row with no session off the list, n starts an agent
   :terminals every pane with no agent in it; enter goes to it, l shows its screen, n opens a
              new one, d closes it
@@ -42,7 +42,8 @@ KEYS = [
     ("j / k, arrows", "move, or scroll an open thread or screen"),
     ("G, space / b", "last; a page down / up, in an open thread or screen"),
     ("enter", ":agents :terminals go to the pane.  :threads open the thread; again, go to its agent's pane"),
-    ("l, right", ":agents the agent's own view.  there and in :terminals: a pane's recent screen.  :threads open it"),
+    ("l, right", ":agents the agent's own view.  :terminals a pane's recent screen.  :threads open it"),
+    ("tab / shift-tab", "in an agent's view: its next / previous part, 1-9 that one; a part has its list's keys"),
     ("n", ":agents start an agent: its role, then its folder.  :terminals, or an agent's view: a new terminal"),
     ("L / u", ":terminals link the terminal to an agent you pick / make a linked one yours alone again"),
     ("g", ":threads on a go item in the list: send go at once.  elsewhere: first"),
@@ -353,7 +354,7 @@ class State:
         self.answering = None  # (row, version) while an answer to a decision is being typed
         self.picking = None   # {"name", "pieces", "at"} while a piece of a thread's text is picked to copy
         self.starting = None  # {"roles", "at", "role"} while a new agent's role, then its folder, is chosen
-        self.desk = None      # {"handle", "at"} while one agent's own view is open, over :agents
+        self.desk = None      # {"handle", "part", "back", "lines", "scroll"} while one agent's own view is open, over :agents
         self.linking = None   # {"row", "handles", "at"} while the agent a terminal is linked to is picked
         self.again = None     # the thread whose one command Y just copied: the next key, if Y, lists the rest
         self.help = False
@@ -382,7 +383,11 @@ class State:
         return [(row, c) for row, c in shown if matches(c, self.filter)]
 
     def of_agent(self):
-        """The rows, or in :threads those of the one agent chosen with f."""
+        """The rows, or in :threads those of the one agent chosen with f. In an agent's view,
+        only that agent's."""
+        if self.desk:
+            field = "linked_to" if self.kind == "terminals" else "handle"
+            return [row for row in self.rows if row.get(field) == self.desk["handle"]]
         if self.kind != "threads" or not self.only:
             return self.rows
         return [row for row in self.rows if row.get("handle") == self.only]
@@ -415,6 +420,8 @@ class State:
         if self.detail and self.detail["type"] == "thread" and (self.kind == "threads" or self.desk) and not self.opened():
             self.message = "%s#%s is closed or gone" % tuple(clean(part) for part in self.detail["key"])
             self.detail = self.picking = None
+        if self.desk and desk_part(self)[0] != self.desk["part"]:  # the part shown is gone: the first one
+            show_part(self, desk_part(self)[0])
 
 
 def switch(state, name):
@@ -523,59 +530,125 @@ def _start(state, key):
     return None
 
 
-def desk_rows(state):
-    """What an agent's view lists, as [(part, row)]: its panes, the terminals linked to it, its
-    threads."""
-    handle = state.desk["handle"]
-    return ([("pane", row) for row in state.data["agents"] if row.get("handle") == handle]
-            + [("terminal", row) for row in state.data["terminals"] if row.get("linked_to") == handle]
-            + [("thread", row) for row in state.data["threads"] if row.get("handle") == handle])
+def desk_panes(state):
+    """The agent's rows in :agents: its instance, then any other pane a session of it is in."""
+    return [row for row in state.data["agents"] if row.get("handle") == state.desk["handle"]]
 
 
-def desk_key(part, row):
-    return (part,) + tuple(thread_key(row) if part == "thread" else agent_key(row))
+def desk_agent(state):
+    """The row that stands for the agent: one with a pane when there is one. None when it is not listed."""
+    rows = desk_panes(state)
+    return next((row for row in rows if row.get("pane")), rows[0] if rows else None)
 
 
-def _desk_at(state, rows):
-    found = [desk_key(part, row) for part, row in rows]
-    return found.index(state.desk["at"]) if state.desk["at"] in found else 0
+def _waiting(state):
+    return sum(1 for row in state.data["threads"] if row.get("handle") == state.desk["handle"] and row.get("group") == "waiting")
+
+
+def _linked(state):
+    return sum(1 for row in state.data["terminals"] if row.get("linked_to") == state.desk["handle"])
+
+
+# An agent's view is these parts, in tab order: (name, the list it narrows to the agent, or None
+# for text; when it is shown; the number on its tab, or None; what it says when empty; its keys).
+# A new part is one more entry.
+PARTS = (
+    ("threads", "threads", lambda state: True, _waiting, "nothing open",
+     "enter open   g go   a answer   y copy   p printout   c discuss   d drop"),
+    ("terminals", "terminals", lambda state: True, _linked, "none linked to it; n opens one",
+     "enter go to it   l its screen   n new terminal   u unlink   d close"),
+    ("screen", None, lambda state: bool((desk_agent(state) or {}).get("pane")), None, "",
+     "enter go to pane   r read again   j/k scroll   n new terminal"),
+    ("panes", "agents", lambda state: len(desk_panes(state)) > 1, lambda state: len(desk_panes(state)), "",
+     "enter go to pane   l its screen   d close"),
+)
+
+
+def desk_parts(state):
+    """The parts this agent has now."""
+    return [part for part in PARTS if part[2](state)]
+
+
+def desk_part(state):
+    """The part shown: the one last chosen while the agent has it, else the first."""
+    parts = desk_parts(state)
+    return next((part for part in parts if part[0] == state.desk["part"]), parts[0])
+
+
+def show_part(state, name):
+    """Shows a part. Its list keeps the row last selected there, when that row is this agent's."""
+    part = next(part for part in desk_parts(state) if part[0] == name)
+    state.desk["part"], state.desk["scroll"], state.filter = name, None, ""
+    if part[1]:
+        state.kind = part[1]
+        keys = [state.key(row) for row in state.of_agent()]
+        if state.selected not in keys:
+            state.selected = keys[0] if keys else None
+
+
+def open_desk(state, handle):
+    """Opens an agent's view over :agents, on its first part. The list's filter waits for the way back."""
+    state.desk = {"handle": handle, "part": PARTS[0][0], "back": state.filter, "lines": None, "scroll": None}
+    show_part(state, PARTS[0][0])
+
+
+def leave_desk(state):
+    state.kind, state.filter, state.desk = "agents", state.desk["back"], None
+
+
+def desk_wants(state):
+    """The row whose pane's screen the part shown needs read, or None."""
+    if state.desk is None or desk_part(state)[1] is not None:
+        return None
+    return desk_agent(state)
+
+
+def desk_filled(state, text, why):
+    """What was read for the part shown, or why it couldn't be."""
+    state.desk["lines"] = [clean(why)] if why else [clean(line.rstrip()) for line in str(text or "").splitlines()] or ["(nothing on its screen)"]
+
+
+PASS = object()  # a key the agent's view leaves to the list its part shows
 
 
 def _in_desk(state, key):
-    """A key in an agent's view."""
-    rows = desk_rows(state)
-    at = _desk_at(state, rows)
-    part, row = rows[at] if rows else (None, None)
-    if key in ("ESC", "h", "LEFT", "BACKSPACE"):
-        state.desk = None
+    """A key in an agent's view: its own, or PASS for one that belongs to the list shown."""
+    parts = desk_parts(state)
+    name, kind = desk_part(state)[:2]
+    if key in ("h", "LEFT", "BACKSPACE") or (key == "ESC" and not state.filter):
+        leave_desk(state)
         return "reload"
+    if key in ("TAB", "BTAB") or (key.isdigit() and 1 <= int(key) <= len(parts)):
+        at = [part[0] for part in parts].index(name)
+        to = parts[int(key) - 1 if key.isdigit() else (at + (1 if key == "TAB" else -1)) % len(parts)]
+        show_part(state, to[0])
+        return "fill" if to[1] is None else None
+    if key == "n":
+        shown = desk_agent(state)
+        return ("beside", shown if shown and shown.get("pane") else {"handle": state.desk["handle"]})
+    if kind == "threads" and key == "f":
+        state.message = "these are only %s's threads; :threads lists every agent's" % clean(state.desk["handle"])
+        return None
+    if kind == "agents" and key == "l":
+        row = next((r for r in state.of_agent() if state.key(r) == state.selected), None)
+        return ("read", row) if row and row.get("pane") else None
+    if kind is not None:
+        return PASS
     if key == "q":
         return "quit"
     if key == "?":
         state.help = True
     elif key == "r":
         return "reload"
-    elif key == "n":
-        shown = next((r for p, r in rows if p == "pane" and r.get("pane")), None)
-        return ("beside", shown or {"handle": state.desk["handle"]})
-    elif key in ("j", "DOWN", "k", "UP", "g", "G") and rows:
-        at = {"j": at + 1, "DOWN": at + 1, "k": at - 1, "UP": at - 1, "g": 0, "G": len(rows) - 1}[key]
-        state.desk["at"] = desk_key(*rows[max(0, min(at, len(rows) - 1))])
-    elif row is None:
-        pass
-    elif part == "thread" and key in ("ENTER", "l"):
-        state.detail = {"type": "thread", "key": thread_key(row), "scroll": 0, "unfold": False}
     elif key == "ENTER":
-        return _go(state, row)
-    elif key == "l":
-        if not row.get("pane"):
-            state.message = "%s has no pane to read (%s)" % (clean(row.get("handle") or row.get("title")) or "it", clean(row.get("state")))
-            return None
-        return ("read", row)
-    elif key == "d" and part != "thread":
-        return _close(state, row)
-    elif key == "u" and part == "terminal":
-        return ("unlink", row)
+        return _go(state, desk_agent(state) or {"handle": state.desk["handle"]})
+    elif key in ("j", "DOWN", "k", "UP", " ", "f", "PGDN", "b", "PGUP", "g"):
+        page = max(state.room - 1, 1)
+        move = {"j": 1, "DOWN": 1, "k": -1, "UP": -1, " ": page, "f": page, "PGDN": page, "b": -page, "PGUP": -page}
+        at = state.top if state.desk["scroll"] is None else state.desk["scroll"]
+        state.desk["scroll"] = 0 if key == "g" else max(at + move[key], 0)
+    elif key == "G":
+        state.desk["scroll"] = None
     return None
 
 
@@ -721,7 +794,7 @@ def _in_detail(state, key, again=None):
 
 def press(state, key, now):
     """One key. `key` is a character, or a name: UP, DOWN, LEFT, PGUP, PGDN, ENTER, ESC, BACKSPACE.
-    Returns None, "quit", "reload", ("new",), ("roles",), ("start", role, folder), ("close", row), ("hide", row), ("focus", row), ("read", row), ("copy", text, what to say),
+    Returns None, "quit", "reload", "fill" (the part of an agent's view now shown needs its text read), ("new",), ("roles",), ("start", role, folder), ("close", row), ("hide", row), ("focus", row), ("read", row), ("copy", text, what to say),
     ("tell", row, verb), ("rule", row, version, answer), ("beside", agent row), ("link", row, handle) or ("unlink", row)."""
     if state.confirm is not None:
         (_, results, *cancelled), state.confirm = state.confirm, None
@@ -750,7 +823,9 @@ def press(state, key, now):
         elif key == "ENTER":
             state.entry = None
             if mark == ":":
-                state.detail = state.desk = None
+                state.detail = None
+                if state.desk is not None:
+                    leave_desk(state)
                 return switch(state, text)
             if mark == "=":
                 (row, version), state.answering = state.answering, None
@@ -798,7 +873,9 @@ def press(state, key, now):
         return _in_detail(state, key, again)
     state.detail = None
     if state.desk is not None:
-        return _in_desk(state, key)
+        result = _in_desk(state, key)
+        if result is not PASS:
+            return result
     visible = state.visible(now)
     at = state.index(visible)
     row = visible[at][0] if visible else None
@@ -847,7 +924,7 @@ def press(state, key, now):
     elif state.kind in ("agents", "terminals") and key == "d":
         return _close(state, row)
     elif state.kind == "agents" and key == "l" and row.get("handle"):
-        state.desk = {"handle": row["handle"], "at": None}
+        open_desk(state, row["handle"])
         return "reload"
     elif state.kind == "terminals" and key == "L":
         link_with(state, row)
@@ -882,7 +959,7 @@ def show_screen(state, row, text):
 FOOT = {
     "agents": "enter go to pane   l its view   n new agent   d close or remove   / filter   : kind   ? keys   q quit",
     "terminals": "enter go to it   n new terminal   l its screen   L link to an agent   u unlink   d close   / filter   : kind   ? keys   q quit",
-    "desk": "enter go to it, or open the thread   n new linked terminal   l its screen   u unlink   d close   esc back   ? keys   q quit",
+    "desk": "tab next part   esc back   %s   / filter   ? keys   q quit",
     "link": "enter link it   j/k move   esc back",
     "threads": "enter open   g go   a answer   y copy   p printout   c discuss   d drop   f its agent only   / filter   : kind   ? keys   q quit",
     "thread": "a answer   y/Y copy   p printout   c discuss   d drop   enter go to pane   v versions   esc back",
@@ -949,37 +1026,48 @@ def _link_screen(state, width, height):
     return _foot(state, FOOT["link"], width, height, lines)
 
 
-DESK = (  # part, its heading, the table's head, a row's cells, the columns that narrow first, what an empty one says
-    ("pane", "its panes", AGENT_HEAD, agent_cells, (6, 7), "no session runs in it"),
-    ("terminal", "terminals linked to it", ["TERMINAL", "TITLE", "PLACE"],
-     lambda row, now: [c for i, c in enumerate(terminal_cells(row, now)) if i != 2], (0, 2), "none; n opens one"),
-    ("thread", "its threads", THREAD_HEAD, thread_cells, (5, 2), "nothing open"),
-)
+def _desk_top(state, width):
+    """An agent's view begins with the agent on one line, then its parts with the one shown marked."""
+    row, handle = desk_agent(state) or {}, clean(state.desk["handle"])
+    said = [clean(row.get("state")) or "not listed"]
+    if row.get("pane"):
+        said.append(clean(row.get("observed")))
+    elif row:
+        said.append("no session" if row.get("state") in ("idle", "orphan") else "no pane found")
+    if len(desk_panes(state)) > 1:
+        said.append("%d panes" % len(desk_panes(state)))
+    role = clean(row.get("role"))
+    bits = [":agents", handle, role if role != handle else "", ", ".join(b for b in said if b),
+            clean(row.get("task")), clean(row.get("place")) if row.get("pane") else "",
+            "/%s" % clean(state.filter) if state.filter else ""]
+    shown, tabs = desk_part(state)[0], []
+    for name, _, _, count, _, _ in desk_parts(state):
+        label = name if count is None else "%s %d" % (name, count(state))
+        tabs.append("[%s]" % label if name == shown else " %s " % label)
+    return [("  ".join(b for b in bits if b)[:width], "head"), ("  ".join(tabs)[:width], "")]
 
 
-def _desk_screen(state, now, width, height):
-    rows = desk_rows(state)
-    at = _desk_at(state, rows)
-    body, chosen, n = [], 0, 0
-    for part, heading, head, cells, give, nothing in DESK:
-        mine = [row for p, row in rows if p == part]
-        body += [("", ""), (heading[:width], "head")]
-        if not mine:
-            body.append((("  " + nothing)[:width], "dim"))
-            continue
-        head, lines = table(head, [cells(row, now) for row in mine], width, give)
-        body.append((head, "dim"))
-        for row, text in zip(mine, lines):
-            if n == at:
-                chosen = len(body)
-            quiet = part == "thread" and row.get("group") != "waiting"
-            body.append((text, "selected" if n == at else "dim" if quiet else ""))
-            n += 1
-    room = max(height - 2, 0)
-    top = max(0, chosen - room + 1) if chosen >= room else 0
-    lines = [((":agents  %s" % clean(state.desk["handle"]))[:width], "head")] + body[top:top + room]
-    usual = ("" if state.surface else "no surface: panes unknown   ") + FOOT["desk"]
-    return _foot(state, usual, width, height, lines)
+def _desk_foot(state, row):
+    keys = desk_part(state)[5]
+    if desk_part(state)[1] == "threads" and (row or {}).get("kind") != "go":
+        keys = keys.replace("g go   ", "")
+    foot = FOOT["desk"] % keys
+    if desk_part(state)[1] is None:
+        foot = foot.replace("/ filter   ", "")
+    return ("" if state.surface else "no surface: panes unknown   ") + foot
+
+
+def _desk_text(state, width, height):
+    """A part of an agent's view that is text: drawn from its end until it is scrolled."""
+    desk, lines = state.desk, _desk_top(state, width)
+    body = desk["lines"] or ["reading its screen"]
+    state.room = room = max(height - len(lines) - 1, 1)
+    last = max(len(body) - room, 0)
+    state.top = top = last if desk["scroll"] is None else min(desk["scroll"], last)
+    if desk["scroll"] is not None and top == last:
+        desk["scroll"] = None  # at its end again: it follows what is read next
+    lines += [(line[:max(width, 0)], "") for line in body[top:top + room]]
+    return _foot(state, _desk_foot(state, None), width, height, lines)
 
 
 def _detail_screen(state, now, width, height):
@@ -1004,7 +1092,7 @@ def _detail_screen(state, now, width, height):
 def screen(state, now, width, height):
     """The whole screen as [(text, style)], style one of "", "head", "selected", "dim"."""
     if state.help:
-        lines = [((":%s  keys" % state.kind)[:width], "head"), ("", "")] + [(("  %-16s %s" % pair)[:width], "") for pair in KEYS]
+        lines = [((":%s  keys" % ("agents" if state.desk else state.kind))[:width], "head"), ("", "")] + [(("  %-16s %s" % pair)[:width], "") for pair in KEYS]
         return lines[:height]
     if state.picking is not None:
         return _pick_screen(state, width, height)
@@ -1014,10 +1102,12 @@ def screen(state, now, width, height):
         return _link_screen(state, width, height)
     if state.detail is not None and (state.detail["type"] != "thread" or state.opened()):
         return _detail_screen(state, now, width, height)
-    if state.desk is not None:
-        return _desk_screen(state, now, width, height)
+    if state.desk is not None and desk_part(state)[1] is None:
+        return _desk_text(state, width, height)
     visible = state.visible(now)
-    if state.filter:
+    if state.desk is not None:
+        count = ""
+    elif state.filter:
         count = "%d of %d" % (len(visible), len(state.of_agent()))
     elif state.kind == "threads":
         groups = [row.get("group") for row in state.of_agent()]
@@ -1031,11 +1121,11 @@ def screen(state, now, width, height):
         title += "  only %s" % clean(state.only)
     if state.filter:
         title += "  /%s" % clean(state.filter)
-    lines = [(title[:width], "head")]
+    lines = [(title[:width], "head")] if state.desk is None else _desk_top(state, width)
     head, _, _, give = LISTS[state.kind]
     head, body = table(head, [cells for _, cells in visible], width, give)
     lines.append((head, "dim"))
-    room = max(height - 3, 0)
+    room = max(height - len(lines) - 1, 0)
     at = state.index(visible)
     top = max(0, min(at - room + 1, len(body) - room)) if at >= room else 0
     for i, text in list(enumerate(body))[top:top + room]:
@@ -1043,16 +1133,20 @@ def screen(state, now, width, height):
         lines.append((text, "selected" if i == at else "dim" if quiet else ""))
     if not body:
         nothing = {"agents": "no agents; n starts one", "threads": "nothing waits on you", "terminals": "no terminals; n opens one"}[state.kind]
-        if state.kind == "threads" and state.only and not state.filter:
+        if state.desk is not None:
+            nothing = desk_part(state)[4]
+        elif state.kind == "threads" and state.only and not state.filter:
             nothing = "nothing from %s; f shows every agent" % clean(state.only)
-        lines.append(("  nothing matches the filter" if state.filter and state.rows else "  " + nothing, "dim"))
+        lines.append(("  nothing matches the filter" if state.filter and state.of_agent() else "  " + nothing, "dim"))
     usual = ("" if state.surface else "no surface: panes unknown   ") + FOOT[state.kind]
+    if state.desk is not None:
+        usual = _desk_foot(state, visible[at][0] if visible else None)
     return _foot(state, usual, width, height, lines)
 
 
 NAMES = {curses.KEY_UP: "UP", curses.KEY_DOWN: "DOWN", curses.KEY_LEFT: "LEFT", curses.KEY_RIGHT: "RIGHT", curses.KEY_NPAGE: "PGDN",
          curses.KEY_PPAGE: "PGUP", curses.KEY_ENTER: "ENTER", 10: "ENTER", 13: "ENTER",
-         27: "ESC", curses.KEY_BACKSPACE: "BACKSPACE", 127: "BACKSPACE", 8: "BACKSPACE"}
+         27: "ESC", curses.KEY_BACKSPACE: "BACKSPACE", 127: "BACKSPACE", 8: "BACKSPACE", 9: "TAB", curses.KEY_BTAB: "BTAB"}
 
 
 def key_of(got):
@@ -1093,7 +1187,7 @@ def run(stdscr, load, focus, read, copy, tell, rule, kind="agents", paint_once=F
     styles = {"": 0, "head": curses.A_BOLD, "selected": curses.A_REVERSE, "dim": curses.A_DIM}
     state = State(kind)
     if desk and kind == "agents":
-        state.desk = {"handle": desk, "at": None}
+        open_desk(state, desk)
     elif quick:
         state.entry, state.quick = ("/", ""), True
         state.message = message
@@ -1104,6 +1198,12 @@ def run(stdscr, load, focus, read, copy, tell, rule, kind="agents", paint_once=F
             state.loaded(load("desk" if state.desk else state.kind), time.time())
         except Exception as exc:  # the view stays up and says what failed
             state.message = "could not load: %s" % clean(exc)
+        fill()
+
+    def fill():
+        row = desk_wants(state)
+        if row is not None:
+            desk_filled(state, *(read(row) if row.get("pane") else (None, "no session runs in it")))
 
     def paint():
         height, width = stdscr.getmaxyx()
@@ -1134,6 +1234,8 @@ def run(stdscr, load, focus, read, copy, tell, rule, kind="agents", paint_once=F
             return 0
         if result == "reload":
             reload()
+        elif result == "fill":
+            fill()
         elif result and result[0] == "new":
             why = new() if new else "nothing here can open a terminal"
             if not why:

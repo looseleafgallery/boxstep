@@ -1,9 +1,12 @@
 # boxstep handoff
 
-Updated 2026-12-07T19:49Z.
+Updated 2026-12-08T00:10Z.
 
 ## State
 
+- **The agent's view is tabs** (2026-12-08T00:10Z): the agent on one line, then `threads`,
+  `terminals`, `screen` and, for an agent in several panes, `panes`, one shown at a time; tab and
+  shift-tab move between them, and each list part has its list's own keys. See `core/HANDOFF.md`.
 - **A view of the agent you are with** (2026-12-07T19:49Z): `boxstep ui --kind agents --here`, and
   the plugin pane `agent`, open the view of the agent whose pane, or linked terminal, you are
   in. Detail: `core/HANDOFF.md`.

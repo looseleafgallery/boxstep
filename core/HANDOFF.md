@@ -22,6 +22,19 @@ Updated 2026-12-07T19:49Z.
   down and right now also work in a `/` filter, where they did nothing. `:threads` and
   `:terminals` open as before. Not seen: the popup opened by its key inside herdr, and whether
   herdr reads a changed manifest command without the plugin being loaded again.
+- The agent's view is tabs (2026-12-08T00:10Z). One part is shown at a time: `PARTS` in `core/ui.py`,
+  one entry each (name, the list it narrows to the agent or None for text, when it is shown,
+  the number on its tab, what it says when empty, its keys). `threads`, `terminals` and `panes`
+  are the lists themselves with `State.of_agent` narrowing them, so their keys, columns and
+  filter are the lists'; `_in_desk` takes only the view's own keys (tab, shift-tab, digits, `n`,
+  back) and passes the rest on. `screen` is the one text part: the loop reads the pane
+  (`desk_wants`, `desk_filled`) on entering it and on each reload. While the view is open
+  `state.kind` is the shown part's list and the `:agents` filter waits in `state.desk["back"]`.
+  This replaces the stacked page described under the next entry. A design review chose
+  tabs over folding sections: one cursor and one bottom line for three lists left the threads'
+  keys dead. Not built: a key that goes to the agent's pane from any part (`h` then enter does);
+  digits on the tab labels. Known, as before: `n` for an agent with no pane can open a terminal
+  the surface gives no id for, which is then not linked.
 - An agent's own view, and terminals linked to an agent (2026-12-07T19:08Z).
   - **The link.** `index.json` holds `terminals`: `{surface: {terminal id: {instance, at}}}`. It
     is kept under the terminal, so a terminal has one instance or none (I7). It changes only in
