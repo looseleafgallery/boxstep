@@ -4,9 +4,14 @@ The lists have the shape herdr 0.9.5 prints for `agent list`, `workspace list` a
 """
 import importlib.util
 import os
+import stat
+import sys
+import tempfile
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(HERE)), "core"))
+import surface  # noqa: E402  the contract's tests
 spec = importlib.util.spec_from_file_location("herdr_adapter", os.path.join(HERE, "adapter.py"))
 adapter = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(adapter)
@@ -34,8 +39,6 @@ class SurfaceTest(unittest.TestCase):
         self.assertIsNone(adapter.placement({}))
 
     def herdr(self, script):
-        import stat
-        import tempfile
         tmp = tempfile.mkdtemp()
         path = os.path.join(tmp, "herdr")
         with open(path, "w") as f:
@@ -234,6 +237,36 @@ esac"""
     def test_panes_is_none_when_herdr_is_not_installed(self):
         self.assertIsNone(adapter.panes({"HOME": "/nonexistent", "PATH": "/nonexistent"}))
         self.assertIsNone(adapter.pane_ids({"HOME": "/nonexistent", "PATH": "/nonexistent"}))
+
+
+class Contract(surface.Conformance, unittest.TestCase):
+    """The surface contract's tests (core/SURFACE.md), against a herdr that answers from a script."""
+    surface = adapter
+
+    HERDR = r"""case "$*" in *w9:p9*) echo "pane w9:p9 not found" >&2; exit 1 ;; esac
+case "$1 $2" in
+"pane list") echo '{"result": {"panes": [
+  {"pane_id": "w1:p1", "tab_id": "w1:t1", "workspace_id": "w1", "agent": "claude", "cwd": "/home/u", "terminal_id": "term_1", "agent_session": {"kind": "id", "value": "s1"}, "focused": true},
+  {"pane_id": "w3:p1", "tab_id": "w3:t1", "workspace_id": "w3", "agent": null, "cwd": "/home/u/repo", "terminal_id": "term_3"}]}}' ;;
+"agent list") echo '{"result": {"agents": [{"agent": "claude", "agent_session": {"kind": "id", "value": "s1"}, "agent_status": "idle", "cwd": "/home/u", "pane_id": "w1:p1", "tab_id": "w1:t1", "terminal_title_stripped": "dev", "workspace_id": "w1"}]}}' ;;
+"workspace list") echo '{"result": {"workspaces": [{"workspace_id": "w1", "label": "~"}, {"workspace_id": "w3", "label": "repo"}]}}' ;;
+"tab list") echo '{"result": {"tabs": [{"tab_id": "w1:t1", "label": "1"}, {"tab_id": "w3:t1", "label": "1"}]}}' ;;
+"pane get") echo '{"result": {"pane": {"pane_id": "w1:p1", "workspace_id": "w1", "cwd": "/home/u"}}}' ;;
+"pane process-info") echo '{"result": {"process_info": {"foreground_processes": [{"argv": ["claude"]}]}}}' ;;
+"workspace create"|"tab create") echo '{"result": {"root_pane": {"pane_id": "w7:p1", "terminal_id": "term_7"}}}' ;;
+"agent focus") if [ "$3" = "w3:p1" ]; then echo '{"error":{"code":"agent_not_found"}}' >&2; exit 1; fi ;;
+"agent read") echo "what the pane showed" ;;
+esac"""
+
+    def world(self):
+        tmp = tempfile.mkdtemp()
+        path = os.path.join(tmp, "herdr")
+        with open(path, "w") as f:
+            f.write("#!/bin/sh\n" + self.HERDR + "\n")
+        os.chmod(path, os.stat(path).st_mode | stat.S_IXUSR)
+        env = {"HERDR_BIN_PATH": path, "PATH": "/usr/bin:/bin", "HOME": tmp}
+        return {"env": env, "absent": {"PATH": "/nonexistent", "HOME": "/nonexistent"},
+                "agent": "w1:p1", "terminal": "w3:p1", "gone": "w9:p9", "inside": dict(env, HERDR_PANE_ID="w1:p1")}
 
 
 if __name__ == "__main__":

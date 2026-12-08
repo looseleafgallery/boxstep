@@ -1,9 +1,27 @@
 # Inbox handoff
 
-Updated 2026-12-07T19:49Z.
+Updated 2026-12-08T20:34Z.
 
 ## State
 
+- The surface contract (2026-12-08T20:34Z): `core/SURFACE.md` is what core asks of a surface
+  adapter, taken from what `core/boxstep.py` calls today: the functions, what each answers, which
+  are required (`NAME`, `panes`, and `pane_ids` or `pane_sessions`) and what the operator gets
+  without each of the others. `core/surface.py` holds it as checks: `problems(module)` needs no
+  surface (missing functions, ones core calls only beside another, arguments), `shape(name,
+  answer)` checks an answer, and `Conformance` is a set of tests an adapter's own test file mixes
+  in with a `world()` that stands up one agent pane and one terminal. `core/fake_surface.py` is a
+  surface whose panes are a JSON file named in `BOXSTEP_FAKE_SURFACE`; it is not under
+  `adapters/`, so only a test loads it. `core/test_surface.py` runs the contract against the
+  fake, holds every surface adapter in the checkout to `problems`, and runs `boxstep hook` and
+  `boxstep agents --json` with the fake as the only surface. No behaviour changed.
+  Found while writing it, and listed at the end of the contract, not fixed: `agent_rows` lists
+  the first adapter whose `panes` answers, so two surfaces can't be listed together; and
+  `cmd_hook` calls `pane_ids` or `pane_sessions` on whichever adapter gave a placement, which is
+  why a surface with `placement` must have one of them.
+  Not tested: the contract's tests against a real herdr. They run against a script in its place,
+  so they show the adapter keeps the contract for what herdr 0.9.5 was seen to print, not that
+  herdr still prints it.
 - Opening on the agent you are with (2026-12-07T19:49Z): `boxstep ui --kind agents --here` opens
   one agent's view at once. `agent_here` in `core/boxstep.py` asks the surface adapter where the
   operator is (`here`: the pane named in `BOXSTEP_HERE`, else the focused one), then takes the

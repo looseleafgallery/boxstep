@@ -51,6 +51,9 @@ One linked to an agent carries that agent's handle; `L` links one, `u` makes it 
 | `core/ingest.py` | the command line, installed as `herdr-inbox-ingest`: writes and reads lists and cards |
 | `core/inbox.py` | the pane the operator reads and answers in |
 | [`core/CARD.md`](core/CARD.md) | the contract: card fields, sources, an agent's list, answers, and the command line |
+| [`core/SURFACE.md`](core/SURFACE.md) | the contract for a surface adapter: what core asks of the thing sessions are shown in |
+| `core/surface.py` | that contract as checks, and the tests an adapter is put through |
+| `core/fake_surface.py` | a surface with no multiplexer behind it, for tests |
 | [`docs/agent-model.md`](docs/agent-model.md) | the model: roles, instances, sessions, threads and answers |
 | [`docs/design-record.md`](docs/design-record.md) | the working record behind it: decisions, measurements, design changes |
 | `adapters/herdr/inbox/` | herdr plugin `boxstep.inbox`, which opens the pane as a popup |
@@ -94,4 +97,4 @@ without a file removes it.
 
 ## Tests
 
-    python3 -m unittest core/test_inbox.py core/test_index.py core/test_threads.py core/test_answers.py core/test_ui.py adapters/claude-code/test_herdr_answers_guard.py adapters/claude-code/test_adapter.py adapters/herdr/test_adapter.py test_install.py
+    python3 -m unittest core/test_inbox.py core/test_index.py core/test_threads.py core/test_answers.py core/test_ui.py core/test_surface.py adapters/claude-code/test_herdr_answers_guard.py adapters/claude-code/test_adapter.py adapters/herdr/test_adapter.py test_install.py

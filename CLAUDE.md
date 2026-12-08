@@ -10,6 +10,8 @@ The decision inbox: its app, its contract and its store. The README is the map.
   uses it.
 - `core/CARD.md` is the contract. A change to a field, a file in the store or the command line is a
   change to it, in the same PR.
+- `core/SURFACE.md` is the contract for a surface adapter. A change to what core asks of one is a
+  change to it and to `core/surface.py`, in the same PR.
 - Nothing outside this repo reads the store's files. When something needs data from it, give the
   command line a way to return it.
 - Code that names a multiplexer or an agent harness goes under `adapters/`, never in `core/`.
@@ -23,5 +25,5 @@ The decision inbox: its app, its contract and its store. The README is the map.
 
 ## Tests
 
-`python3 -m unittest core/test_inbox.py core/test_index.py core/test_threads.py core/test_answers.py core/test_ui.py adapters/claude-code/test_herdr_answers_guard.py adapters/claude-code/test_adapter.py adapters/herdr/test_adapter.py test_install.py`,
+`python3 -m unittest core/test_inbox.py core/test_index.py core/test_threads.py core/test_answers.py core/test_ui.py core/test_surface.py adapters/claude-code/test_herdr_answers_guard.py adapters/claude-code/test_adapter.py adapters/herdr/test_adapter.py test_install.py`,
 then `./check.sh` on a machine where `install.sh` has run.

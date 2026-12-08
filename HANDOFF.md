@@ -1,9 +1,15 @@
 # boxstep handoff
 
-Updated 2026-12-08T00:24Z.
+Updated 2026-12-08T20:34Z.
 
 ## State
 
+- **The surface contract is written down** (2026-12-08T20:34Z): `core/SURFACE.md` says what core
+  asks of a surface adapter, `core/surface.py` checks it, and herdr's adapter and a fake surface
+  (`core/fake_surface.py`) both pass its tests. Core's behaviour is unchanged. It is the first
+  step toward a surface other than herdr; what the contract does not cover yet is listed at its
+  end, and the one that matters most for a second surface is that core lists one surface at a
+  time. Detail: `core/HANDOFF.md`.
 - **The agents list opens plain again** (2026-12-08T00:24Z): the plugin's `agents` pane no longer
   passes `--filter`, and `--here` from a pane with no agent opens the plain list. The operator
   found he rarely searches for an agent. `boxstep ui --filter` is still there.
