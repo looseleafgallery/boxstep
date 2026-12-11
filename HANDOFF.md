@@ -1,9 +1,12 @@
 # boxstep handoff
 
-Updated 2026-12-08T00:24Z.
+Updated 2026-12-11T21:22Z.
 
 ## State
 
+- **A session moved to the background joins its instance** (2026-12-11T21:22Z): one whose own
+  record names nothing is placed by the earlier session's `continued-in`, instead of staying a
+  pending row for good. Detail: `core/HANDOFF.md`.
 - **The agents list opens plain again** (2026-12-08T00:24Z): the plugin's `agents` pane no longer
   passes `--filter`, and `--here` from a pane with no agent opens the plain list. The operator
   found he rarely searches for an agent. `boxstep ui --filter` is still there.

@@ -27,6 +27,7 @@ A session writes to its own instance and never names it. Only the instance's one
 The caller is resolved from the harness session id in the environment, so a session never names
 itself. Adapters live in adapters/<name>/adapter.py; this file names none of them.
 """
+import calendar
 import glob
 import importlib.util
 import json
@@ -437,7 +438,9 @@ def link(idx, sid, mods):
     found = getattr(mod, "session_link", lambda path: False)(session.get("transcript_path"))
     if found is False:
         return None
-    if found and found["via"] == "fork":
+    if found is None and session.get("pending"):
+        found = moved_from(idx, sid, mod)
+    if found and found["via"] == "fork" and "moved" not in found:
         parent = idx["sessions"].get(found["session_id"]) or {}
         found["moved"] = getattr(mod, "session_moved", lambda path, to: False)(parent.get("transcript_path"), sid)
     result = index.session_linked(idx, sid, found)
@@ -445,6 +448,35 @@ def link(idx, sid, mods):
         note("session %s was taken at its start for a child of session %s (source %s), and its own record says %s of session %s" % (
             sid, result["contradicts"], session.get("source"), found["via"], found["session_id"]))
     return result
+
+
+MOVE_SLACK = 60  # seconds an earlier session may have ended before the one it went on as started
+
+
+def moved_from(idx, sid, mod):
+    """The link for a pending session that an earlier session's record says it went on as, when
+    its own record names nothing. Seen once, 2026-12-11: a session moved to the background started
+    with source fork, and its transcript never got a derived-from record. None when no session says so.
+
+    Only sessions of the same harness, and of its role when it has one, that were live when `sid`
+    started are read."""
+    moved = getattr(mod, "session_moved", None)
+    session = idx["sessions"][sid]
+    started = session.get("started_at")
+    if not moved or not started:
+        return None
+    since = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(
+        calendar.timegm(time.strptime(started, "%Y-%m-%dT%H:%M:%SZ")) - MOVE_SLACK))
+    for other_id, other in sorted(idx["sessions"].items(), key=lambda kv: kv[1].get("started_at") or "", reverse=True):
+        handle = other.get("instance")
+        if (other_id == sid or not handle or other.get("harness") != session.get("harness")
+                or (session.get("role") and idx["instances"].get(handle, {}).get("role") != session["role"])
+                or (other.get("started_at") or "") > started
+                or (other.get("ended_at") and other["ended_at"] < since)):
+            continue
+        if moved(other.get("transcript_path"), sid):
+            return {"via": "fork", "session_id": other_id, "moved": True}
+    return None
 
 
 def note(text):
