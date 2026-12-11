@@ -777,6 +777,34 @@ def panes(env):
         idx = self.index()
         self.assertEqual((idx["sessions"]["a"]["end_reason"], index.writer(idx, "dev")), ("forked", "f"))
 
+    def test_a_move_whose_own_record_names_nothing_joins_the_session_that_says_it_went_on_as_it(self):
+        self.hook(hook_event_name="SessionStart", session_id="other", source="startup", agent_type="ops",
+                  transcript_path=self.transcript("other", {"type": "continued-in", "continuedInSessionId": "f"}))
+        moved = self.transcript("a", {"type": "continued-in", "sessionId": "a", "continuedInSessionId": "f"})
+        self.hook(hook_event_name="SessionStart", session_id="a", source="startup", agent_type="dev",
+                  transcript_path=moved)
+        path = self.transcript("f")
+        self.hook(hook_event_name="SessionStart", session_id="f", source="fork", agent_type="dev",
+                  session_title="dev", transcript_path=path)
+        self.hook(hook_event_name="UserPromptSubmit", session_id="f", agent_type="dev", transcript_path=path)
+        idx = self.index()
+        self.assertEqual((idx["sessions"]["f"]["instance"], idx["sessions"]["a"]["end_reason"],
+                          index.writer(idx, "dev"), idx["sessions"]["other"]["ended_at"]),
+                         ("dev", "forked", "f", None))
+        rows = json.loads(self.boxstep("agents", "--json").stdout)["agents"]
+        self.assertEqual([(r["handle"], r["state"], r["session_id"]) for r in rows if r["role"] == "dev"],
+                         [("dev", "live", "f")])
+
+    def test_a_fork_no_record_names_stays_pending(self):
+        self.hook(hook_event_name="SessionStart", session_id="a", source="startup", agent_type="dev",
+                  transcript_path=self.transcript("a"))
+        path = self.transcript("f")
+        self.hook(hook_event_name="SessionStart", session_id="f", source="fork", agent_type="dev", transcript_path=path)
+        self.hook(hook_event_name="UserPromptSubmit", session_id="f", agent_type="dev", transcript_path=path)
+        idx = self.index()
+        self.assertEqual((idx["sessions"]["f"]["instance"], idx["sessions"]["f"]["pending"],
+                          idx["sessions"]["a"]["ended_at"]), (None, True, None))
+
     def test_a_copy_made_while_its_original_runs_is_a_new_instance(self):
         self.hook(hook_event_name="SessionStart", session_id="a", source="startup", agent_type="dev",
                   transcript_path=self.transcript("a"))

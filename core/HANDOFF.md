@@ -1,9 +1,18 @@
 # Inbox handoff
 
-Updated 2026-12-07T19:49Z.
+Updated 2026-12-11T21:22Z.
 
 ## State
 
+- A move to the background is placed by the earlier session's record (2026-12-11T21:22Z). Seen
+  once, live: Claude Code moved a session to the background and started the new one in a
+  `claude bg-spare` process with source `fork`. Its transcript had no `derived-from` record, so
+  it stayed pending for good and showed as a pending row beside its own instance. When a pending
+  session's record names nothing, `moved_from` in `core/boxstep.py` now reads the transcripts of
+  sessions of the same harness and role that were live when it started, newest first, and takes
+  the one with `continued-in` naming it. That one is ended as `forked` and the new session holds
+  its instance, as for a move whose record names it. A fork no record names still waits.
+  Not seen: a move whose earlier session ended more than a minute before the new one started.
 - Opening on the agent you are with (2026-12-07T19:49Z): `boxstep ui --kind agents --here` opens
   one agent's view at once. `agent_here` in `core/boxstep.py` asks the surface adapter where the
   operator is (`here`: the pane named in `BOXSTEP_HERE`, else the focused one), then takes the

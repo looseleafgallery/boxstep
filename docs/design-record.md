@@ -269,9 +269,13 @@ Where the build departs from the architect's brief of 2026-12-05, and why.
   background, and one `--resume <id> --fork-session`, which left no such record.
 - **An explicit copy first joined its original's instance,** contended beside a running original,
   while #16 was open. Since "16: new" it is a new instance.
-- **A background move was not reproduced.** If it starts with source `startup` instead of `fork`,
-  it is first taken for a child of the session it replaces, then placed as a move when its record appears.
-  `hook-errors.log` will say so, with the source.
+- **A background move was seen once** (2026-12-11). It started with source `fork`, in a
+  `claude bg-spare` process, and its own transcript never got a `derived-from` record; only the
+  earlier session's `continued-in` named it. So a pending session whose record names nothing is
+  placed by the earlier session's `continued-in`, read from sessions of its harness and role that
+  were live when it started (`moved_from` in `core/boxstep.py`). If a move starts with source
+  `startup` instead, it is first taken for a child of the session it replaces, then placed as a
+  move when its record appears. `hook-errors.log` will say so, with the source.
 - **An ended session that comes back** is a resume, or a prompt from a session wrongly thought
   gone. Ruling #12 covers both.
 - **Nothing refuses a contended session's writes yet,** because step 1 has no write commands.
