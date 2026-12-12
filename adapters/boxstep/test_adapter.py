@@ -99,6 +99,30 @@ class SurfaceTest(unittest.TestCase):
             self.assertIsNone(ask(env))
         self.assertFalse(os.path.exists(self.calls))
 
+    def test_outside_the_host_nothing_can_be_opened_or_changed_and_it_says_why(self):
+        env = {k: v for k, v in self.env.items() if k != "BOXSTEP_TERMINAL"}
+        self.assertFalse(adapter.usable(env))
+        self.assertTrue(adapter.usable(self.env))
+        why = "this is not one of boxstep's own terminals"
+        self.assertIn(why, adapter.focus(env, "3"))
+        self.assertIn(why, adapter.close(env, "3"))
+        self.assertIn(why, adapter.deliver(env, "3", "go 1@1"))
+        self.assertIn(why, adapter.read(env, "3")[1])
+        self.assertIn(why, adapter.open_terminal(env)[1])
+        self.assertIn(why, adapter.open_terminal_beside(env, "3")[1])
+        self.assertIn(why, adapter.start_agent(env, "claude", [], "/tmp", "dev")[1])
+        self.assertFalse(os.path.exists(self.calls))
+
+    def test_a_refusal_is_passed_on_in_the_hosts_words(self):
+        path = os.path.join(self.tmp, "boxstep-host")
+        with open(path, "w") as f:
+            f.write("#!/bin/sh\necho 'boxstep-host: there is no terminal with that id' >&2\nexit 1\n")
+        self.assertEqual(adapter.focus(self.env, "9"), "boxstep's host could not go to 9: there is no terminal with that id")
+
+    def test_a_line_is_sent_apart_from_the_enter_that_submits_it(self):
+        self.assertIsNone(adapter.deliver(self.env, "3", "go 3@2"))
+        self.assertEqual(self.called()[1:], ["ctl send 3 go 3@2", "ctl send 3 "])  # the enter, which the reading here takes for a line's end
+
     def test_no_host_or_a_refusal_or_nonsense_is_no_answer(self):
         self.host("boxstep-host: no host is running", code=1)
         self.assertIsNone(adapter.pane_sessions(self.env))

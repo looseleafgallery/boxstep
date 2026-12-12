@@ -1,10 +1,10 @@
 # Terminal host handoff
 
-Updated 2026-12-12T14:33Z.
+Updated 2026-12-12T14:59Z.
 
 ## State
 
-Stages 1 to 4 of [`docs/terminal-host.md`](../docs/terminal-host.md).
+Stages 1 to 5 of [`docs/terminal-host.md`](../docs/terminal-host.md).
 
 - Stage 1: `boxstep-host attach` gives a shell (`$SHELL`, else `/bin/sh`) that keeps running
   when the window closes or is detached, and is found again by the next `attach`.
@@ -53,6 +53,19 @@ Stages 1 to 4 of [`docs/terminal-host.md`](../docs/terminal-host.md).
   be registered for PreToolUse, PostToolUse, Notification and Stop as well
   (`adapters/claude-code/HANDOFF.md`).
 
+- Stage 5 (2026-12-12T14:59Z): parity with the herdr adapter. New calls: `close ID` (a hang-up to the
+  terminal's process group, as closing a window gives), `read ID [LINES]` (`readBack` in
+  `src/loop.zig`: the end of the scrollback, then the screen, as text), `send ID TEXT` (the
+  bytes, typed), and the word `hidden` on `open` and `workspace` (open without bringing into
+  view). `adapters/boxstep/adapter.py` now has every function the herdr adapter has that the
+  core calls: `focus`, `close`, `deliver`, `read`, `terminal_ids`, `open_terminal`,
+  `open_terminal_beside`, `start_agent`. So `boxstep ui` run in a host terminal works whole:
+  go to an agent or a terminal, read its screen, close it, answer a thread, open a terminal
+  beside an agent, start an agent. Where it differs from herdr, because the model does:
+  a new terminal opens in the caller's workspace, not a place of its own; a terminal beside
+  an agent is one more in the agent's workspace; a new agent gets a workspace named as herdr's
+  was labelled, and joins the workspace when one of that name is already in that folder.
+
 How it works, the order to read it in, and how to add to it: [`README.md`](README.md).
 
 `install.sh` does not build or link the host, and herdr is still the surface for everything
@@ -60,9 +73,12 @@ outside it.
 
 ## Next
 
-- Stage 5: the rest of what the herdr adapter does (`focus`, `close`, `deliver`, `read`,
-  `open_terminal`, `open_terminal_beside`, `start_agent`), each a `ctl` call and a function
-  in `adapters/boxstep/adapter.py`.
+- Stage 6, the cut-over: `install.sh` builds and links `boxstep-host`; the herdr adapter and
+  its plugins go; the index drops herdr's linked terminals and becomes version 2; the host
+  adapter answers a caller outside the host too (`boxstep ui` in a plain terminal while a
+  host runs). `core/inbox.py` and `core/ingest.py` still call herdr themselves (root
+  `HANDOFF.md`), which has to end first. It should wait until the operator has used the
+  host for real work: nothing here has met a real agent session yet.
 
 ## What it keeps in the store
 
@@ -92,6 +108,9 @@ presentation phase is where they get looked at properly.
   right, where the hooks alone would say `blocked` until the tool ends.
 - The words on the status line for an agent (`working`, `blocked`, `idle`, with `?`), and
   `(N blocked)` for workspaces out of view.
+- Where things open (stage 5, above): a new terminal in the caller's workspace, and an agent
+  of a name already in use joining that workspace. A name the host can't take has its other
+  characters made `-`.
 - The keys for workspaces (`w`, `W`), and that the status line shows only the workspace in
   view, with `+N` for how many others there are.
 - A workspace is not kept when its last terminal closes, and nothing reopens one from the
@@ -105,9 +124,16 @@ presentation phase is where they get looked at properly.
   them: `boxstep agents --json` shows a workspace only through its rows.
 - The index still has herdr's linked terminals, and its version is still 1. Both change at
   the cut-over.
-- `boxstep ui --here`, new terminals and new agents from the view still go through herdr:
-  the host adapter has no `open_terminal`, `start_agent`, `focus` or `read` yet, so the view
-  run inside the host lists its agents but cannot go to one.
+- The host adapter does nothing for a caller outside the host, so `boxstep ui` in a plain
+  terminal still shows herdr's world, not the host's.
+- `close` is a hang-up. A program that ignores one keeps its terminal; the adapter waits two
+  seconds and then says the terminal is still running. Nothing kills it harder.
+- `start_agent` takes "still running after 0.4 seconds" for "started". A program that fails
+  later than that is shown, with its own words on its screen.
+- `deliver` types the line, waits 50 ms and sends enter as a second call, so that an agent's
+  interface does not take line and enter together for a paste. Not tried on a real agent.
+  It refuses when the agent's status is `blocked` by a hook, not when that is a guess.
+- `read` gives at most about 24 KB, dropping the oldest lines first.
 - A guess needs the key to arrive alone: an esc sent in the same read as other keys is not
   seen as one. A key typed into the agent's own prompt box while it is blocked on nothing
   the host knows of changes nothing, since only `working` and `blocked` are guessed from.
@@ -136,7 +162,7 @@ presentation phase is where they get looked at properly.
 
 - 2026-12-12, Linux x86_64 (glibc), Zig 0.17.1: `zig build test` (59 tests: the message
   framing, the parser, the screen model, the renderer, the JSON strings) and
-  `python3 -m unittest host/test_host.py` (39 tests). The renderer's tests feed what it
+  `python3 -m unittest host/test_host.py` (49 tests). The renderer's tests feed what it
   writes into a second screen model standing in for the real terminal and require every
   cell, the cursor and the modes to match the frame, after a first draw and after each
   change. The end-to-end tests read the window through `boxstep-host screen`, and cover one
@@ -150,8 +176,11 @@ presentation phase is where they get looked at properly.
   with a program, a session noted and listed, calls refused, no host, a call starting one)
   and an agent's status (kept, listed and shown; refused for another session; both guesses
   and what does not make one; a new session starting clean; the count of blocked agents out
-  of view).
-  `adapters/boxstep/test_adapter.py` (9 tests) runs the adapter against a stand-in host, and
+  of view), the calls of stage 5 (hidden, close, send, read) and the adapter itself against
+  the real host (open, open beside, go to, read, close, a terminal that will not close,
+  deliver and its refusal, start an agent, join a workspace, a name taken elsewhere, a
+  program that can't be run).
+  `adapters/boxstep/test_adapter.py` (14 tests) runs the adapter against a stand-in host, and
   `core/test_index.py` covers the record in the index and a hook run with the host's
   environment against a stand-in host.
 - 2026-12-12, once, not in the suite: vim (syntax colours, splits, wide characters), nano,
@@ -166,6 +195,9 @@ presentation phase is where they get looked at properly.
   workspace and `surface` `boxstep`. Again with the status: SessionStart, UserPromptSubmit, a
   permission notification and Stop through the real hook command showed idle, working,
   blocked and idle in `ctl list`, and `agents --json` gave `observed` `idle`.
+- 2026-12-12, once, not in the suite: `boxstep ui --kind agents` run in a host terminal beside
+  a terminal whose session a real `boxstep hook` had started. The view listed the agent as
+  live and idle in its workspace, and enter brought the agent's terminal into view.
 - Stage 2's check of the screen model alone against `pyte` on nine captures still stands;
   the model has not changed.
 - Compiles for aarch64-macos, x86_64-macos, x86_64-linux-musl and aarch64-linux-gnu.

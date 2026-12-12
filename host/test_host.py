@@ -568,6 +568,162 @@ class HostTest(unittest.TestCase):
         w.until(" work ")
         self.leave(w)
 
+    # ---- calls that do what a key does, for the rest of boxstep
+
+    def ids(self, workspace=0):
+        return [t["id"] for t in self.ctl("list")["workspaces"][workspace]["terminals"]]
+
+    def test_a_terminal_opened_hidden_runs_out_of_view(self):
+        w = self.window()
+        w.until("ready$")
+        made = self.ctl("open", "work", "hidden", "--", "sh", "-c", "echo secret-$((3 * 3)); sleep 30")
+        self.assertEqual(made, {"terminal": 2})
+        w.until(" work  1 sh  2 sh")
+        self.assertNotIn("secret-9", "\n".join(w.screen()))
+        self.assertEqual(self.ctl("list")["view"], 1)
+        self.assertIn("secret-9", self.ctl("read", "2")["text"])
+        self.assertEqual(self.ctl("close", "2"), {})
+        w.type(b"echo back-$((5 + 5))\n")
+        w.until("back-10")
+
+    def test_a_workspace_made_hidden_is_there_and_not_in_view(self):
+        w = self.window()
+        w.until("ready$")
+        other = os.path.join(self.tmp, "other")
+        os.mkdir(other)
+        made = self.ctl("workspace", "other", other, "hidden")
+        self.assertEqual((made["workspace"], made["created"]), ("other", True))
+        w.until(" work  1 sh  +1")
+        self.assertEqual(self.ctl("list")["view"], 1)
+        w.type(LEADER + b"w")
+        w.until(" other  1 sh")
+        w.type(b"exit\n")
+        w.until(" work  1 sh")
+
+    def test_closing_a_terminal_hangs_up_on_its_program_and_the_terminal_goes(self):
+        w = self.window()
+        w.until("ready$")
+        w.type(LEADER + b"c")
+        w.until(" 2 sh")
+        w.type(b"sleep 300\n")
+        self.assertEqual(self.ctl("close", "2"), {})
+        w.until(" work  1 sh   ")
+        self.assertEqual(self.ids(), [1])
+        self.assertIn("no terminal with that id", self.ctl("close", "2"))
+
+    def test_text_sent_to_a_terminal_is_typed_there(self):
+        w = self.window()
+        w.until("ready$")
+        self.assertEqual(self.ctl("send", "1", "echo sent-$((6 * 7))"), {})
+        w.until("echo sent-$((6 * 7))")
+        self.assertNotIn("sent-42", "\n".join(w.screen()))  # nothing was added: no enter
+        self.assertEqual(self.ctl("send", "1", "\r"), {})
+        w.until("sent-42")
+
+    def test_reading_a_terminal_gives_its_last_lines_scrollback_first(self):
+        w = self.window(rows=6, cols=40)
+        w.until("ready$")
+        w.type(b"for i in 1 2 3 4 5 6 7 8 9; do echo line-$i; done\n")
+        w.until("line-9")
+        text = self.ctl("read", "1")["text"]
+        lines = text.split("\n")
+        at = lines.index("line-1")  # after the command, which is wider than the window
+        self.assertEqual(lines[at:at + 9], ["line-%d" % i for i in range(1, 10)])
+        self.assertEqual(lines[-2:], ["ready$", ""])  # ends at the last row written
+        self.assertEqual(self.ctl("read", "1", "3")["text"], "line-8\nline-9\nready$\n")
+        self.assertIn("is a number", self.ctl("read", "1", "many"))
+
+    # ---- the surface adapter the Python core uses, against the real host
+
+    def surface(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location(
+            "boxstep_surface", os.path.join(os.path.dirname(HERE), "adapters", "boxstep", "adapter.py"))
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        # as a program in terminal 1 would see it
+        return mod, dict(self.env, BOXSTEP_HOST_BIN=BIN, BOXSTEP_TERMINAL="1", BOXSTEP_WORKSPACE="work",
+                         BOXSTEP_WORKSPACE_FOLDER=self.work)
+
+    def test_the_adapter_opens_goes_to_reads_and_closes_terminals(self):
+        w = self.window()
+        w.until("ready$")
+        surface, env = self.surface()
+        pane, why = surface.open_terminal(env)
+        self.assertEqual((pane, why), ("2", None))
+        w.until(" 1 sh  2 sh")
+        self.assertEqual(self.ctl("list")["view"], 2)  # shown
+        made, why = surface.open_terminal_beside(env, "1")
+        self.assertEqual((made, why), ({"pane": "3", "id": "3"}, None))
+        self.assertEqual(self.ctl("list")["view"], 2)  # not shown
+        self.assertEqual(surface.terminal_ids(env), ["1", "2", "3"])
+        self.assertIsNone(surface.focus(env, "3"))
+        w.type(b"echo here-$BOXSTEP_TERMINAL-$((2 + 2))\n")
+        w.until("here-3-4")
+        text, why = surface.read(env, "3")
+        self.assertIn("here-3-4", text)
+        self.assertIsNone(surface.close(env, "3"))
+        self.assertIsNone(surface.close(env, "2"))
+        self.assertEqual(surface.terminal_ids(env), ["1"])
+        self.assertIn("no terminal with that id", surface.focus(env, "9"))
+        self.assertIn("no terminal with that id", surface.read(env, "9")[1])
+
+    def test_the_adapter_says_when_a_terminal_will_not_close(self):
+        w = self.window()
+        w.until("ready$")
+        surface, env = self.surface()
+        self.ctl("open", "work", "hidden", "--", "sh", "-c", "trap '' HUP; echo deaf; while :; do sleep 1; done")
+        w.until(" 2 sh")
+        end = time.time() + 5
+        while "deaf" not in self.ctl("read", "2")["text"] and time.time() < end:  # its trap is set
+            time.sleep(0.05)
+        self.assertEqual(surface.close(env, "2"), "2 was told to end and is still running")
+        pid = [t["pid"] for t in self.ctl("list")["workspaces"][0]["terminals"] if t["id"] == 2][0]
+        os.killpg(pid, signal.SIGKILL)
+        w.until(" work  1 sh   ")
+
+    def test_the_adapter_delivers_a_line_to_an_agent_and_not_to_one_that_is_blocked(self):
+        w = self.window()
+        w.until("ready$")
+        surface, env = self.surface()
+        self.ctl("agent", "1", "s1")
+        self.assertIsNone(surface.deliver(env, "1", "echo got-$((8 * 8))"))
+        w.until("got-64")
+        self.ctl("status", "1", "s1", "blocked")
+        self.assertEqual(surface.deliver(env, "1", "echo no"), "the agent in 1 is waiting on a prompt of its own: answer that first")
+
+    def test_the_adapter_starts_an_agent_in_a_workspace_of_its_own_and_shows_it(self):
+        w = self.window()
+        w.until("ready$")
+        surface, env = self.surface()
+        site = os.path.join(self.tmp, "site")
+        os.mkdir(site)
+        pane, why = surface.start_agent(env, "sh", ["-c", "echo agent-in-$BOXSTEP_WORKSPACE-$(basename $PWD); exec sh"], site, "dev-site")
+        self.assertEqual((pane, why), ("2", None))
+        w.until("agent-in-dev-site-site")
+        w.until(" dev-site  1 sh  +1")
+        # a second agent of that name in that folder joins the workspace
+        pane, why = surface.start_agent(env, "sh", [], site, "dev-site")
+        self.assertEqual((pane, why), ("3", None))
+        w.until(" dev-site  1 sh  2 sh  +1")
+        # and one in another folder is told where the name is taken
+        pane, why = surface.start_agent(env, "sh", [], self.work, "dev-site")
+        self.assertIsNone(pane)
+        self.assertIn("the workspace dev-site is in %s" % os.path.realpath(site), why)
+        w.type(b"exit\n")
+        w.until(" dev-site  1 sh  +1")
+        w.type(b"exit\n")
+        w.until(" work  1 sh")
+
+    def test_an_agent_that_cannot_be_run_is_said_and_nothing_is_shown(self):
+        w = self.window()
+        w.until("ready$")
+        surface, env = self.surface()
+        pane, why = surface.start_agent(env, "no-such-program-here", [], self.work, "dev")
+        self.assertEqual((pane, why), (None, "dev did not start: no-such-program-here ended at once"))
+        self.assertEqual(self.ctl("list")["view"], 1)
+        self.assertEqual(len(self.ctl("list")["workspaces"]), 1)
+
     def test_calls_the_host_cannot_do_are_refused_with_the_reason(self):
         w = self.window()
         w.until("ready$")

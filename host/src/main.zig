@@ -40,7 +40,12 @@ const usage =
     \\                                                    there is none, with a terminal in
     \\                                                    FOLDER running CMD or the shell
     \\             ctl open NAME [-- CMD...]              a new terminal in that workspace
+    \\                                                    (`hidden` after the names of either
+    \\                                                    opens it without showing it)
     \\             ctl view ID                            bring a terminal into view
+    \\             ctl close ID                           hang up on a terminal's program
+    \\             ctl read ID [LINES]                    the last lines it showed, 200 unless said
+    \\             ctl send ID TEXT                       type TEXT into it
     \\             ctl agent ID [SESSION]                 note the agent session in a terminal
     \\             ctl status ID SESSION STATUS           note what that agent is doing: working,
     \\                                                    blocked, idle or unknown

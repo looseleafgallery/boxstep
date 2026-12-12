@@ -365,7 +365,7 @@ const Host = struct {
 
     /// Opens a terminal in a workspace and brings it into view. It runs `argv`, or the shell
     /// when there is none, in the workspace's folder.
-    fn open(self: *Host, ws: *Workspace, argv: ?[*:null]const ?[*:0]const u8) ?*Term {
+    fn open(self: *Host, ws: *Workspace, argv: ?[*:null]const ?[*:0]const u8, show: bool) ?*Term {
         const term = alloc.create(Term) catch return null;
         const grown = alloc.realloc(self.terms, self.terms.len + 1) catch {
             alloc.destroy(term);
@@ -394,7 +394,11 @@ const Host = struct {
         @memcpy(term.name[0..term.name_len], name[0..term.name_len]);
         self.terms = grown;
         self.terms[grown.len - 1] = term;
-        self.view(grown.len - 1);
+        // One opened out of sight is still where its workspace opens next, if it is the first there.
+        if (show) self.view(grown.len - 1) else if (ws.last == null) {
+            ws.last = term;
+        }
+        self.dirty = true;
         return term;
     }
 
@@ -462,7 +466,7 @@ const Host = struct {
         // workspace with a shell in it.
         if (self.terms.len == 0) {
             const ws = self.firstWorkspace();
-            if (ws == null or self.open(ws.?, null) == null) {
+            if (ws == null or self.open(ws.?, null, true) == null) {
                 self.dismiss("the host could not start a shell");
                 self.done = 1;
             }
@@ -507,7 +511,7 @@ const Host = struct {
     fn command(self: *Host, key: u8) void {
         switch (key) {
             'd' => self.dismiss("detached"),
-            'c' => _ = self.open(self.terms[self.active].workspace, null),
+            'c' => _ = self.open(self.terms[self.active].workspace, null, true),
             'n' => self.step(1),
             'p' => self.step(-1),
             '1'...'9' => {
@@ -646,23 +650,29 @@ const Host = struct {
             self.list(out);
             return null;
         }
+        // `hidden` after the names opens something without bringing it into view, for a caller
+        // that wants to show it only once it knows the thing started.
+        const hidden = plain.len > 1 and std.mem.eql(u8, plain[plain.len - 1], "hidden");
+        if (hidden) plain = plain[0 .. plain.len - 1];
+
         if (std.mem.eql(u8, verb, "workspace") and plain.len == 2) {
             if (!validName(plain[0])) return "a workspace's name is letters, digits, - _ and . and at most 64 of them";
             var made = false;
+            var term: *Term = undefined;
             if (self.workspaceNamed(plain[0])) |ws| {
-                self.viewWorkspace(ws);
+                if (!hidden) self.viewWorkspace(ws);
+                term = ws.last orelse self.firstOf(ws);
             } else {
                 const folder = sys.Path.from("{s}", .{plain[1]}) catch return "the folder's path is too long";
                 if (plain[1].len == 0 or plain[1][0] != '/' or c.access(folder.z(), 0) != 0) return "the folder must be a full path to one that exists";
                 const ws = self.addWorkspace(plain[0], plain[1]) orelse return "the host is out of memory";
-                if (self.openRunning(ws, run) == null) {
+                term = self.openRunning(ws, run, !hidden) orelse {
                     self.workspaces = self.workspaces[0 .. self.workspaces.len - 1];
                     alloc.destroy(ws);
                     return "the host could not start a terminal";
-                }
+                };
                 made = true;
             }
-            const term = self.terms[self.active];
             out.add("{\"workspace\": ");
             jsonString(out, term.workspace.name.slice());
             out.fmt(", \"terminal\": {d}, \"created\": {s}}}", .{ term.pty.id, if (made) "true" else "false" });
@@ -670,8 +680,37 @@ const Host = struct {
         }
         if (std.mem.eql(u8, verb, "open") and plain.len == 1) {
             const ws = self.workspaceNamed(plain[0]) orelse return "there is no workspace of that name";
-            const term = self.openRunning(ws, run) orelse return "the host could not start a terminal";
+            const term = self.openRunning(ws, run, !hidden) orelse return "the host could not start a terminal";
             out.fmt("{{\"terminal\": {d}}}", .{term.pty.id});
+            return null;
+        }
+        if ((std.mem.eql(u8, verb, "close") and args.len == 1) or (std.mem.eql(u8, verb, "send") and args.len == 2) or
+            (std.mem.eql(u8, verb, "read") and (args.len == 1 or args.len == 2)))
+        {
+            const id = std.fmt.parseInt(u64, args[0], 10) catch return "a terminal's id is a number";
+            const term = for (self.terms) |t| {
+                if (t.pty.id == id) break t;
+            } else return "there is no terminal with that id";
+            switch (verb[0]) {
+                'c' => {
+                    // What closing a window does: a hang-up to everything in the terminal. The
+                    // terminal goes when its program has gone, by the usual way (`onTerminal`).
+                    // A stopped program must be woken to hear it.
+                    _ = c.kill(-term.pty.pid, .HUP);
+                    _ = c.kill(-term.pty.pid, .CONT);
+                    out.add("{}");
+                },
+                's' => {
+                    // As if typed there: the bytes, and nothing added. The caller sends the
+                    // enter that submits a line as a call of its own.
+                    sys.writeAll(term.pty.master, args[1]) catch return "the terminal did not take it";
+                    out.add("{}");
+                },
+                else => {
+                    const lines = if (args.len == 2) std.fmt.parseInt(usize, args[1], 10) catch return "how many lines is a number" else 200;
+                    readBack(term, lines, out);
+                },
+            }
             return null;
         }
         if ((std.mem.eql(u8, verb, "view") and args.len == 1) or (std.mem.eql(u8, verb, "agent") and (args.len == 1 or args.len == 2))) {
@@ -716,8 +755,8 @@ const Host = struct {
     }
 
     /// Opens a terminal running the words of `run`, or the shell when there are none.
-    fn openRunning(self: *Host, ws: *Workspace, run: []const []const u8) ?*Term {
-        if (run.len == 0) return self.open(ws, null);
+    fn openRunning(self: *Host, ws: *Workspace, run: []const []const u8, show: bool) ?*Term {
+        if (run.len == 0) return self.open(ws, null, show);
         // exec wants each word ending in a zero byte, and a null after the last.
         const argv = alloc.allocSentinel(?[*:0]const u8, run.len, null) catch return null;
         defer alloc.free(argv);
@@ -729,7 +768,54 @@ const Host = struct {
             argv[made] = copy.ptr;
             made += 1;
         }
-        return self.open(ws, argv.ptr);
+        return self.open(ws, argv.ptr, show);
+    }
+
+    fn firstOf(self: *const Host, ws: *const Workspace) *Term {
+        for (self.terms) |term| {
+            if (term.workspace == ws) return term;
+        }
+        unreachable; // a workspace with no terminal is not kept
+    }
+
+    /// The last `lines` lines a terminal has shown, as `{"text": ...}`: the end of its
+    /// scrollback and then its screen, without the empty rows under the last one written.
+    /// A program on the alternate screen has no scrollback of its own, so only its screen.
+    fn readBack(term: *const Term, lines: usize, out: *render.Out) void {
+        const seen = &term.screen;
+        const kept = if (seen.alt) 0 else seen.history.count;
+        const line = alloc.alloc(u8, @as(usize, seen.cols) * 4 + 1) catch {
+            out.failed = true;
+            return;
+        };
+        defer alloc.free(line);
+        var rows: usize = seen.rows;
+        while (rows > 0 and seen.text(@intCast(rows - 1), line).len == 0) rows -= 1;
+        const total = kept + rows;
+        // An answer is one message, so there is a most it can hold. Past that the oldest go.
+        const most = 24 * 1024;
+        var from = total - @min(total, lines);
+        var size: usize = 0;
+        var at = total;
+        while (at > from) : (at -= 1) {
+            const shown = if (at - 1 < kept) screen_zig.cellsText(seen.history.line(at - 1), line) else seen.text(@intCast(at - 1 - kept), line);
+            size += shown.len + 1;
+            if (size > most) break;
+        }
+        from = at;
+        var raw: render.Out = .{ .alloc = alloc };
+        defer raw.deinit();
+        for (from..total) |i| {
+            raw.add(if (i < kept) screen_zig.cellsText(seen.history.line(i), line) else seen.text(@intCast(i - kept), line));
+            raw.add("\n");
+        }
+        if (raw.failed) {
+            out.failed = true;
+            return;
+        }
+        out.add("{\"text\": ");
+        jsonString(out, raw.slice());
+        out.add("}");
     }
 
     fn list(self: *const Host, out: *render.Out) void {

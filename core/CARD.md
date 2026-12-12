@@ -185,7 +185,12 @@ printed key to one blocked, since a harness reports neither; `workspace <name> <
 `folder` running the command or else the shell, when the host has none of that name (this
 call alone starts a host when none runs), and gives `{"workspace", "terminal", "created"}`;
 `open <name> [-- <command>...]` opens one more terminal in a workspace and gives
-`{"terminal"}`; `view <id>` brings a terminal into view; `agent <id> [<session>]` notes the
+`{"terminal"}`; in both, the word `hidden` after the names opens it without bringing it into
+view; `view <id>` brings a terminal into view; `close <id>` hangs up on what runs in a
+terminal, which goes once that has ended; `read <id> [<lines>]` gives `{"text"}`, the last
+lines the terminal showed (200 unless said, fewer when they would not fit one answer), the
+end of its scrollback and then its screen, a line each, without the empty rows under the
+last one written; `send <id> <text>` types the text into a terminal, adding nothing; `agent <id> [<session>]` notes the
 agent session a terminal holds, or with no session that it holds none;
 `status <id> <session> <status>` notes what that agent is doing, and is refused for a terminal
 that holds another session. The status line names it after an agent's terminal, with `?`
