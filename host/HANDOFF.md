@@ -1,10 +1,10 @@
 # Terminal host handoff
 
-Updated 2026-12-12T14:59Z.
+Updated 2026-12-12T16:24Z.
 
 ## State
 
-Stages 1 to 5 of [`docs/terminal-host.md`](../docs/terminal-host.md).
+Stages 1 to 5 and 7 of [`docs/terminal-host.md`](../docs/terminal-host.md).
 
 - Stage 1: `boxstep-host attach` gives a shell (`$SHELL`, else `/bin/sh`) that keeps running
   when the window closes or is detached, and is found again by the next `attach`.
@@ -66,6 +66,25 @@ Stages 1 to 5 of [`docs/terminal-host.md`](../docs/terminal-host.md).
   an agent is one more in the agent's workspace; a new agent gets a workspace named as herdr's
   was labelled, and joins the workspace when one of that name is already in that folder.
 
+- Stage 7 (2026-12-12T16:15Z): terminals survive an upgrade of the host. `boxstep-host ctl upgrade`, run
+  from the new program, tells the running host to become it. The host writes what it knows to
+  `host.resume` (`src/handover.zig`; each screen as the bytes that redraw it, `src/carry.zig`,
+  which is stage 2's `paint.zig` back for a new use), has the new program read that file in a
+  trial run (`serve check`), and then `exec`s it (`serve resume`) with the PTYs, the socket
+  and the client's connection left open. Shells, screens, scrollback, workspaces, sessions,
+  statuses and an attached window all carry on; the caller's answer comes from the new host.
+  If the trial fails the upgrade is refused and nothing changes. `boxstep-host version` is
+  now 0.2.0.
+- The loop waits with `select`, not `poll` (2026-12-12T16:24Z): `sys.wait` in `src/sys.zig`, used by the
+  host's loop, the client's and `writeAll`. The operator's first run of `attach` showed the
+  status line and an empty screen that took no keys. The likeliest cause is that on macOS
+  `poll` reports only sockets as readable, never a PTY or a terminal, so the host never
+  read the shell and the client never read the keyboard. Not confirmed on a Mac: the change
+  was made and tested on Linux, where both calls work. A terminal's size is now also set from
+  the child's end of the PTY, since macOS can refuse it on a master whose slave is not open.
+- Fixed with it: when a terminal closed and its neighbours in the host's list were another
+  workspace's, the view jumped to that workspace though its own had terminals left.
+
 How it works, the order to read it in, and how to add to it: [`README.md`](README.md).
 
 `install.sh` does not build or link the host, and herdr is still the surface for everything
@@ -84,7 +103,8 @@ outside it.
 
 In `$XDG_STATE_HOME/boxstep` (see `core/CARD.md`): `host.sock`, its socket, there while a host
 runs; `host.log`, what a host started by `attach` writes to stderr; `terminal_seq`, the last
-terminal id given. `BOXSTEP_HOST_SOCKET` names another socket. A program in a terminal has
+terminal id given; `host.resume`, for the moment of an upgrade, readable by its owner only
+since it holds what the screens show. `BOXSTEP_HOST_SOCKET` names another socket. A program in a terminal has
 `BOXSTEP_TERMINAL`, its terminal's id, and its workspace's name and folder. Screens,
 scrollback and the workspaces themselves are in memory only: what outlasts a host is the
 `workspaces` record the Python core keeps in `index.json` for workspaces an agent started in.
@@ -156,13 +176,25 @@ presentation phase is where they get looked at properly.
 - The host waits for a slow client: while a client is not reading, programs' output piles up
   in their PTYs.
 - The client learns of a size change by looking a few times a second, not by a signal.
+- An upgrade does not carry: a program's half-printed escape sequence (the new parser starts
+  clean), the view into the scrollback, a leader key waiting for its command, what the
+  alternate grid held when a program last left it, the saved cursor of the grid not in use,
+  and calls in flight other than the upgrade itself (they are hung up on).
+- If the new program passes the trial and then fails as it takes over, the terminals are
+  lost: the process is already the new program, and when it exits the PTYs close. The trial
+  reads the very file with the very code, so what is left is running out of memory, or a
+  descriptor that is not what the file says.
+- This is the first version that can hand over, so an upgrade between two different
+  versions has never happened. The rule that keeps it possible is in `src/handover.zig`.
+- A crash or a reboot still loses every terminal.
 - A crashed host leaves `host.sock` behind; the next host sees that nobody answers and replaces it.
 
 ## Tested
 
-- 2026-12-12, Linux x86_64 (glibc), Zig 0.17.1: `zig build test` (59 tests: the message
-  framing, the parser, the screen model, the renderer, the JSON strings) and
-  `python3 -m unittest host/test_host.py` (49 tests). The renderer's tests feed what it
+- 2026-12-12, Linux x86_64 (glibc), Zig 0.17.1: `zig build test` (72 tests: the message
+  framing, the parser, the screen model, the renderer, the JSON strings, a screen carried
+  into a fresh one, the hand-over file's fields) and
+  `python3 -m unittest host/test_host.py` (52 tests). The renderer's tests feed what it
   writes into a second screen model standing in for the real terminal and require every
   cell, the cursor and the modes to match the frame, after a first draw and after each
   change. The end-to-end tests read the window through `boxstep-host screen`, and cover one
@@ -198,6 +230,14 @@ presentation phase is where they get looked at properly.
 - 2026-12-12, once, not in the suite: `boxstep ui --kind agents` run in a host terminal beside
   a terminal whose session a real `boxstep hook` had started. The view listed the agent as
   live and idle in its workspace, and enter brought the agent's terminal into view.
+- Upgrades, in the suite: one with a window attached, an agent's status set, a second
+  workspace opened out of view and a program on the alternate screen (the list before and
+  after equal, the same shell with its variable, the scrollback, the window still typing);
+  one with no window, twice over; and one to a program that can't take over, refused with
+  nothing changed.
+- 2026-12-12, once, not in the suite: an upgrade with vim, less, top and coloured `git log`
+  and `ls` output on screen. The window's rows before and after were equal in each, and so
+  was the text of the scrollback and screen.
 - Stage 2's check of the screen model alone against `pyte` on nine captures still stands;
   the model has not changed.
 - Compiles for aarch64-macos, x86_64-macos, x86_64-linux-musl and aarch64-linux-gnu.

@@ -1,6 +1,6 @@
 # boxstep handoff
 
-Updated 2026-12-12T14:59Z.
+Updated 2026-12-12T16:15Z.
 
 ## State
 
@@ -49,6 +49,9 @@ Updated 2026-12-12T14:59Z.
   host uses the host and everywhere else uses herdr. Next is the cut-over, stage 6, which
   removes herdr; it should follow real use of the host, which nothing here has had.
   Detail: `host/HANDOFF.md`.
+- **Stage 7, upgrade in place** (2026-12-12T16:15Z), built ahead of stage 6: `boxstep-host ctl upgrade` makes
+  the running host become the new program without closing a terminal. Screens cross as the
+  bytes that redraw them; everything else as a small file. Detail: `host/HANDOFF.md`.
 - **A session moved to the background joins its instance** (2026-12-11T21:22Z): one whose own
   record names nothing is placed by the earlier session's `continued-in`, instead of staying a
   pending row for good. Detail: `core/HANDOFF.md`.

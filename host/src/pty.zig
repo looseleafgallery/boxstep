@@ -74,6 +74,9 @@ pub fn spawn(start: Start, id: u64, rows: u16, cols: u16) SpawnError!Terminal {
         const slave = c.open(slave_name, c.O{ .ACCMODE = .RDWR }, @as(c.mode_t, 0));
         if (slave < 0) c._exit(127);
         _ = sys.ioctl(slave, sys.request.set_controlling, @as(c_int, 0));
+        // The size again, from this end: macOS can refuse it on a master whose slave has not
+        // been opened yet, and a program that starts with no size draws nothing sensible.
+        sys.setSize(slave, rows, cols);
         _ = c.dup2(slave, 0);
         _ = c.dup2(slave, 1);
         _ = c.dup2(slave, 2);

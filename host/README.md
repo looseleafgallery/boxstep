@@ -11,6 +11,31 @@ screen shows, and several of them behind one window with a status line.
     boxstep-host screen ROWS COLS    print the screen that the output on stdin leaves
     boxstep-host version
 
+## A first session
+
+    cd host && zig build && cd ..
+    cd ~/code/some-project
+    /path/to/boxstep/host/zig-out/bin/boxstep-host attach
+
+You should see your shell's prompt, with one line in reverse video at the bottom: the
+workspace's name (the folder's), then ` 1 ` and your shell's name. Everything you type goes to
+that shell, ctrl-c included, as in any terminal. Then:
+
+1. ctrl-b `c` opens a second terminal. The status line shows ` 1 zsh  2 zsh`, the one in view
+   in bold. ctrl-b `n` and ctrl-b `1` move between them.
+2. Run something long (`top`), press ctrl-b `d`. You are back in your own terminal and it
+   says `[boxstep: detached]`. Run `attach` again: `top` is still running.
+3. `boxstep-host ctl workspace notes ~/notes` from any shell makes a second workspace and
+   goes to it. ctrl-b `w` moves between workspaces.
+4. With boxstep's hook registered (`adapters/claude-code/HANDOFF.md`), start `claude` in a
+   terminal: the status line says what it is doing after its name. ctrl-b `c`, then
+   `boxstep ui`, lists it.
+5. `exit` in the last terminal ends the host.
+
+If the screen stays empty above the status line, the host is not hearing from the shell:
+`boxstep-host ctl read 1` prints what the host has from it, and `host.log` in
+`~/.local/state/boxstep` has anything the host complained of.
+
 In `attach`, ctrl-b is the leader key: the key after it is a command to the host.
 
 | Keys | What they do |
@@ -38,6 +63,11 @@ More are made with `ctl`, which is also how the rest of boxstep talks to the hos
     boxstep-host ctl read 4 50                         # the last 50 lines terminal 4 showed
     boxstep-host ctl send 4 'ls -la'                   # type into terminal 4 (no enter is added)
     boxstep-host ctl close 4                           # hang up on what runs in terminal 4
+    boxstep-host ctl upgrade                           # the running host becomes this boxstep-host
+
+After `zig build` the host that is running is still the old program. `ctl upgrade`, run from
+the new one, swaps it in without closing anything: your shells, what is on their screens and
+the window you are looking through all carry on.
     boxstep-host ctl agent 4 SESSION                   # note the agent session terminal 4 holds
     boxstep-host ctl status 4 SESSION working          # note what that agent is doing
 
@@ -125,6 +155,24 @@ anything else is a client, and takes the window over from the one before. So the
 is the listener, the client, the callers that have not finished saying their call, and the
 PTYs.
 
+**An upgrade** rests on one fact about Unix: when a process runs a new program (`exec`), it
+stays the same process. Its memory is replaced; its open files are not. A shell on a PTY
+neither knows nor cares what program holds the other end, only that something does. So:
+
+1. The old host writes what it knows to `host.resume`: the workspaces, each terminal's id,
+   process and descriptor number, and for each screen the bytes that redraw it (`carry.zig`:
+   the scrollback, the grid, then the cursor and modes, as a program might have printed them).
+2. It starts the new program once on the side, `serve check FILE`, which reads the file and
+   exits. If that fails, the upgrade is refused and nothing has changed.
+3. It marks the socket, the client's connection and every PTY to stay open, and `exec`s the
+   new program as `serve resume`.
+4. The new host reads the file, builds each screen by feeding those bytes through its own
+   parser, and carries on in the poll loop. It knows nothing of what the client's window
+   shows, so its first render draws everything, which is the renderer's ordinary case.
+
+No memory layout crosses over, only text, numbers and terminal output, so the two programs
+can differ as much as they like inside.
+
 ## Reading order
 
 | File | What it is | Lines to look for |
@@ -136,6 +184,8 @@ PTYs.
 | `src/render.zig` | Makes a real terminal match a frame, sending only what differs | `render`: the loop over rows, then the modes, then the cursor. The tests under it use a second screen model as a stand-in for the real terminal |
 | `src/loop.zig` | The host: one thread around `poll` | `serve`'s loop; `onCaller` (a client or a call); `onInput` and `command` (the leader key); `Workspace`, `open` and `close`; `call` (what `ctl` can ask); `draw` (how a frame is put together) and `statusLine`; `scrollKeys` |
 | `src/ctl.zig` | `boxstep-host ctl`: sends one call, prints the answer | |
+| `src/carry.zig` | A screen as the bytes that redraw it: the parser run backwards | `write`, and the order at the top. Its tests carry a screen into a fresh one and require them equal |
+| `src/handover.zig` | The file one host leaves for the next | The format's rule at the top; `handOver` and `takeOver` in `loop.zig` are the two ends |
 | `src/client.zig` | The client | `rawMode` and `restore`, `startHost` (the double fork), `attach`'s loop |
 | `src/width.zig` | How many columns a character takes | |
 | `src/sys.zig` | Paths and the few libc calls the rest needs | Why `Termios` is its own type, and why the ioctl numbers are written out |
@@ -153,6 +203,15 @@ the same functions the keys use (`open`, `view`), write the JSON answer into `ou
 whatever words it is given. Add a line to the usage text in `main.zig`, the call to
 `core/CARD.md`, and a test in `test_host.py` (the `ctl` helper there). If the Python core is to
 use it, it goes through `adapters/boxstep/adapter.py`.
+
+**Something the host must remember across an upgrade.** Anything new in `Host`, `Workspace`
+or `Term` is forgotten by an upgrade unless it is written down. Write it at the very END of
+the file in `handOver`, after the last terminal (for something per terminal, one field for
+each, in the terminals' order), and read it in `takeOver` only if the file goes on that far.
+Then a new host can still take over from the version before it, whose file simply stops
+sooner. A change that can't be made that way needs a new format name in `handover.zig` and
+code that reads both. Something new in the
+screen model goes in `carry.zig` instead, with a round-trip test.
 
 **What an agent is doing.** It arrives, it is not read off the screen: the harness's hooks
 run `boxstep hook`, which calls `ctl status`. The host adds one thing, in `Term.guess`: what

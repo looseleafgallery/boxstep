@@ -77,9 +77,9 @@ the `terminals` links go, and the index version becomes 2.
 - The host starts on demand, the first time a client attaches. It is not a login service.
 - The host is the only thing that knows what a terminal shows. The client keeps nothing, so a
   closed or lost window costs nothing.
-- Terminals survive an upgrade of the host: it replaces itself in place, keeping the
-  pseudo-terminals open and carrying each screen across as the bytes that redraw it. They do not
-  survive a crash or a reboot.
+- Terminals survive an upgrade of the host (`boxstep-host ctl upgrade`): it replaces itself in
+  place, keeping the pseudo-terminals open and carrying each screen across as the bytes that
+  redraw it. They do not survive a crash or a reboot.
 
 ## The stages
 
@@ -94,7 +94,7 @@ Each is its own pull request. herdr stays usable until stage 6.
 | 4. Workspaces | The workspace in the store and in the host; agents started in a workspace; `boxstep-host ctl`, the way the Python core asks the host things. Then, as its own pull request, an agent's activity from hooks, with the host's guess at an interruption |
 | 5. Parity | Everything the herdr adapter does today, done by the host: go to a terminal, close it, read it, send an agent a line, open a terminal, start an agent |
 | 6. Cut over | The herdr adapter and its plugins go |
-| 7. Upgrade in place | The host replaces itself without losing terminals |
+| 7. Upgrade in place | The host replaces itself without losing terminals. Built before stage 6, which waits on real use of the host |
 
 Presentation (what the lists, the status line and the keys look like) is designed after these,
 as a whole.

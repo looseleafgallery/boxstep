@@ -34,6 +34,9 @@ pub const Kind = enum(u8) {
 pub const header_len = 5;
 pub const max_payload = 64 * 1024;
 
+/// The program's version, as `boxstep-host version` prints it.
+pub const version = "0.2.0";
+
 pub const Message = struct { kind: Kind, payload: []const u8 };
 
 pub fn header(kind: Kind, len: usize) [header_len]u8 {

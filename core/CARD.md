@@ -152,10 +152,11 @@ allows reads, and moves from `answers/` into that same `answers/applied/` or `an
 Instances, sessions and threads: see `docs/agent-model.md` and `invariants.md`. The store is
 `$XDG_STATE_HOME/boxstep` (default `~/.local/state/boxstep`): `index.json`, and one append-only
 log per instance, `threads/<handle>/events.jsonl`. Nothing but `boxstep` reads or writes those.
-The terminal host, `boxstep-host` (`host/`), keeps three files of its own there, which nothing
+The terminal host, `boxstep-host` (`host/`), keeps files of its own there, which nothing
 else reads: `host.sock`, its socket, there while a host runs (`BOXSTEP_HOST_SOCKET` names
-another path); `host.log`, the errors of a host started in the background; and `terminal_seq`,
-the last terminal id given, a decimal number. Every terminal of the host is in one workspace:
+another path); `host.log`, the errors of a host started in the background; `terminal_seq`,
+the last terminal id given, a decimal number; and `host.resume`, there only for the moment
+one host takes over from another. Every terminal of the host is in one workspace:
 a name (letters, digits, `-`, `_` and `.`, at most 64, not starting with `.`) and a folder. A
 program the host runs starts in its workspace's folder and has in its environment
 `BOXSTEP_TERMINAL`, its terminal's id, `BOXSTEP_WORKSPACE`, its workspace's name, and
@@ -194,7 +195,12 @@ last one written; `send <id> <text>` types the text into a terminal, adding noth
 agent session a terminal holds, or with no session that it holds none;
 `status <id> <session> <status>` notes what that agent is doing, and is refused for a terminal
 that holds another session. The status line names it after an agent's terminal, with `?`
-after a guess, and counts the agents blocked in workspaces out of view. A workspace goes when
+after a guess, and counts the agents blocked in workspaces out of view. `upgrade`
+makes the running host become the `boxstep-host` that was asked, in the same process: every
+terminal keeps running with its screen and scrollback, the workspaces, sessions and statuses
+stay, a window that is attached stays attached, and the answer, from the new host, is
+`{"upgraded": true, "version"}`. It is refused, and nothing changes, when the new program
+can't read what the running host wrote down for it. A workspace goes when
 its last terminal does. `BOXSTEP_HOST_BIN` names the `boxstep-host` that `boxstep` calls,
 else the one on `PATH`, else the one built in `host/zig-out/bin`.
 `index.json` holds, under `workspaces`, each workspace a session has started in:

@@ -113,7 +113,7 @@ pub fn writeAll(fd: c_int, bytes: []const u8) error{WriteFailed}!void {
                 .AGAIN => {
                     // the other end is full: wait until it can take more
                     var fds = [_]c.pollfd{.{ .fd = fd, .events = c.POLL.OUT, .revents = 0 }};
-                    _ = c.poll(&fds, 1, -1);
+                    _ = wait(&fds, -1);
                     continue;
                 },
                 else => return error.WriteFailed,
@@ -145,10 +145,111 @@ pub fn setSize(fd: c_int, rows: u16, cols: u16) void {
     _ = ioctl(fd, request.set_size, &size);
 }
 
+/// Waits until one of `fds` can be read (or written, for one that asks with POLL.OUT), or
+/// `timeout_ms` passes; -1 waits for ever. Each ready one gets its `revents` set. Returns how
+/// many are ready, 0 on a timeout, below 0 when a signal cut the wait short. A descriptor
+/// of -1 is skipped.
+///
+/// This is `poll` in shape and `select` underneath, on purpose. On macOS `poll` does not
+/// report a terminal or a PTY as readable (it works there for sockets only), which is why
+/// tmux also uses `select` on that system. `select` has one limit `poll` has not: it can't
+/// watch a descriptor numbered 1024 or more.
+pub fn wait(fds: []c.pollfd, timeout_ms: c_int) c_int {
+    var reading: FdSet align(8) = @splat(0);
+    var writing: FdSet align(8) = @splat(0);
+    var highest: c_int = -1;
+    for (fds) |*each| {
+        each.revents = 0;
+        if (each.fd < 0 or each.fd >= fd_set_bits) continue;
+        const set = if (each.events & c.POLL.OUT != 0) &writing else &reading;
+        set[@intCast(@divTrunc(each.fd, 8))] |= @as(u8, 1) << @intCast(@mod(each.fd, 8));
+        highest = @max(highest, each.fd);
+    }
+    var limit: c.timeval = .{ .sec = @divTrunc(timeout_ms, 1000), .usec = @mod(timeout_ms, 1000) * 1000 };
+    const woke = select(highest + 1, &reading, &writing, null, if (timeout_ms < 0) null else &limit);
+    if (woke <= 0) return woke;
+    for (fds) |*each| {
+        if (each.fd < 0 or each.fd >= fd_set_bits) continue;
+        const set = if (each.events & c.POLL.OUT != 0) &writing else &reading;
+        if (set[@intCast(@divTrunc(each.fd, 8))] & (@as(u8, 1) << @intCast(@mod(each.fd, 8))) != 0) each.revents = each.events;
+    }
+    return woke;
+}
+
+// The set `select` takes: one bit for each descriptor, 1024 of them, on Linux and macOS
+// alike. Both keep them in machine words, which on the little-endian machines this runs on
+// puts descriptor n at bit n % 8 of byte n / 8.
+const fd_set_bits = 1024;
+const FdSet = [fd_set_bits / 8]u8;
+extern "c" fn select(nfds: c_int, reading: ?*align(8) FdSet, writing: ?*align(8) FdSet, failing: ?*align(8) FdSet, timeout: ?*c.timeval) c_int;
+
+comptime {
+    if (builtin.cpu.arch.endian() != .little) @compileError("sys.wait lays out select's set for a little-endian machine");
+}
+
 /// Marks a descriptor so a program started later does not inherit it.
 pub fn closeOnExec(fd: c_int) void {
     _ = c.fcntl(fd, c.F.SETFD, @as(c_int, c.FD_CLOEXEC));
 }
+
+/// The other way: the program this process becomes next keeps the descriptor.
+pub fn keepOnExec(fd: c_int) void {
+    _ = c.fcntl(fd, c.F.SETFD, @as(c_int, 0));
+}
+
+/// Writes a file only its owner can read, beside its place first and then renamed over it,
+/// so nobody reads half of it.
+pub fn writeFile(path: *const Path, bytes: []const u8) bool {
+    const tmp = Path.from("{s}.tmp", .{path.slice()}) catch return false;
+    const fd = c.open(tmp.z(), c.O{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true }, @as(c.mode_t, 0o600));
+    if (fd < 0) return false;
+    const ok = if (writeAll(fd, bytes)) |_| true else |_| false;
+    _ = c.close(fd);
+    return ok and c.rename(tmp.z(), path.z()) == 0;
+}
+
+/// A whole file, to be freed by the caller, or null when it can't be read.
+pub fn readFile(alloc: std.mem.Allocator, path: [*:0]const u8) ?[]u8 {
+    const fd = c.open(path, c.O{ .ACCMODE = .RDONLY }, @as(c.mode_t, 0));
+    if (fd < 0) return null;
+    defer _ = c.close(fd);
+    var bytes: []u8 = &.{};
+    var len: usize = 0;
+    while (true) {
+        if (len == bytes.len) bytes = alloc.realloc(bytes, @max(bytes.len * 2, 64 * 1024)) catch {
+            alloc.free(bytes);
+            return null;
+        };
+        const got = readSome(fd, bytes[len..]) orelse {
+            alloc.free(bytes);
+            return null;
+        };
+        if (got.len == 0) break;
+        len += got.len;
+    }
+    return alloc.realloc(bytes, len) catch bytes[0..len];
+}
+
+/// The full path of the program this process is running.
+pub fn selfExe(buf: *[max_path]u8) ?[]const u8 {
+    switch (@import("builtin").os.tag) {
+        .linux => {
+            const n = c.readlink("/proc/self/exe", buf, buf.len - 1);
+            return if (n > 0) buf[0..@intCast(n)] else null;
+        },
+        .macos => {
+            var raw: [max_path]u8 = undefined;
+            var size: u32 = raw.len;
+            if (_NSGetExecutablePath(&raw, &size) != 0) return null;
+            const full = realpath(@ptrCast(&raw), buf) orelse return null;
+            return std.mem.span(full);
+        },
+        else => return null,
+    }
+}
+
+// macOS has no /proc: the loader is asked for the path the program was started from.
+extern "c" fn _NSGetExecutablePath(buf: [*]u8, size: *u32) c_int;
 
 test "a path keeps its zero" {
     const p = try Path.from("{s}/x", .{"/tmp"});

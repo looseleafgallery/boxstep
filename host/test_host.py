@@ -724,6 +724,72 @@ class HostTest(unittest.TestCase):
         self.assertEqual(self.ctl("list")["view"], 1)
         self.assertEqual(len(self.ctl("list")["workspaces"]), 1)
 
+    # ---- a host replaced by a new one, with its terminals kept
+
+    def test_an_upgrade_keeps_every_terminal_its_screen_and_the_window(self):
+        w = self.window(rows=8, cols=90)
+        w.until("ready$")
+        w.type(b"KEPT=still-here; for i in 1 2 3 4 5 6 7 8 9; do echo old-$i; done\n")
+        w.until("old-9")
+        self.ctl("agent", "1", "s1")
+        self.ctl("status", "1", "s1", "working")
+        other = os.path.join(self.tmp, "other")
+        os.mkdir(other)
+        self.ctl("workspace", "other", other, "hidden", "--", "sh", "-c", "echo in-other; exec sh")
+        w.type(LEADER + b"c")
+        w.until(" 2 sh")
+        w.type(b"printf '\\033[?1049h\\033[2;3H\\033[1;32mfull-screen\\033[m'; cat\n")  # as an editor would be
+        w.until("full-screen")
+        before = self.ctl("list")
+        shown = w.until("full-screen")
+
+        self.assertEqual(self.ctl("upgrade"), {"upgraded": True, "version": subprocess.run(
+            [BIN, "version"], capture_output=True, text=True).stdout.strip()})
+        self.assertEqual(self.ctl("list"), before)  # the same terminals, programs, workspaces, session and status
+        self.assertFalse(os.path.exists(os.path.join(self.tmp, "boxstep", "host.resume")))
+        w.type(b"typed-after")  # the window is still attached, and its keys still arrive
+        rows = w.until("typed-after")
+        self.assertEqual(rows[1], shown[1] + "typed-after")  # the alternate screen came across, cursor and all
+        self.assertEqual(rows[-1], shown[-1])
+        w.type(b"\x03")
+        w.until("^C")
+        w.type(b"printf '\\033[?1049l'; exit\n")
+        w.until(" work  1 sh working  +1")  # back on its workspace's other terminal, not the other workspace's
+        w.type(b"echo $KEPT-$((2 * 21))\n")  # the same shell, not a new one
+        w.until("still-here-42")
+        text = self.ctl("read", "1")["text"]
+        self.assertIn("old-1\nold-2\nold-3", text)  # its scrollback too
+        self.assertIn("in-other", self.ctl("read", "2")["text"])  # the one opened out of view
+        w.type(LEADER + b"c")  # and the host goes on as a host
+        w.until(" 2 sh")
+        w.type(b"exit\n")
+        w.until("still-here-42")
+
+    def test_an_upgrade_with_no_window_attached_is_found_as_it_was_left(self):
+        w = self.window()
+        w.until("ready$")
+        w.type(b"echo before-$((3 + 4))\n")
+        w.until("before-7")
+        self.detach(w)
+        self.assertEqual(self.ctl("upgrade")["upgraded"], True)
+        self.assertEqual(self.ctl("upgrade")["upgraded"], True)  # and again, from the new one
+        back = self.window()
+        back.until("before-7")
+        back.type(b"echo after-$((5 + 4))\n")
+        back.until("after-9")
+
+    def test_an_upgrade_to_something_that_cannot_take_over_changes_nothing(self):
+        w = self.window()
+        w.until("ready$")
+        self.assertIn("not a program this host can run", self.ctl("upgrade", os.path.join(self.tmp, "nothing")))
+        self.assertIn("not a program this host can run", self.ctl("upgrade", "boxstep-host"))
+        false = shutil.which("false")
+        self.assertIn("could not read what this host wrote: nothing was changed", self.ctl("upgrade", false))
+        self.assertFalse(os.path.exists(os.path.join(self.tmp, "boxstep", "host.resume")))
+        w.type(b"echo fine-$((6 + 6))\n")
+        w.until("fine-12")
+        self.assertEqual(self.ids(), [1])
+
     def test_calls_the_host_cannot_do_are_refused_with_the_reason(self):
         w = self.window()
         w.until("ready$")
