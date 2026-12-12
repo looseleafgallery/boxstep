@@ -1,6 +1,6 @@
 # boxstep handoff
 
-Updated 2026-12-12T05:11Z.
+Updated 2026-12-12T05:33Z.
 
 ## State
 
@@ -22,8 +22,13 @@ Updated 2026-12-12T05:11Z.
   is still the surface. Detail: `host/HANDOFF.md`.
 - **Stage 2, the screen in memory** (2026-12-12T05:11Z): the host parses what the shell prints
   into a screen model and paints it into a window that attaches, scrollback included, so
-  nothing printed while detached is lost. Next is stage 3: several terminals, a leader key
-  and the status line's row. Detail: `host/HANDOFF.md`.
+  nothing printed while detached is lost. Detail: `host/HANDOFF.md`.
+- **Stage 3, several terminals** (2026-12-12T05:33Z): the host holds any number of terminals
+  and draws the client's whole screen itself, the one in view and a status line, sending only
+  what changed. ctrl-b is the leader key (new, next, previous, by number, look back, detach).
+  The key, the commands and the status line were picked to have something to try and are the
+  operator's to change. Next is stage 4: workspaces, in the store and in the host, and the
+  agent's activity from hooks. Detail: `host/HANDOFF.md`.
 - **A session moved to the background joins its instance** (2026-12-11T21:22Z): one whose own
   record names nothing is placed by the earlier session's `continued-in`, instead of staying a
   pending row for good. Detail: `core/HANDOFF.md`.
