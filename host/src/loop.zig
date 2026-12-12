@@ -5,15 +5,19 @@
 //! client, or output from the program. It deals with that and asks again. Because only one thing
 //! happens at a time there are no locks, and a bug happens the same way twice.
 //!
-//! At this stage the host passes bytes straight through: what the program prints goes to the
-//! client as it is, and the client's real terminal draws it. The host keeps no picture of the
-//! screen, so output printed while no client is attached is lost. Keeping that picture is the
-//! next stage.
+//! What the program prints goes two ways. It goes to the client as it is, and the client's real
+//! terminal draws it. It also goes through the parser (`vt.zig`) into the screen model
+//! (`screen.zig`), so the host always knows what the terminal is showing, client or no client.
+//! When a client attaches, the host paints that picture into it (`paint.zig`) and then carries
+//! on passing bytes through.
 const std = @import("std");
 const c = std.c;
 const sys = @import("sys.zig");
 const proto = @import("proto.zig");
 const pty = @import("pty.zig");
+const vt = @import("vt.zig");
+const Screen = @import("screen.zig").Screen;
+const paint = @import("paint.zig");
 
 /// ctrl-]. Typed in a client, it detaches the client and leaves the terminal running. It is a
 /// stand-in until the host has a leader key and commands of its own.
@@ -24,6 +28,9 @@ pub const ServeError = error{ TooLong, NoHome, AlreadyRunning, SocketFailed };
 const Client = struct {
     fd: c_int,
     decoder: proto.Decoder = .{},
+    /// Whether this client has been sent the screen as it stands. Until then the program's
+    /// output is kept from it: it would be drawing on a screen that is not there yet.
+    painted: bool = false,
 
     fn send(self: *const Client, kind: proto.Kind, payload: []const u8) bool {
         sys.writeAll(self.fd, &proto.header(kind, payload.len)) catch return false;
@@ -95,6 +102,9 @@ fn shell() [*:0]const u8 {
 const Host = struct {
     state: sys.Path,
     terminal: ?pty.Terminal = null,
+    /// What the terminal is showing, and the parser that keeps it so.
+    screen: ?Screen = null,
+    parser: vt.Parser = .{},
     client: ?Client = null,
     /// Something that has connected and not yet spoken. It becomes the client with its first
     /// message. Until then it might only be another host checking whether this one is alive,
@@ -116,14 +126,37 @@ const Host = struct {
         if (got == null or got.?.len == 0) {
             const code = self.terminal.?.reap();
             self.terminal = null;
+            if (self.screen) |*s| s.deinit();
+            self.screen = null;
             if (self.client) |cl| cl.dismiss("the shell exited");
             self.client = null;
             self.done = code orelse 1;
             return;
         }
+        if (self.screen) |*s| self.parser.feed(s, got.?);
         if (self.client) |*cl| {
-            if (!cl.send(.output, got.?)) self.dropClient();
+            if (cl.painted and !cl.send(.output, got.?)) self.dropClient();
         }
+    }
+
+    /// Sends the client the screen as it stands. Returns false when the client is gone.
+    fn repaint(self: *Host) bool {
+        const cl = &self.client.?;
+        var out: paint.Out = .{ .alloc = std.heap.c_allocator };
+        defer out.deinit();
+        paint.paint(&out, &self.screen.?);
+        // Out of memory: the client gets a blank screen and whatever is printed from here on.
+        var rest: []const u8 = if (out.failed) "" else out.slice();
+        while (rest.len > 0) {
+            const part = rest[0..@min(rest.len, 32 * 1024)]; // a message has a size limit
+            if (!cl.send(.output, part)) {
+                self.dropClient();
+                return false;
+            }
+            rest = rest[part.len..];
+        }
+        cl.painted = true;
+        return true;
     }
 
     /// Bytes arrived from the client. They may hold part of a message, or several.
@@ -149,16 +182,28 @@ const Host = struct {
         switch (msg.kind) {
             .resize => if (proto.parseResize(msg.payload)) |size| {
                 if (self.terminal) |*t| {
+                    // The model first, then the PTY: the program redraws for the new size, and
+                    // what it draws must land on a model that is already that size.
+                    self.screen.?.resize(size.rows, size.cols) catch {};
                     t.resize(size.rows, size.cols);
-                    t.nudge();
+                    // A client's first message is its size. Now it can be shown the screen.
+                    if (!cl.painted and !self.repaint()) return false;
                 } else {
-                    // The first client's first message: now the size is known, start the shell.
-                    self.terminal = pty.spawn(shell(), pty.nextId(self.state.slice()), size.rows, size.cols) catch {
+                    // The first client's first message: now the size is known, start the shell,
+                    // and a blank screen of that size for it to draw on.
+                    var blank = Screen.init(std.heap.c_allocator, size.rows, size.cols) catch null;
+                    const started = if (blank != null) pty.spawn(shell(), pty.nextId(self.state.slice()), size.rows, size.cols) catch null else null;
+                    if (started == null) {
+                        if (blank) |*made| made.deinit();
                         cl.dismiss("the host could not start a shell");
                         self.client = null;
                         self.done = 1;
                         return false;
-                    };
+                    }
+                    self.terminal = started;
+                    self.screen = blank;
+                    self.parser = .{};
+                    cl.painted = true; // a new terminal has nothing on it to paint
                 }
             },
             .input => if (self.terminal) |t| {

@@ -21,13 +21,6 @@ pub const Terminal = struct {
         sys.setSize(self.master, rows, cols);
     }
 
-    /// Asks the program in front to redraw, for when the size has not changed but the screen it
-    /// drew on is gone: a client has just attached to a terminal that was already running.
-    pub fn nudge(self: *const Terminal) void {
-        const front = sys.tcgetpgrp(self.master);
-        _ = c.kill(if (front > 0) -front else self.pid, .WINCH);
-    }
-
     /// Waits for the program to finish and closes the master. Returns the exit code, or null when
     /// a signal ended it.
     pub fn reap(self: *Terminal) ?u8 {

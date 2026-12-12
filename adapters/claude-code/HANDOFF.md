@@ -1,6 +1,6 @@
 # Claude Code adapter handoff
 
-Updated 2026-12-12T00:38Z.
+Updated 2026-12-12T05:11Z.
 
 ## adapter.py: the index hook
 
@@ -73,11 +73,32 @@ once the answer is in `docs/design-record.md`.
 - How an event is read: a prompt or a tool call is working; Stop and SessionStart are idle; a
   notification whose type or words say permission is blocked, one that says idle or "waiting for
   your input" is idle, any other says nothing; a subagent's events say nothing of the session.
-  The two notification readings are from Claude Code's documentation, not yet seen live: the
-  summary prints each notification's type and words so they can be checked.
-- Not done: run against a real session. Worth covering: a permission question answered yes and
-  one answered no, a question the agent asks through its own prompt, a long tool call, a
-  subagent, a background task that finishes after Stop, `/clear`, and esc in the middle of a turn.
+  Both notification readings were seen live (below): `permission_prompt`, "Claude needs your
+  permission", and `idle_prompt`, "Claude is waiting for your input".
+- Measured 2026-12-12 by the operator, interactive sessions, summaries read by hand:
+  - A prompt, its tool calls and Stop read as working then idle. A subagent's stop changes
+    nothing, rightly.
+  - A permission question approved: blocked from the notification until the tool's
+    PostToolUse (7s). Right.
+  - A permission question declined: no hook fires. The log stayed blocked for 50s, until the
+    next prompt, while the session was idle. **A gap.**
+  - Esc in the middle of a turn: no hook fires. The log stayed working. **The same gap.**
+  - Both end at the next prompt, or at the `idle_prompt` notification, seen once about a
+    minute after the session went idle.
+  - `/clear`: SessionEnd for the old session and SessionStart for a new one 0.08s later.
+  - A session that worked with no prompt at all (three tool calls): its PreToolUse events
+    showed it working. The summary flags it; the flag means only that a prompt is not the
+    one thing that starts work.
+  - An `agent_completed` notification ("tooling finished") arrived once; it says nothing of
+    activity and is read as nothing.
+  - `sleep` runs with no permission question, so it cannot be used to make one.
+  - Conclusion: hooks can be the source of an agent's activity, except after the operator
+    interrupts (a decline, or esc). The host carries the operator's keys, so the plan is for
+    it to mark an agent "probably idle" when it passes esc to one that is working, or a key
+    to one that is blocked, until the next hook says otherwise (stage 4 of
+    `docs/terminal-host.md`).
+  - Not measured: a question the agent asks through its own prompt, and a background task
+    that finishes after Stop.
 
 Tests: `python3 -m unittest adapters/claude-code/test_measure_hooks.py`.
 

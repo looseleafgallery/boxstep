@@ -130,7 +130,7 @@ def summary(sessions):
         late = sum(1 for before, (state, _, opener, _) in zip([(None,)] + found, found)
                    if state == "working" and before[0] == "idle" and opener != "UserPromptSubmit")
         out.append("  work that began while idle, with no prompt: %d time(s)%s" % (
-            late, "" if not late else "  <- hooks alone would have shown this session as idle"))
+            late, "" if not late else "  <- a status that only a prompt can set to working would have missed this"))
         said = Counter((line.get("notification_type") or "-", line.get("message") or "-")
                        for line in lines if line.get("event") == "Notification")
         for (kind, message), n in sorted(said.items()):
