@@ -2,26 +2,35 @@
 //!
 //!     boxstep-host attach    look through this terminal at the host, starting one if needed
 //!     boxstep-host serve     run the host in the foreground, for debugging
+//!     boxstep-host screen ROWS COLS   print the screen that the output on stdin leaves
 //!     boxstep-host version
 //!
 //! Where to start reading: `proto.zig` (the messages), `pty.zig` (a program on a pseudo-terminal),
-//! `loop.zig` (the host), `client.zig` (the client).
+//! `loop.zig` (the host), `client.zig` (the client), then `vt.zig` (reading what a program
+//! prints), `screen.zig` (the screen it leaves) and `paint.zig` (showing that screen again).
 const std = @import("std");
 const c = std.c;
 pub const proto = @import("proto.zig");
 pub const sys = @import("sys.zig");
 pub const pty = @import("pty.zig");
+pub const vt = @import("vt.zig");
+pub const width = @import("width.zig");
+pub const screen = @import("screen.zig");
+pub const paint = @import("paint.zig");
 pub const loop = @import("loop.zig");
 pub const client = @import("client.zig");
 
 pub const version = "0.1.0";
 
 const usage =
-    \\usage: boxstep-host attach | serve | version
+    \\usage: boxstep-host attach | serve | screen ROWS COLS | version
     \\
     \\  attach   look through this terminal at the host, starting one if none is running.
     \\           ctrl-] detaches and leaves the shell running.
     \\  serve    run the host in the foreground
+    \\  screen   read a program's output on stdin and print the screen it leaves, a row to a
+    \\           line, then the cursor's row and column. For seeing what the host makes of
+    \\           a sequence: printf 'a\033[5Cb' | boxstep-host screen 2 20
     \\
 ;
 
@@ -44,12 +53,38 @@ pub fn main(init: std.process.Init) u8 {
             error.TooLong => "the path to the host's socket is too long",
         });
     }
+    if (std.mem.eql(u8, command, "screen") and args.len == 4) {
+        const rows = std.fmt.parseInt(u16, args[2], 10) catch 0;
+        const cols = std.fmt.parseInt(u16, args[3], 10) catch 0;
+        if (rows > 0 and cols > 0) return showScreen(rows, cols) catch fail("out of memory");
+    }
     if (std.mem.eql(u8, command, "version")) {
         sys.writeAll(1, version ++ "\n") catch {};
         return 0;
     }
     sys.writeAll(2, usage) catch {};
     return 2;
+}
+
+fn showScreen(rows: u16, cols: u16) !u8 {
+    var seen = try screen.Screen.init(std.heap.c_allocator, rows, cols);
+    defer seen.deinit();
+    var parser: vt.Parser = .{};
+    var buf: [16 * 1024]u8 = undefined;
+    while (sys.readSome(0, &buf)) |got| {
+        if (got.len == 0) break;
+        parser.feed(&seen, got);
+    }
+    const line = try std.heap.c_allocator.alloc(u8, @as(usize, cols) * 4 + 1);
+    defer std.heap.c_allocator.free(line);
+    for (0..rows) |row| {
+        const shown = seen.text(@intCast(row), line);
+        sys.writeAll(1, shown) catch return 1;
+        sys.writeAll(1, "\n") catch return 1;
+    }
+    var at: [32]u8 = undefined;
+    sys.writeAll(1, std.fmt.bufPrint(&at, "cursor {d} {d}\n", .{ seen.cursor.row + 1, seen.cursor.col + 1 }) catch unreachable) catch return 1;
+    return 0;
 }
 
 fn fail(why: []const u8) u8 {
@@ -63,6 +98,10 @@ test {
     _ = proto;
     _ = sys;
     _ = pty;
+    _ = vt;
+    _ = width;
+    _ = screen;
+    _ = paint;
     _ = loop;
     _ = client;
 }

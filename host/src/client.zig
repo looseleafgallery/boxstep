@@ -9,6 +9,7 @@ const c = std.c;
 const sys = @import("sys.zig");
 const proto = @import("proto.zig");
 const loop = @import("loop.zig");
+const paint = @import("paint.zig");
 
 pub const AttachError = error{ TooLong, NoHome, NotATerminal, NoHost };
 
@@ -89,6 +90,8 @@ pub fn attach() AttachError!u8 {
     defer _ = c.close(sock);
 
     var size = sys.getSize(1) orelse c.winsize{ .row = 24, .col = 80, .xpixel = 0, .ypixel = 0 };
+    // A terminal that has not been told its size reports none. Assume the classic one.
+    if (size.row == 0 or size.col == 0) size = .{ .row = 24, .col = 80, .xpixel = 0, .ypixel = 0 };
     if (!sendSize(sock, size)) return error.NoHost;
 
     rawMode();
@@ -138,6 +141,9 @@ pub fn attach() AttachError!u8 {
 }
 
 fn leave(why: []const u8, code: u8) u8 {
+    // The program may have left this terminal on its alternate screen, with the mouse reported
+    // or the arrow keys changed. The shell this returns to should not inherit that.
+    sys.writeAll(1, paint.leave) catch {};
     restore();
     sys.writeAll(1, "\r\n[boxstep: ") catch {};
     sys.writeAll(1, why) catch {};

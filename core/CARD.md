@@ -159,7 +159,9 @@ the last terminal id given, a decimal number. A program the host runs has `BOXST
 its terminal's id, in its environment. `boxstep-host attach` shows the host's terminal in the
 terminal it is run in, starting a host when none runs, and ctrl-] leaves it; `boxstep-host serve`
 runs a host in the foreground. Both exit 1 with a line on stderr when they can't, 2 on a
-malformed call.
+malformed call. `boxstep-host screen <rows> <cols>` reads a program's output on stdin and
+prints the screen it leaves, a row to a line without the spaces at its end, then
+`cursor <row> <col>`, both counted from 1; it touches no file.
 `index.json` also holds, under `terminals`, which instance each linked terminal is work for:
 `{<surface>: {<the surface's id for the terminal>: {"instance": <handle>, "at": <time>}}}`.
 

@@ -22,7 +22,6 @@ pub extern "c" fn cfmakeraw(settings: *Termios) void;
 /// "Change once pending output is written": 1 on Linux and macOS. The other choice, FLUSH, also
 /// throws away input not yet read, which would lose what was typed while the client started.
 pub const TCSADRAIN = 1;
-pub extern "c" fn tcgetpgrp(fd: c_int) c.pid_t;
 pub extern "c" fn setenv(name: [*:0]const u8, value: [*:0]const u8, overwrite: c_int) c_int;
 // Declared here because a request number does not fit a C int on macOS.
 pub extern "c" fn ioctl(fd: c_int, request: c_ulong, ...) c_int;

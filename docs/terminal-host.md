@@ -85,7 +85,7 @@ Each is its own pull request. herdr stays usable until stage 6.
 |---|---|
 | 0. Measure | A hook logger, to learn whether hooks alone can say what an agent is doing (`adapters/claude-code/measure-hooks.py`) |
 | 1. One terminal that survives | Host, client, socket. One shell that outlives the window. Bytes pass straight through |
-| 2. The screen in memory | Parser and screen model. A client that attaches sees what it missed |
+| 2. The screen in memory | Parser and screen model. A client that attaches is painted the screen and the scrollback, and sees what it missed. Output still passes through |
 | 3. Several terminals | Switching, a leader key, the status line's row |
 | 4. Workspaces | The workspace in the store and in the host; agents started in a workspace |
 | 5. Parity | Everything the herdr adapter does today, done by the host |
