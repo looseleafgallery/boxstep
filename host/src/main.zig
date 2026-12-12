@@ -42,6 +42,8 @@ const usage =
     \\             ctl open NAME [-- CMD...]              a new terminal in that workspace
     \\             ctl view ID                            bring a terminal into view
     \\             ctl agent ID [SESSION]                 note the agent session in a terminal
+    \\             ctl status ID SESSION STATUS           note what that agent is doing: working,
+    \\                                                    blocked, idle or unknown
     \\  screen   read a program's output on stdin and print the screen it leaves, a row to a
     \\           line, then the cursor's row and column. For seeing what the host makes of
     \\           a sequence: printf 'a\033[5Cb' | boxstep-host screen 2 20

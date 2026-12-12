@@ -1,6 +1,6 @@
 # Claude Code adapter handoff
 
-Updated 2026-12-12T05:11Z.
+Updated 2026-12-12T14:33Z.
 
 ## adapter.py: the index hook
 
@@ -28,8 +28,16 @@ the hook (a prompt that begins with any tag is dropped, so it would record nothi
 top of a session's transcript, to tell a child, a `/clear` and a fork, and `continued-in` in the
 earlier session's transcript, to tell a move from a copy.
 
+`activity(payload)` (2026-12-12T14:33Z) says what one hook input means for the session: `working` at
+UserPromptSubmit, PreToolUse and PostToolUse, `idle` at Stop, SessionStart and the idle
+notification, `blocked` at a permission notification, nothing for a subagent's hooks. The
+rules are the ones `measure-hooks.py` was run with. `boxstep hook` passes it to a surface
+that has `activity`, which is boxstep's own host; under herdr it does nothing, and a hook
+for one of the four extra events costs one start of Python (about 50 ms, measured here).
+
 To register it, add this group to each of `SessionStart`, `UserPromptSubmit` and `SessionEnd` in
-`hooks` in `~/.claude/settings.json`:
+`hooks` in `~/.claude/settings.json`, and for an agent's status in boxstep's own host to
+`PreToolUse`, `PostToolUse`, `Notification` and `Stop` as well:
 
 ```json
 {

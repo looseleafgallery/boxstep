@@ -1,6 +1,6 @@
 # Terminal host handoff
 
-Updated 2026-12-12T14:19Z.
+Updated 2026-12-12T14:33Z.
 
 ## State
 
@@ -40,6 +40,19 @@ Stages 1 to 4 of [`docs/terminal-host.md`](../docs/terminal-host.md).
   it, the host is told which terminal holds it (`ctl agent`), and `boxstep agents --json`
   run in the host lists the host's agents and terminals, each with its workspace.
 
+- An agent's activity (2026-12-12T14:33Z). Each hook of a session in a host terminal tells the host what
+  the session is doing: `boxstep hook` asks the harness adapter (`activity` in
+  `adapters/claude-code/adapter.py`: working, blocked, idle) and passes it on through
+  `adapters/boxstep/adapter.py` as `ctl status ID SESSION STATUS`. The host keeps it on the
+  terminal (`Status` in `src/loop.zig`), lists it, and names it on the status line after the
+  terminal's name. No hook fires when the operator interrupts, so the host guesses from the
+  keys it carries (`Term.guess`): esc alone to an agent working or blocked makes it `idle`,
+  enter or a printed key to one blocked makes it `working`. A guess is marked (`guessed` in
+  the list, `?` on the status line and in `observed`), and the next hook replaces it. The
+  status line also counts agents blocked in workspaces out of view. For this the hook has to
+  be registered for PreToolUse, PostToolUse, Notification and Stop as well
+  (`adapters/claude-code/HANDOFF.md`).
+
 How it works, the order to read it in, and how to add to it: [`README.md`](README.md).
 
 `install.sh` does not build or link the host, and herdr is still the surface for everything
@@ -47,12 +60,7 @@ outside it.
 
 ## Next
 
-- An agent's activity. The adapter reports every agent's status as `unknown`. The plan: the
-  hooks tell the host what an agent is doing (prompt, tool, permission question, stop), as
-  `measure-hooks.py` showed they can, and the host covers the one gap, an interruption, by
-  marking an agent "probably idle" when it carries esc to one that is working or a key to one
-  that is blocked. Its own pull request.
-- Then stage 5: the rest of what the herdr adapter does (`focus`, `close`, `deliver`, `read`,
+- Stage 5: the rest of what the herdr adapter does (`focus`, `close`, `deliver`, `read`,
   `open_terminal`, `open_terminal_beside`, `start_agent`), each a `ctl` call and a function
   in `adapters/boxstep/adapter.py`.
 
@@ -78,6 +86,12 @@ presentation phase is where they get looked at properly.
 - A new terminal starts in its workspace's folder, not the folder the one in view has moved to.
 - The first workspace is named for the folder's last part (`home` when that is no name), and
   a name is letters, digits, `-`, `_` and `.`.
+- The two guesses, and that they change the status and do not only mark it stale. Answering
+  a permission question with "no" by a digit or enter is guessed as `working`, which is wrong
+  until the idle notification about a minute later; approving a long tool call is guessed
+  right, where the hooks alone would say `blocked` until the tool ends.
+- The words on the status line for an agent (`working`, `blocked`, `idle`, with `?`), and
+  `(N blocked)` for workspaces out of view.
 - The keys for workspaces (`w`, `W`), and that the status line shows only the workspace in
   view, with `+N` for how many others there are.
 - A workspace is not kept when its last terminal closes, and nothing reopens one from the
@@ -94,6 +108,11 @@ presentation phase is where they get looked at properly.
 - `boxstep ui --here`, new terminals and new agents from the view still go through herdr:
   the host adapter has no `open_terminal`, `start_agent`, `focus` or `read` yet, so the view
   run inside the host lists its agents but cannot go to one.
+- A guess needs the key to arrive alone: an esc sent in the same read as other keys is not
+  seen as one. A key typed into the agent's own prompt box while it is blocked on nothing
+  the host knows of changes nothing, since only `working` and `blocked` are guessed from.
+- A session the index already knew before it was in a host terminal is not told to the host
+  until its next start, so its status calls are refused until then.
 - A call's answer is one message: `list` is refused when its JSON passes 64 KB.
 - What the real terminal would do with a sequence the model does not keep is lost, since the
   program's bytes no longer reach it: the clipboard (OSC 52), hyperlinks, images, colours set
@@ -117,7 +136,7 @@ presentation phase is where they get looked at properly.
 
 - 2026-12-12, Linux x86_64 (glibc), Zig 0.17.1: `zig build test` (59 tests: the message
   framing, the parser, the screen model, the renderer, the JSON strings) and
-  `python3 -m unittest host/test_host.py` (32 tests). The renderer's tests feed what it
+  `python3 -m unittest host/test_host.py` (39 tests). The renderer's tests feed what it
   writes into a second screen model standing in for the real terminal and require every
   cell, the cursor and the modes to match the frame, after a first draw and after each
   change. The end-to-end tests read the window through `boxstep-host screen`, and cover one
@@ -128,7 +147,10 @@ presentation phase is where they get looked at properly.
   next, previous, by number, one out of view still running, one closing, the leader typed
   twice, surviving a detach), looking back, and workspaces (the first one, one made by a
   call, numbers and stepping inside one, one going with its last terminal, a terminal opened
-  with a program, a session noted and listed, calls refused, no host, a call starting one).
+  with a program, a session noted and listed, calls refused, no host, a call starting one)
+  and an agent's status (kept, listed and shown; refused for another session; both guesses
+  and what does not make one; a new session starting clean; the count of blocked agents out
+  of view).
   `adapters/boxstep/test_adapter.py` (9 tests) runs the adapter against a stand-in host, and
   `core/test_index.py` covers the record in the index and a hook run with the host's
   environment against a stand-in host.
@@ -141,11 +163,14 @@ presentation phase is where they get looked at properly.
   script as its program, and that script running the real `boxstep hook claude-code` with a
   SessionStart on stdin, then `boxstep agents --json`. The session was placed in terminal 1,
   the workspace recorded, `ctl list` showed the session, and the row came back live with its
-  workspace and `surface` `boxstep`.
+  workspace and `surface` `boxstep`. Again with the status: SessionStart, UserPromptSubmit, a
+  permission notification and Stop through the real hook command showed idle, working,
+  blocked and idle in `ctl list`, and `agents --json` gave `observed` `idle`.
 - Stage 2's check of the screen model alone against `pyte` on nine captures still stands;
   the model has not changed.
 - Compiles for aarch64-macos, x86_64-macos, x86_64-linux-musl and aarch64-linux-gnu.
 - Not tested: running on macOS at all (the ioctl numbers for macOS in `src/sys.zig` are from
-  its headers and unexercised); a real agent session started in a host terminal, hooks and all (the pieces
+  its headers and unexercised); a real agent session started in a host terminal, hooks and all, so the guesses have
+  never met a real permission question (the pieces
   are tested with stand-ins on either side, never the two real ones together); any of it by hand in a
   real terminal emulator, which is where a wrong width, a flicker or a slow redraw would show.

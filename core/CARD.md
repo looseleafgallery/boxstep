@@ -175,14 +175,21 @@ prints the screen it leaves, a row to a line without the spaces at its end, then
 `boxstep-host ctl <words>` makes one call to a running host and prints its answer as one line
 of JSON; it exits 1 with a line on stderr when the host refuses or none runs. The calls:
 `list` gives `{"view": <the id of the terminal in view, or null>, "workspaces": [{"name",
-"folder", "terminals": [{"id", "pid", "name", "title", "session"}]}]}`, where `session` is the
-agent session the host was told the terminal holds, or `""`; `workspace <name> <folder>
+"folder", "terminals": [{"id", "pid", "name", "title", "session", "status", "guessed"}]}]}`,
+where `session` is the agent session the host was told the terminal holds, or null, `status`
+is what that agent was last said to be doing (`working`, `blocked` on a question of its own,
+`idle`, or `unknown`), and `guessed` is true when the host set it itself from a key it
+carried: `idle` after esc alone to an agent working or blocked, `working` after enter or a
+printed key to one blocked, since a harness reports neither; `workspace <name> <folder>
 [-- <command>...]` brings that workspace into view, first making it, with one terminal in
 `folder` running the command or else the shell, when the host has none of that name (this
 call alone starts a host when none runs), and gives `{"workspace", "terminal", "created"}`;
 `open <name> [-- <command>...]` opens one more terminal in a workspace and gives
 `{"terminal"}`; `view <id>` brings a terminal into view; `agent <id> [<session>]` notes the
-agent session a terminal holds, or with no session that it holds none. A workspace goes when
+agent session a terminal holds, or with no session that it holds none;
+`status <id> <session> <status>` notes what that agent is doing, and is refused for a terminal
+that holds another session. The status line names it after an agent's terminal, with `?`
+after a guess, and counts the agents blocked in workspaces out of view. A workspace goes when
 its last terminal does. `BOXSTEP_HOST_BIN` names the `boxstep-host` that `boxstep` calls,
 else the one on `PATH`, else the one built in `host/zig-out/bin`.
 `index.json` holds, under `workspaces`, each workspace a session has started in:
@@ -273,6 +280,6 @@ A row of `agents`:
 | `handle`, `role` | the instance; both null for an unindexed pane |
 | `state` | `live`, `contended` (a running session of an instance another session holds), `orphan` (no live session, items waiting), `idle` (no live session, nothing waiting), `pending` (a forked session not yet placed in an instance; `handle` is null) or `unindexed` |
 | `session_id`, `title` | the instance's writer, else its last session; on a `contended` row, the contended session |
-| `observed` | the status the surface reports for the pane; null without one |
+| `observed` | the status the surface reports for the pane; null without one. From boxstep's own host it is `working`, `blocked`, `idle` or `unknown`, as the harness's hooks last said (`boxstep hook` passes each on), with `?` after it when it is the host's guess |
 | `waiting`, `oldest_waiting` | the instance's threads that are proposed and not blocked, and the oldest one's `created_at`. For a pane the index doesn't know, those of the instance whose handle is the pane's title |
 | `task`, `surface`, `pane`, `place`, `dir` | from the surface: the pane's title, the surface's name, the pane id, where it is, and its folder |

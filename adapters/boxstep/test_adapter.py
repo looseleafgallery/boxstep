@@ -63,6 +63,19 @@ class SurfaceTest(unittest.TestCase):
             "pane": "3", "session_id": "s1", "status": "unknown", "title": "dev",
             "place": "api", "workspace": "api", "dir": "api"}])
 
+    def test_an_agent_panes_status_is_what_the_host_holds_and_a_guess_ends_in_a_question_mark(self):
+        doc = json.loads(json.dumps(LIST))
+        doc["workspaces"][0]["terminals"][1].update(status="blocked", guessed=False)
+        self.host(json.dumps(doc))
+        self.assertEqual(adapter.panes(self.env)[0]["status"], "blocked")
+        doc["workspaces"][0]["terminals"][1].update(status="idle", guessed=True)
+        self.host(json.dumps(doc))
+        self.assertEqual(adapter.panes(self.env)[0]["status"], "idle?")
+
+    def test_the_host_is_told_what_a_session_is_doing(self):
+        adapter.activity(self.env, "3", "s1", "working")
+        self.assertEqual(self.called(), ["ctl status 3 s1 working"])
+
     def test_the_rest_are_terminals_but_for_the_callers_own(self):
         self.assertEqual(adapter.terminals(self.env), [{
             "pane": "4", "id": "4", "title": "u@host: ~/notes", "place": "notes", "workspace": "notes", "dir": "notes"}])
