@@ -1,0 +1,101 @@
+"""Tests for boxstep's own host as a surface. Run: python3 -m unittest adapters/boxstep/test_adapter.py
+
+The host is stood in for by a script that prints what `boxstep-host ctl list` prints and writes
+down the words it was called with.
+"""
+import importlib.util
+import json
+import os
+import stat
+import tempfile
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+spec = importlib.util.spec_from_file_location("boxstep_surface", os.path.join(HERE, "adapter.py"))
+adapter = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(adapter)
+
+LIST = {"view": 3, "workspaces": [
+    {"name": "api", "folder": "/home/u/src/api", "terminals": [
+        {"id": 1, "pid": 100, "name": "sh", "title": "", "session": None},
+        {"id": 3, "pid": 102, "name": "claude", "title": "dev", "session": "s1"},
+    ]},
+    {"name": "notes", "folder": "/home/u/notes", "terminals": [
+        {"id": 4, "pid": 103, "name": "zsh", "title": "u@host: ~/notes", "session": None},
+    ]},
+]}
+
+
+class SurfaceTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.calls = os.path.join(self.tmp, "calls")
+        self.host(json.dumps(LIST))
+        self.env = {"BOXSTEP_HOST_BIN": os.path.join(self.tmp, "boxstep-host"), "BOXSTEP_TERMINAL": "1",
+                    "BOXSTEP_WORKSPACE": "api", "BOXSTEP_WORKSPACE_FOLDER": "/home/u/src/api", "PATH": "/usr/bin:/bin"}
+
+    def host(self, prints, code=0):
+        path = os.path.join(self.tmp, "boxstep-host")
+        with open(path, "w") as f:
+            f.write("#!/bin/sh\necho \"$@\" >> '%s'\ncat <<'END'\n%s\nEND\nexit %d\n" % (self.calls, prints, code))
+        os.chmod(path, os.stat(path).st_mode | stat.S_IXUSR)
+
+    def called(self):
+        with open(self.calls) as f:
+            return f.read().splitlines()
+
+    def test_placement_is_the_terminal_the_caller_runs_in(self):
+        self.assertEqual(adapter.placement(self.env), {"surface": "boxstep", "pane": "1"})
+        self.assertIsNone(adapter.placement({}))
+
+    def test_the_workspace_is_the_one_the_caller_runs_in(self):
+        self.assertEqual(adapter.workspace(self.env), {"name": "api", "folder": "/home/u/src/api"})
+        self.assertIsNone(adapter.workspace({}))
+        self.assertIsNone(adapter.workspace({"BOXSTEP_WORKSPACE": "api"}))  # a stray variable, outside the host
+
+    def test_every_terminal_is_listed_with_the_session_the_host_was_told_of(self):
+        self.assertEqual(adapter.pane_sessions(self.env), {"1": None, "3": "s1", "4": None})
+        self.assertEqual(adapter.pane_ids(self.env), ["1", "3", "4"])
+        self.assertEqual(self.called()[0], "ctl list")
+
+    def test_a_terminal_with_a_session_is_an_agent_pane(self):
+        self.assertEqual(adapter.panes(self.env), [{
+            "pane": "3", "session_id": "s1", "status": "unknown", "title": "dev",
+            "place": "api", "workspace": "api", "dir": "api"}])
+
+    def test_the_rest_are_terminals_but_for_the_callers_own(self):
+        self.assertEqual(adapter.terminals(self.env), [{
+            "pane": "4", "id": "4", "title": "u@host: ~/notes", "place": "notes", "workspace": "notes", "dir": "notes"}])
+        other = dict(self.env, BOXSTEP_TERMINAL="4")
+        self.assertEqual([t["pane"] for t in adapter.terminals(other)], ["1"])
+        self.assertEqual(adapter.terminals(other)[0]["title"], "sh")  # no title: the program's name
+
+    def test_here_is_the_terminal_in_view_or_the_one_named(self):
+        self.assertEqual(adapter.here(self.env), {"pane": "3", "id": "3"})
+        self.assertEqual(adapter.here(self.env, "4"), {"pane": "4", "id": "4"})
+        self.assertIsNone(adapter.here(self.env, "9"))
+
+    def test_the_host_is_told_which_session_a_terminal_holds_and_when_it_holds_none(self):
+        adapter.session_in(self.env, "3", "s2")
+        adapter.session_in(self.env, "3", None)
+        self.assertEqual(self.called(), ["ctl agent 3 s2", "ctl agent 3"])
+
+    def test_outside_the_host_nothing_is_asked_and_nothing_answered(self):
+        env = {k: v for k, v in self.env.items() if k != "BOXSTEP_TERMINAL"}
+        for ask in (adapter.pane_sessions, adapter.pane_ids, adapter.panes, adapter.terminals, adapter.here):
+            self.assertIsNone(ask(env))
+        self.assertFalse(os.path.exists(self.calls))
+
+    def test_no_host_or_a_refusal_or_nonsense_is_no_answer(self):
+        self.host("boxstep-host: no host is running", code=1)
+        self.assertIsNone(adapter.pane_sessions(self.env))
+        self.assertIsNone(adapter.panes(self.env))
+        self.host("not json")
+        self.assertIsNone(adapter.terminals(self.env))
+        self.host('{"workspaces": "?"}')
+        self.assertIsNone(adapter.here(self.env))
+        self.assertIsNone(adapter.pane_ids(dict(self.env, BOXSTEP_HOST_BIN="/nowhere/boxstep-host", PATH="/nowhere")))
+
+
+if __name__ == "__main__":
+    unittest.main()

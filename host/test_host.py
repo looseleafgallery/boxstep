@@ -5,6 +5,7 @@ socket and state in a scratch folder. They are skipped when the binary has not b
 `cd host && zig build` makes `host/zig-out/bin/boxstep-host`; BOXSTEP_HOST_BIN names another.
 """
 import fcntl
+import json
 import os
 import pty
 import select
@@ -31,10 +32,12 @@ class Window:
     screen`) read everything the window was sent, as a terminal emulator would.
     """
 
-    def __init__(self, env, rows=24, cols=80):
+    def __init__(self, env, rows=24, cols=80, cwd=None):
         self.rows, self.cols = rows, cols
         self.pid, self.fd = pty.fork()
         if self.pid == 0:
+            if cwd:
+                os.chdir(cwd)
             fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
             os.execve(BIN, [BIN, "attach"], env)
         self.seen = b""
@@ -98,6 +101,9 @@ class HostTest(unittest.TestCase):
         self.env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": self.tmp, "XDG_STATE_HOME": self.tmp,
                     "SHELL": "/bin/sh", "PS1": "ready$ ", "TERM": "xterm-256color"}
         self.sock = os.path.join(self.tmp, "boxstep", "host.sock")
+        # the folder the first window is opened in: the first workspace is named for it
+        self.work = os.path.join(self.tmp, "work")
+        os.mkdir(self.work)
         self.windows = []
 
     def tearDown(self):
@@ -110,7 +116,7 @@ class HostTest(unittest.TestCase):
         # end the host by ending its shells, one exit for each terminal it may hold
         if os.path.exists(self.sock):
             last = Window(self.env)
-            for _ in range(6):
+            for _ in range(8):
                 try:
                     last.type(b"\nexit\n")
                     last.exit_code(wait=0.4)
@@ -123,9 +129,14 @@ class HostTest(unittest.TestCase):
         shutil.rmtree(self.tmp, ignore_errors=True)
 
     def window(self, **size):
-        made = Window(self.env, **size)
+        made = Window(self.env, cwd=self.work, **size)
         self.windows.append(made)
         return made
+
+    def ctl(self, *words):
+        """One call to the host. Returns its answer, or the words it refused with."""
+        out = subprocess.run([BIN, "ctl", *words], env=self.env, capture_output=True, text=True, timeout=10)
+        return json.loads(out.stdout) if out.returncode == 0 else out.stderr.strip()
 
     def detach(self, window):
         window.type(DETACH)
@@ -294,11 +305,11 @@ class HostTest(unittest.TestCase):
     def test_the_status_line_lists_the_terminals_and_the_keys(self):
         w = self.window()
         rows = w.until("^B")
-        self.assertTrue(rows[-1].startswith(" 1 sh "), rows[-1])
+        self.assertTrue(rows[-1].startswith(" work  1 sh "), rows[-1])
         self.assertIn("c new", rows[-1])
         w.type(LEADER + b"c")
         rows = w.until(" 2 sh ")
-        self.assertTrue(rows[-1].startswith(" 1 sh  2 sh "), rows[-1])
+        self.assertTrue(rows[-1].startswith(" work  1 sh  2 sh "), rows[-1])
 
     def test_a_new_terminal_is_another_shell_and_the_first_is_still_there(self):
         w = self.window()
@@ -369,12 +380,125 @@ class HostTest(unittest.TestCase):
 
         second = self.window()
         rows = second.until("here-2-10")  # the terminal that was in view still is
-        self.assertTrue(rows[-1].startswith(" 1 sh  2 sh "), rows[-1])
+        self.assertTrue(rows[-1].startswith(" work  1 sh  2 sh "), rows[-1])
+
+    # ---- workspaces
+
+    def test_the_first_workspace_is_the_folder_the_window_was_opened_in(self):
+        w = self.window()
+        w.until("ready$")
+        w.type(b"echo in-$BOXSTEP_WORKSPACE-$(basename $BOXSTEP_WORKSPACE_FOLDER)-$(basename $PWD)\n")
+        w.until("in-work-work-work")
+        found = self.ctl("list")
+        self.assertEqual([ws["name"] for ws in found["workspaces"]], ["work"])
+        self.assertEqual(found["workspaces"][0]["folder"], os.path.realpath(self.work))
+        self.assertEqual([t["id"] for t in found["workspaces"][0]["terminals"]], [1])
+        self.assertEqual(found["view"], 1)
+
+    def test_a_workspace_is_made_by_a_call_with_a_shell_in_its_folder(self):
+        w = self.window()
+        w.until("ready$")
+        other = os.path.join(self.tmp, "api")
+        os.mkdir(other)
+        made = self.ctl("workspace", "api", other)
+        self.assertEqual(made, {"workspace": "api", "terminal": 2, "created": True})
+        rows = w.until(" api  1 sh ")  # it comes into view
+        self.assertIn("+1", rows[-1])  # and the status line says there is another
+        w.type(b"echo here-$BOXSTEP_WORKSPACE-$(basename $PWD)\n")
+        w.until("here-api-api")
+        # asking again goes to it and makes nothing
+        w.type(LEADER + b"w")
+        w.until(" work  1 sh ")
+        self.assertEqual(self.ctl("workspace", "api", other), {"workspace": "api", "terminal": 2, "created": False})
+        w.until(" api  1 sh ")
+
+    def test_terminals_are_numbered_and_stepped_through_inside_their_workspace(self):
+        w = self.window()
+        w.until("ready$")
+        other = os.path.join(self.tmp, "api")
+        os.mkdir(other)
+        w.type(LEADER + b"c")
+        w.until(" work  1 sh  2 sh ")
+        self.ctl("workspace", "api", other)
+        w.until(" api  1 sh ")
+        w.type(LEADER + b"c")
+        w.until(" api  1 sh  2 sh ")
+        w.type(b"echo mark-$BOXSTEP_TERMINAL-$((1 + 1))\n")
+        w.until("mark-4-2")
+        w.type(LEADER + b"n")  # round to api's first, not on to another workspace
+        w.type(b"echo mark-$BOXSTEP_TERMINAL-$((2 + 1))\n")
+        w.until("mark-3-3")
+        w.type(LEADER + b"W")  # the workspace before, at the terminal that was last in view there
+        w.until(" work  1 sh  2 sh ")
+        w.type(b"echo mark-$BOXSTEP_TERMINAL-$((3 + 1))\n")
+        w.until("mark-2-4")
+        w.type(LEADER + b"w" + LEADER + b"2")
+        w.type(b"echo mark-$BOXSTEP_TERMINAL-$((4 + 1))\n")
+        w.until("mark-4-5")
+
+    def test_a_workspace_goes_when_its_last_terminal_closes(self):
+        w = self.window()
+        w.until("ready$")
+        other = os.path.join(self.tmp, "api")
+        os.mkdir(other)
+        self.ctl("workspace", "api", other)
+        w.until(" api  1 sh ")
+        w.type(b"exit\n")
+        rows = w.until(" work  1 sh ")
+        self.assertNotIn("+1", rows[-1])
+        self.assertEqual([ws["name"] for ws in self.ctl("list")["workspaces"]], ["work"])
+
+    def test_a_call_can_open_a_terminal_running_a_program_and_bring_one_into_view(self):
+        w = self.window()
+        w.until("ready$")
+        made = self.ctl("open", "work", "--", "sh", "-c", "echo ran-$BOXSTEP_WORKSPACE-$((5 + 5)); exec cat")
+        self.assertEqual(made, {"terminal": 2})
+        rows = w.until("ran-work-10")
+        self.assertTrue(rows[-1].startswith(" work  1 sh  2 sh "), rows[-1])
+        self.assertEqual(self.ctl("view", "1"), {})
+        w.type(b"echo first-$((6 + 6))\n")
+        w.until("first-12")
+        found = self.ctl("list")
+        self.assertEqual(found["view"], 1)
+        self.assertEqual([t["name"] for t in found["workspaces"][0]["terminals"]], ["sh", "sh"])
+        self.ctl("view", "2")
+        w.type(b"\x04")  # the end of cat's input closes that terminal
+        w.until("first-12")
+
+    def test_a_call_notes_the_agent_session_a_terminal_holds(self):
+        w = self.window()
+        w.until("ready$")
+        self.assertEqual(self.ctl("agent", "1", "session-abc"), {})
+        self.assertEqual(self.ctl("list")["workspaces"][0]["terminals"][0]["session"], "session-abc")
+        self.assertEqual(self.ctl("agent", "1"), {})
+        self.assertIsNone(self.ctl("list")["workspaces"][0]["terminals"][0]["session"])
+
+    def test_calls_the_host_cannot_do_are_refused_with_the_reason(self):
+        w = self.window()
+        w.until("ready$")
+        self.assertIn("no workspace of that name", self.ctl("open", "nowhere"))
+        self.assertIn("no terminal with that id", self.ctl("view", "99"))
+        self.assertIn("must be a full path to one that exists", self.ctl("workspace", "x", os.path.join(self.tmp, "missing")))
+        self.assertIn("letters, digits", self.ctl("workspace", "two words", self.work))
+        self.assertIn("does not know that call", self.ctl("dance"))
+        w.type(b"echo fine-$((7 + 7))\n")  # and none of it disturbed the window
+        w.until("fine-14")
+
+    def test_a_call_with_no_host_says_so_and_starts_none(self):
+        self.assertEqual(self.ctl("list"), "boxstep-host: no host is running")
+        self.assertFalse(os.path.exists(self.sock))
+
+    def test_making_a_workspace_starts_a_host_that_a_window_then_finds(self):
+        made = self.ctl("workspace", "api", self.work, "--", "sh", "-c", "echo started-$((8 + 8)); exec sh")
+        self.assertEqual(made, {"workspace": "api", "terminal": 1, "created": True})
+        w = self.window()
+        rows = w.until("started-16")
+        self.assertTrue(rows[-1].startswith(" api  1 sh "), rows[-1])
 
     # ---- looking back
 
     def test_lines_that_scrolled_away_can_be_looked_back_at(self):
-        w = self.window(rows=10, cols=60)
+        w = self.window(rows=10, cols=100)
         w.until("ready$")
         w.type(b"i=0; while [ $i -lt 60 ]; do i=$((i + 1)); echo row-$i-; done\n")
         rows = w.until("row-60-")
@@ -397,13 +521,13 @@ class HostTest(unittest.TestCase):
         w.until("typed-4")
 
     def test_looking_back_survives_a_detach_of_its_lines(self):
-        first = self.window(rows=10, cols=60)
+        first = self.window(rows=10, cols=100)
         first.until("ready$")
         first.type(b"i=0; while [ $i -lt 40 ]; do i=$((i + 1)); echo row-$i-; done\n")
         first.until("row-40-")
         self.detach(first)
 
-        second = self.window(rows=10, cols=60)
+        second = self.window(rows=10, cols=100)
         second.until("row-40-")
         second.type(LEADER + b"[g")
         second.until("row-1-")

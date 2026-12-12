@@ -20,6 +20,14 @@ pub const Kind = enum(u8) {
     output = 'o',
     /// host to client: the last message. The payload says why, in words to show the person.
     bye = 'x',
+    /// anything to host: a question or an order from a program that is not a client, such as
+    /// boxstep's own command line. The payload is words with a zero byte between them:
+    /// `list`, or `open` and a workspace's name. See `Host.call` in loop.zig.
+    call = 'c',
+    /// host to the caller: the answer to a call, as JSON
+    answer = 'a',
+    /// host to the caller: the call was refused. The payload says why.
+    refused = 'e',
     _,
 };
 

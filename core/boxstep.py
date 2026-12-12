@@ -301,6 +301,7 @@ def cmd_hook(name):
     if all(_settled(idx, ev) for ev in events):
         return 0
     place, surface = first(mods, "placement", os.environ)
+    workspace = getattr(surface, "workspace", lambda env: None)(os.environ) if surface else None
     # The process is read at each start a harness reports, and at a prompt only for a session
     # that has none recorded or was ended: a resumed session runs in a new process.
     proc = None
@@ -309,14 +310,15 @@ def cmd_hook(name):
            for ev in events):
         proc = dict(getattr(mod, "process", lambda env: None)(os.environ) or {})
     if (proc or {}).pop("spare", False):
-        place = None  # its environment is that of whatever started the spare process
+        place = workspace = None  # its environment is that of whatever started the spare process
     with index.changing() as idx:
         import_lists(idx)  # before any start is placed: the continue rule looks at open threads
         for ev in events:
             if ev["event"] == "SessionStarted":
                 if ev["session_id"] not in idx["sessions"] and surface:
                     reconcile(idx, mods, surface)
-                told(index.session_started(idx, dict(ev, placement=place, **(proc or {}))))
+                told(index.session_started(idx, dict(ev, placement=place, workspace=workspace, **(proc or {}))))
+                noted(surface, place, ev["session_id"])
                 if place is None and surface and not (idx["sessions"].get(ev["session_id"]) or {}).get("placement"):
                     reconcile(idx, mods, surface)  # the surface may say where it is shown
             elif ev["event"] == "SessionRenamed":
@@ -324,6 +326,7 @@ def cmd_hook(name):
             elif ev["event"] == "SessionEnded":
                 link(idx, ev["session_id"], mods)
                 index.session_ended(idx, ev["session_id"], ev.get("reason"))
+                noted(surface, place, None)
             elif ev["event"] == "OperatorSaid":
                 told(link(idx, ev["session_id"], mods))
                 observe(idx, ev["session_id"], ev.get("text"))
@@ -383,6 +386,13 @@ def observe(idx, sid, text):
     if events:
         threads.append(handle, events)
         derive(handle)
+
+
+def noted(surface, place, sid):
+    """Tells a surface that can't see what runs in its panes which session the caller's pane
+    holds, or with None that it holds none now."""
+    if surface and place and hasattr(surface, "session_in"):
+        surface.session_in(os.environ, place["pane"], sid)
 
 
 def surface_panes(surface, mods, idx):
@@ -730,8 +740,7 @@ def agent_here(mods):
     pane he is in, or the one that pane's terminal is linked to. None when it is neither. The
     pane is the one named in BOXSTEP_HERE by whoever opened the view, else the one the surface
     has focused."""
-    surface = next((m for m in mods if hasattr(m, "here")), None)
-    at = surface.here(os.environ, os.environ.get("BOXSTEP_HERE") or None) if surface else None
+    at, surface = first(mods, "here", os.environ, os.environ.get("BOXSTEP_HERE") or None)
     if not at:
         return None
     for row in agent_rows(mods)["agents"]:
@@ -919,6 +928,7 @@ def agent_rows(mods):
             "task": pane["title"] if pane else None,
             "surface": surface.NAME if pane else None, "pane": pane["pane"] if pane else None,
             "place": pane["place"] if pane else None, "dir": pane["dir"] if pane else None,
+            "workspace": idx["instances"][handle].get("workspace"),
         })
         for other in index.live_sessions(idx, handle)[1:]:
             held = idx["sessions"][other]
@@ -948,7 +958,7 @@ def agent_rows(mods):
             "observed": pane["status"] if pane else None, "waiting": count, "oldest_waiting": oldest,
             "task": pane["title"] if pane else None, "surface": surface.NAME if pane else None,
             "pane": pane["pane"] if pane else None, "place": pane["place"] if pane else None,
-            "dir": pane["dir"] if pane else None,
+            "dir": pane["dir"] if pane else None, "workspace": session.get("workspace"),
         })
     for pane in panes or []:
         if pane["pane"] in shown:
@@ -959,7 +969,7 @@ def agent_rows(mods):
             "session_id": pane["session_id"], "title": pane["title"],
             "observed": pane["status"], "waiting": count, "oldest_waiting": oldest,
             "task": pane["title"], "surface": surface.NAME, "pane": pane["pane"],
-            "place": pane["place"], "dir": pane["dir"],
+            "place": pane["place"], "dir": pane["dir"], "workspace": pane.get("workspace"),
         })
     terminals = surface.terminals(os.environ) if panes is not None and hasattr(surface, "terminals") else None
     linked = index.links(idx, surface.NAME) if terminals is not None else {}
@@ -973,7 +983,7 @@ def agent_rows(mods):
         "handle": None, "role": None, "state": "terminal", "session_id": None,
         "title": t.get("title") or t.get("dir") or "terminal", "observed": None, "waiting": 0, "oldest_waiting": None,
         "task": None, "surface": surface.NAME, "pane": t["pane"], "place": t.get("place"), "dir": t.get("dir"),
-        "id": t.get("id"), "linked_to": linked.get(t.get("id")),
+        "id": t.get("id"), "linked_to": linked.get(t.get("id")), "workspace": t.get("workspace"),
     } for t in terminals or []]}
 
 

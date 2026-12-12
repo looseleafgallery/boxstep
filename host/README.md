@@ -7,6 +7,7 @@ screen shows, and several of them behind one window with a status line.
 
     boxstep-host attach              look through this terminal at the host, starting one if needed
     boxstep-host serve               run the host in the foreground, for debugging
+    boxstep-host ctl WORDS...        one call to a running host; its answer is printed as JSON
     boxstep-host screen ROWS COLS    print the screen that the output on stdin leaves
     boxstep-host version
 
@@ -15,13 +16,29 @@ In `attach`, ctrl-b is the leader key: the key after it is a command to the host
 | Keys | What they do |
 |---|---|
 | ctrl-b `d` | detach: the window gets its own screen back, everything keeps running |
-| ctrl-b `c` | a new terminal, brought into view |
-| ctrl-b `n`, ctrl-b `p` | the next terminal, the one before |
+| ctrl-b `c` | a new terminal in this workspace, brought into view |
+| ctrl-b `n`, ctrl-b `p` | this workspace's next terminal, the one before |
 | ctrl-b `1` to `9` | the terminal with that number on the status line |
+| ctrl-b `w`, ctrl-b `W` | the next workspace, the one before: each comes back at the terminal you left it on |
 | ctrl-b `[` | look back through what has scrolled away: `k` `j` or the arrows a line, `u` `d` or page up and down half a window, `g` the oldest line, `G` the newest, `q` or escape to leave |
 | ctrl-b ctrl-b | types a ctrl-b |
 
 Run `attach` again, from any terminal, and you are back where you were.
+
+Terminals are grouped into **workspaces**: a name and a folder. The status line shows one
+workspace at a time, its name first. The first workspace is the folder `attach` was run in.
+More are made with `ctl`, which is also how the rest of boxstep talks to the host:
+
+    boxstep-host ctl list                              # the workspaces and their terminals
+    boxstep-host ctl workspace site ~/code/site        # go to "site", making it if there is none
+    boxstep-host ctl workspace site ~/code/site -- vim # the same, with vim as its first terminal
+    boxstep-host ctl open site -- htop                 # one more terminal in it
+    boxstep-host ctl view 4                            # bring terminal 4 into view
+    boxstep-host ctl agent 4 SESSION                   # note the agent session terminal 4 holds
+
+A terminal starts in its workspace's folder, with `BOXSTEP_WORKSPACE` and
+`BOXSTEP_WORKSPACE_FOLDER` beside `BOXSTEP_TERMINAL` in its environment. A workspace goes when
+its last terminal does.
 
 `screen` is for looking at the screen model on its own:
 
@@ -93,8 +110,15 @@ What happens on `attach`, in order:
 7. Detaching makes the host say `bye` and hang up. The client switches off what the host
    switched on in your terminal, leaves the alternate screen, and exits. A closed window just
    looks like a hang-up from the client.
-8. When a terminal's program exits the terminal goes, and the one beside it comes into view.
-   When the last one goes the host says `bye`, removes its socket and exits.
+8. When a terminal's program exits the terminal goes, and the one beside it in its workspace
+   comes into view, or another workspace when that was its last. When the last terminal of
+   all goes the host says `bye`, removes its socket and exits.
+
+A call (`ctl`) is a second kind of connection to the same socket. Whatever connects says who
+it is by its first message: a `call` gets one `answer` or `refused` back and is hung up on;
+anything else is a client, and takes the window over from the one before. So the poll list
+is the listener, the client, the callers that have not finished saying their call, and the
+PTYs.
 
 ## Reading order
 
@@ -105,7 +129,8 @@ What happens on `attach`, in order:
 | `src/vt.zig` | The parser: bytes into "print this", "run this control code", "this sequence with these numbers" | The comment at the top lists the five kinds. `step` is the state machine; `inCsi` collects a sequence's numbers |
 | `src/screen.zig` | The screen model: two grids of cells, the cursor, the scrollback, the modes | `print` (the delayed wrap at the last column), `index` and `scrollUp` (how a line reaches the scrollback), `csiDispatch` (the table of what each sequence does) |
 | `src/render.zig` | Makes a real terminal match a frame, sending only what differs | `render`: the loop over rows, then the modes, then the cursor. The tests under it use a second screen model as a stand-in for the real terminal |
-| `src/loop.zig` | The host: one thread around `poll` | `serve`'s loop; `onInput` and `command` (the leader key); `open` and `close`; `draw` (how a frame is put together) and `statusLine`; `scrollKeys` |
+| `src/loop.zig` | The host: one thread around `poll` | `serve`'s loop; `onCaller` (a client or a call); `onInput` and `command` (the leader key); `Workspace`, `open` and `close`; `call` (what `ctl` can ask); `draw` (how a frame is put together) and `statusLine`; `scrollKeys` |
+| `src/ctl.zig` | `boxstep-host ctl`: sends one call, prints the answer | |
 | `src/client.zig` | The client | `rawMode` and `restore`, `startHost` (the double fork), `attach`'s loop |
 | `src/width.zig` | How many columns a character takes | |
 | `src/sys.zig` | Paths and the few libc calls the rest needs | Why `Termios` is its own type, and why the ioctl numbers are written out |
@@ -116,6 +141,13 @@ What happens on `attach`, in order:
 **A command after the leader key.** Add a case to `command` in `loop.zig`. If it changes what
 is in view, set `self.dirty = true` and the next render does the rest. Add a row to the table
 at the top of this file, a line to the usage text in `main.zig`, and a test in `test_host.py`.
+
+**A call for `ctl`.** Add a case to `call` in `loop.zig`: check the words, do the thing through
+the same functions the keys use (`open`, `view`), write the JSON answer into `out`, and return
+`null`, or return the reason as a sentence to refuse. `ctl.zig` needs no change: it sends
+whatever words it is given. Add a line to the usage text in `main.zig`, the call to
+`core/CARD.md`, and a test in `test_host.py` (the `ctl` helper there). If the Python core is to
+use it, it goes through `adapters/boxstep/adapter.py`.
 
 **Something on the status line.** `statusLine` in `loop.zig` fills one row of cells with `put`.
 It is drawn like any other row, so there is nothing else to do.

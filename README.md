@@ -57,6 +57,7 @@ One linked to an agent carries that agent's handle; `L` links one, `u` makes it 
 | `adapters/herdr/pick/` | herdr plugin `boxstep.pick`, the agent picker, which shows each agent's open count |
 | `core/ui.py` | `boxstep ui`, the full-screen view: agents, terminals (with a key for a new one), each with a jump to its pane, and the threads that wait on the operator |
 | `adapters/herdr/ui/` | herdr plugin `boxstep.ui`, which opens `boxstep ui` |
+| `adapters/boxstep/adapter.py` | boxstep's own terminal host as a surface, for a session started in one of its terminals: where it is shown and which workspace it is in |
 | `adapters/herdr/adapter.py` | herdr as a surface: where a session is shown, and each agent pane's status |
 | `adapters/claude-code/adapter.py` | Claude Code as a harness: its hook input as session events |
 | `adapters/herdr/agent-focus.sh` | jumps to the pane running a named session |
@@ -97,4 +98,4 @@ without a file removes it.
 
 ## Tests
 
-    python3 -m unittest core/test_inbox.py core/test_index.py core/test_threads.py core/test_answers.py core/test_ui.py adapters/claude-code/test_herdr_answers_guard.py adapters/claude-code/test_adapter.py adapters/claude-code/test_measure_hooks.py adapters/herdr/test_adapter.py test_install.py host/test_host.py
+    python3 -m unittest core/test_inbox.py core/test_index.py core/test_threads.py core/test_answers.py core/test_ui.py adapters/claude-code/test_herdr_answers_guard.py adapters/claude-code/test_adapter.py adapters/claude-code/test_measure_hooks.py adapters/herdr/test_adapter.py adapters/boxstep/test_adapter.py test_install.py host/test_host.py

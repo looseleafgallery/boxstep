@@ -5,7 +5,7 @@
 //! client, or output from a program. It deals with that and asks again. Because only one thing
 //! happens at a time there are no locks, and a bug happens the same way twice.
 //!
-//! The host holds any number of terminals and shows one at a time. What each program prints
+//! The host holds any number of terminals, grouped into workspaces, and shows one at a time. What each program prints
 //! goes through a parser (`vt.zig`) into that terminal's screen model (`screen.zig`), whether
 //! or not anyone is looking. After each round of `poll` the host puts together a frame, the
 //! screen of the terminal in view with the status line under it, and the renderer
@@ -13,6 +13,9 @@
 //!
 //! What the client types goes to the terminal in view, except after the leader key (ctrl-b),
 //! when the next key is a command to the host: see `command`.
+//!
+//! Programs that are not clients can ask the host things and tell it things over the same
+//! socket: see `call`. That is how the rest of boxstep learns what the host holds.
 const std = @import("std");
 const c = std.c;
 const sys = @import("sys.zig");
@@ -39,10 +42,32 @@ const Client = struct {
     shown: render.Shown = .{ .alloc = alloc },
 
     fn send(self: *const Client, kind: proto.Kind, payload: []const u8) bool {
-        sys.writeAll(self.fd, &proto.header(kind, payload.len)) catch return false;
-        sys.writeAll(self.fd, payload) catch return false;
-        return true;
+        return sendTo(self.fd, kind, payload);
     }
+};
+
+fn sendTo(fd: c_int, kind: proto.Kind, payload: []const u8) bool {
+    sys.writeAll(fd, &proto.header(kind, payload.len)) catch return false;
+    sys.writeAll(fd, payload) catch return false;
+    return true;
+}
+
+/// Something that has connected and not yet sent a whole message. Its first message says what
+/// it is: a size makes it the client, a call gets an answer and a goodbye. Until then it might
+/// only be another host checking whether this one is alive, which must not push a client out.
+const Caller = struct {
+    fd: c_int,
+    decoder: proto.Decoder = .{},
+};
+
+/// A named group of terminals that belong to one piece of work: a folder, the agents working
+/// in it and the shells beside them. Every terminal is in exactly one. A workspace lasts as
+/// long as it has a terminal.
+const Workspace = struct {
+    name: sys.Path,
+    folder: sys.Path,
+    /// Its terminal that was last in view, to come back to.
+    last: ?*Term = null,
 };
 
 /// One terminal: a program on a PTY, and what its screen shows.
@@ -50,6 +75,13 @@ const Term = struct {
     pty: pty.Terminal,
     screen: Screen,
     parser: vt.Parser = .{},
+    workspace: *Workspace,
+    /// What it was started as, for the status line: the program's name.
+    name: [32]u8 = undefined,
+    name_len: usize = 0,
+    /// The agent session running in it, as boxstep's hooks reported it. Empty for none.
+    session: [128]u8 = undefined,
+    session_len: usize = 0,
 };
 
 fn sockaddr(path: *const sys.Path) error{TooLong}!c.sockaddr.un {
@@ -105,18 +137,26 @@ fn shell() [*:0]const u8 {
     return "/bin/sh";
 }
 
+/// Letters, digits, `-`, `_` and `.`, not starting with a dot: a name that is safe to show, to
+/// put in an environment variable and to type.
+fn validName(name: []const u8) bool {
+    if (name.len == 0 or name.len > 64 or name[0] == '.') return false;
+    for (name) |ch| {
+        if (!std.ascii.isAlphanumeric(ch) and ch != '-' and ch != '_' and ch != '.') return false;
+    }
+    return true;
+}
+
 /// Everything the host knows.
 const Host = struct {
     state: sys.Path,
-    /// The terminals, in the order they were opened. The status line numbers them from 1.
+    workspaces: []*Workspace = &.{},
+    /// The terminals of every workspace, in the order they were opened.
     terms: []*Term = &.{},
     /// Which of them is in view.
     active: usize = 0,
     client: ?Client = null,
-    /// Something that has connected and not yet spoken. It becomes the client with its first
-    /// message. Until then it might only be another host checking whether this one is alive,
-    /// and that must not push a real client out.
-    caller: ?c_int = null,
+    callers: []*Caller = &.{},
     /// The client's window, as last told. Terminals get every row but the status line's.
     rows: u16 = 24,
     cols: u16 = 80,
@@ -131,18 +171,12 @@ const Host = struct {
     /// Set when the host is over: the code to exit with.
     done: ?u8 = null,
 
-    // ---- the client
+    // ---- the client and callers
 
     /// Says why, then hangs up.
     fn dismiss(self: *Host, why: []const u8) void {
-        if (self.client) |*cl| {
-            _ = cl.send(.bye, why);
-            _ = c.close(cl.fd);
-            cl.shown.deinit();
-        }
-        self.client = null;
-        self.leader = false;
-        self.scroll = null;
+        if (self.client) |*cl| _ = cl.send(.bye, why);
+        self.dropClient();
     }
 
     /// The client went away without a word, or stopped taking what it was sent.
@@ -156,19 +190,62 @@ const Host = struct {
         self.scroll = null;
     }
 
-    /// The caller spoke, so it is a client. There is one client at a time, and the newest wins:
-    /// a window left attached somewhere else must not lock you out.
-    fn promote(self: *Host, fd: c_int, first: []const u8) void {
-        self.dismiss("another window attached");
-        self.client = .{ .fd = fd };
-        self.caller = null;
-        self.onClient(first);
+    fn addCaller(self: *Host, fd: c_int) void {
+        const caller = alloc.create(Caller) catch {
+            _ = c.close(fd);
+            return;
+        };
+        self.callers = alloc.realloc(self.callers, self.callers.len + 1) catch {
+            alloc.destroy(caller);
+            _ = c.close(fd);
+            return;
+        };
+        caller.* = .{ .fd = fd };
+        self.callers[self.callers.len - 1] = caller;
+    }
+
+    /// Takes a caller off the list. Its descriptor is the caller's to close or to keep.
+    fn forget(self: *Host, index: usize) void {
+        alloc.destroy(self.callers[index]);
+        std.mem.copyForwards(*Caller, self.callers[index .. self.callers.len - 1], self.callers[index + 1 ..]);
+        self.callers = self.callers[0 .. self.callers.len - 1];
+    }
+
+    /// Bytes from a caller. Once they make a whole message, the caller is known for what it is.
+    fn onCaller(self: *Host, index: usize, bytes: []const u8) void {
+        const caller = self.callers[index];
+        var rest = bytes;
+        while (rest.len > 0) {
+            rest = rest[caller.decoder.feed(rest)..];
+            const msg = (caller.decoder.next() catch {
+                _ = c.close(caller.fd);
+                return self.forget(index);
+            }) orelse continue;
+            if (msg.kind == .call) {
+                var out: render.Out = .{ .alloc = alloc };
+                defer out.deinit();
+                if (self.call(msg.payload, &out)) |why| {
+                    _ = sendTo(caller.fd, .refused, why);
+                } else if (out.failed or out.slice().len > proto.max_payload) {
+                    _ = sendTo(caller.fd, .refused, "the answer is too long for one message");
+                } else _ = sendTo(caller.fd, .answer, out.slice());
+                _ = c.close(caller.fd);
+                return self.forget(index);
+            }
+            // Anything else makes it the client. There is one client at a time, and the newest
+            // wins: a window left attached somewhere else must not lock you out.
+            self.dismiss("another window attached");
+            self.client = .{ .fd = caller.fd, .decoder = caller.decoder };
+            self.onMessage(msg); // while the caller, whose bytes the message points into, is still here
+            self.forget(index);
+            return self.onClient(rest);
+        }
     }
 
     /// Bytes arrived from the client. They may hold part of a message, or several.
     fn onClient(self: *Host, bytes: []const u8) void {
         var rest = bytes;
-        while (rest.len > 0) {
+        while (true) {
             const cl = &(self.client orelse return);
             rest = rest[cl.decoder.feed(rest)..];
             while (true) {
@@ -177,13 +254,64 @@ const Host = struct {
                     self.dismiss("the client sent a message the host can't read");
                     return;
                 }) orelse break;
-                switch (msg.kind) {
-                    .resize => if (proto.parseResize(msg.payload)) |size| self.onResize(size.rows, size.cols),
-                    .input => self.onInput(msg.payload),
-                    else => {},
-                }
+                self.onMessage(msg);
+            }
+            if (rest.len == 0) return;
+        }
+    }
+
+    fn onMessage(self: *Host, msg: proto.Message) void {
+        switch (msg.kind) {
+            .resize => if (proto.parseResize(msg.payload)) |size| self.onResize(size.rows, size.cols),
+            .input => self.onInput(msg.payload),
+            else => {},
+        }
+    }
+
+    // ---- workspaces
+
+    fn workspaceNamed(self: *const Host, name: []const u8) ?*Workspace {
+        for (self.workspaces) |ws| {
+            if (std.mem.eql(u8, ws.name.slice(), name)) return ws;
+        }
+        return null;
+    }
+
+    fn addWorkspace(self: *Host, name: []const u8, folder: []const u8) ?*Workspace {
+        const ws = alloc.create(Workspace) catch return null;
+        ws.* = .{
+            .name = sys.Path.from("{s}", .{name}) catch return self.unmade(ws),
+            .folder = sys.Path.from("{s}", .{folder}) catch return self.unmade(ws),
+        };
+        self.workspaces = alloc.realloc(self.workspaces, self.workspaces.len + 1) catch return self.unmade(ws);
+        self.workspaces[self.workspaces.len - 1] = ws;
+        return ws;
+    }
+
+    fn unmade(_: *Host, ws: *Workspace) ?*Workspace {
+        alloc.destroy(ws);
+        return null;
+    }
+
+    /// A workspace for a client that attached to a host with nothing in it: the folder the host
+    /// was started in, named for it.
+    fn firstWorkspace(self: *Host) ?*Workspace {
+        var buf: [sys.max_path]u8 = undefined;
+        const here: []const u8 = if (c.getcwd(&buf, buf.len) != null) std.mem.sliceTo(&buf, 0) else "/";
+        const base = std.fs.path.basename(here);
+        return self.addWorkspace(if (validName(base)) base else "home", here);
+    }
+
+    /// The places in `terms` of a workspace's terminals, in order. `buf` bounds how many.
+    fn termsOf(self: *const Host, ws: *const Workspace, buf: []usize) []usize {
+        var n: usize = 0;
+        for (self.terms, 0..) |term, i| {
+            if (term.workspace == ws and n < buf.len) {
+                buf[n] = i;
+                n += 1;
             }
         }
+        return buf[0..n];
     }
 
     // ---- terminals
@@ -194,48 +322,75 @@ const Host = struct {
         return if (self.rows >= 3) self.rows - 1 else self.rows;
     }
 
-    /// Opens a terminal running the shell and brings it into view.
-    fn open(self: *Host) bool {
-        const term = alloc.create(Term) catch return false;
+    /// Opens a terminal in a workspace and brings it into view. It runs `argv`, or the shell
+    /// when there is none, in the workspace's folder.
+    fn open(self: *Host, ws: *Workspace, argv: ?[*:null]const ?[*:0]const u8) ?*Term {
+        const term = alloc.create(Term) catch return null;
         const grown = alloc.realloc(self.terms, self.terms.len + 1) catch {
             alloc.destroy(term);
-            return false;
+            return null;
         };
         self.terms = grown[0 .. grown.len - 1]; // the list has room now; the terminal is not in it yet
         var blank = Screen.init(alloc, self.termRows(), self.cols) catch {
             alloc.destroy(term);
-            return false;
+            return null;
         };
-        const started = pty.spawn(shell(), pty.nextId(self.state.slice()), self.termRows(), self.cols) catch {
+        const default = [_:null]?[*:0]const u8{shell()};
+        const run = argv orelse &default;
+        const started = pty.spawn(.{
+            .argv = run,
+            .folder = ws.folder.z(),
+            // How a program, and a hook it runs, learns which workspace it is in.
+            .env = &.{ .{ "BOXSTEP_WORKSPACE", ws.name.z() }, .{ "BOXSTEP_WORKSPACE_FOLDER", ws.folder.z() } },
+        }, pty.nextId(self.state.slice()), self.termRows(), self.cols) catch {
             blank.deinit();
             alloc.destroy(term);
-            return false;
+            return null;
         };
-        term.* = .{ .pty = started, .screen = blank };
+        term.* = .{ .pty = started, .screen = blank, .workspace = ws };
+        const name = std.fs.path.basename(std.mem.span(run[0].?));
+        term.name_len = @min(name.len, term.name.len);
+        @memcpy(term.name[0..term.name_len], name[0..term.name_len]);
         self.terms = grown;
         self.terms[grown.len - 1] = term;
-        self.active = grown.len - 1;
-        self.scroll = null;
-        self.dirty = true;
-        return true;
+        self.view(grown.len - 1);
+        return term;
     }
 
-    /// A terminal's program has ended. The one after it, or else the one before, comes into
-    /// view. When it was the last terminal the host is over.
+    /// A terminal's program has ended. Another of its workspace comes into view, or else one
+    /// of another workspace. A workspace with no terminal left is gone, and when it was the
+    /// last terminal the host is over.
     fn close(self: *Host, index: usize) void {
         const term = self.terms[index];
+        const ws = term.workspace;
+        const was_active = index == self.active;
         const code = term.pty.reap();
         term.screen.deinit();
+        if (ws.last == term) ws.last = null;
         alloc.destroy(term);
         std.mem.copyForwards(*Term, self.terms[index .. self.terms.len - 1], self.terms[index + 1 ..]);
         self.terms = self.terms[0 .. self.terms.len - 1];
+        if (self.active > index) self.active -= 1;
+
+        var buf: [1]usize = undefined;
+        if (self.termsOf(ws, &buf).len == 0) {
+            const at = std.mem.indexOfScalar(*Workspace, self.workspaces, ws).?;
+            std.mem.copyForwards(*Workspace, self.workspaces[at .. self.workspaces.len - 1], self.workspaces[at + 1 ..]);
+            self.workspaces = self.workspaces[0 .. self.workspaces.len - 1];
+            alloc.destroy(ws);
+        }
         if (self.terms.len == 0) {
             self.dismiss("the last terminal closed");
             self.done = code orelse 1;
             return;
         }
-        if (index == self.active) self.scroll = null;
-        if (self.active > index or self.active == self.terms.len) self.active -= 1;
+        if (was_active) {
+            // The one that took its place in the list, if that is of the same workspace; else
+            // the one before it; else whatever is nearest.
+            var next = @min(index, self.terms.len - 1);
+            if (self.terms[next].workspace != ws and index > 0 and self.terms[index - 1].workspace == ws) next = index - 1;
+            self.view(next);
+        }
         self.dirty = true;
     }
 
@@ -262,10 +417,14 @@ const Host = struct {
             term.screen.resize(self.termRows(), self.cols) catch {};
             term.pty.resize(self.termRows(), self.cols);
         }
-        // The first client's first message: now the size is known, open the first terminal.
-        if (self.terms.len == 0 and !self.open()) {
-            self.dismiss("the host could not start a shell");
-            self.done = 1;
+        // A client attached to a host with nothing in it: now the size is known, open a first
+        // workspace with a shell in it.
+        if (self.terms.len == 0) {
+            const ws = self.firstWorkspace();
+            if (ws == null or self.open(ws.?, null) == null) {
+                self.dismiss("the host could not start a shell");
+                self.done = 1;
+            }
         }
         self.dirty = true;
     }
@@ -275,6 +434,7 @@ const Host = struct {
     /// What the client typed. It goes to the terminal in view, but for the leader key and the
     /// key after it.
     fn onInput(self: *Host, bytes: []const u8) void {
+        if (self.terms.len == 0) return;
         if (self.scroll != null) return self.scrollKeys(bytes);
         var plain: usize = 0; // where the bytes not yet passed on begin
         for (bytes, 0..) |byte, i| {
@@ -302,10 +462,16 @@ const Host = struct {
     fn command(self: *Host, key: u8) void {
         switch (key) {
             'd' => self.dismiss("detached"),
-            'c' => _ = self.open(),
-            'n' => self.view((self.active + 1) % self.terms.len),
-            'p' => self.view((self.active + self.terms.len - 1) % self.terms.len),
-            '1'...'9' => self.view(key - '1'),
+            'c' => _ = self.open(self.terms[self.active].workspace, null),
+            'n' => self.step(1),
+            'p' => self.step(-1),
+            '1'...'9' => {
+                var buf: [9]usize = undefined;
+                const mine = self.termsOf(self.terms[self.active].workspace, &buf);
+                if (key - '1' < mine.len) self.view(mine[key - '1']);
+            },
+            'w' => self.stepWorkspace(1),
+            'W' => self.stepWorkspace(-1),
             '[' => self.startScroll(),
             leader_key => self.toTerminal(&.{leader_key}),
             else => {},
@@ -315,8 +481,31 @@ const Host = struct {
     fn view(self: *Host, index: usize) void {
         if (index >= self.terms.len) return;
         self.active = index;
+        self.terms[index].workspace.last = self.terms[index];
         self.scroll = null;
         self.dirty = true;
+    }
+
+    /// To the next terminal of the workspace in view, or the one before, going round at the ends.
+    fn step(self: *Host, by: isize) void {
+        var buf: [256]usize = undefined;
+        const mine = self.termsOf(self.terms[self.active].workspace, &buf);
+        const at: isize = @intCast(std.mem.indexOfScalar(usize, mine, self.active) orelse return);
+        const count: isize = @intCast(mine.len);
+        self.view(mine[@intCast(@mod(at + by, count))]);
+    }
+
+    /// To the next workspace, or the one before: to its terminal that was last in view.
+    fn stepWorkspace(self: *Host, by: isize) void {
+        const at: isize = @intCast(std.mem.indexOfScalar(*Workspace, self.workspaces, self.terms[self.active].workspace).?);
+        const count: isize = @intCast(self.workspaces.len);
+        self.viewWorkspace(self.workspaces[@intCast(@mod(at + by, count))]);
+    }
+
+    fn viewWorkspace(self: *Host, ws: *Workspace) void {
+        for (self.terms, 0..) |term, i| {
+            if (term.workspace == ws and (ws.last == null or ws.last == term)) return self.view(i);
+        }
     }
 
     // ---- looking back
@@ -373,36 +562,179 @@ const Host = struct {
         self.dirty = true;
     }
 
-    // ---- drawing
+    // ---- calls
 
-    /// A name for a terminal on the status line: the title its program set, or else the shell's.
-    fn label(term: *const Term) []const u8 {
-        if (term.screen.title_len > 0) return term.screen.title[0..term.screen.title_len];
-        return std.fs.path.basename(std.mem.span(shell()));
+    /// A call from a program that is not a client. `payload` is the call's words with a zero
+    /// byte between them. Writes the answer, as JSON, to `out`, or returns why it was refused.
+    ///
+    ///   list                              every workspace and its terminals
+    ///   workspace NAME FOLDER [-- CMD..]  goes to the workspace of that name, making it, with a
+    ///                                     terminal in FOLDER running CMD or the shell, when
+    ///                                     there is none
+    ///   open NAME [-- CMD..]              a new terminal in that workspace
+    ///   view ID                           brings a terminal into view
+    ///   agent ID [SESSION]                notes the agent session a terminal holds, or that it
+    ///                                     holds none
+    fn call(self: *Host, payload: []const u8, out: *render.Out) ?[]const u8 {
+        var words: [64][]const u8 = undefined;
+        var count: usize = 0;
+        var split = std.mem.splitScalar(u8, payload, 0);
+        while (split.next()) |word| {
+            if (count == words.len) return "too many words in the call";
+            words[count] = word;
+            count += 1;
+        }
+        const verb = words[0];
+        const args = words[1..count];
+        // What follows `--` is a program to run and its arguments.
+        var run: []const []const u8 = &.{};
+        var plain = args;
+        for (args, 0..) |word, i| {
+            if (std.mem.eql(u8, word, "--")) {
+                plain = args[0..i];
+                run = args[i + 1 ..];
+                break;
+            }
+        }
+
+        if (std.mem.eql(u8, verb, "list") and args.len == 0) {
+            self.list(out);
+            return null;
+        }
+        if (std.mem.eql(u8, verb, "workspace") and plain.len == 2) {
+            if (!validName(plain[0])) return "a workspace's name is letters, digits, - _ and . and at most 64 of them";
+            var made = false;
+            if (self.workspaceNamed(plain[0])) |ws| {
+                self.viewWorkspace(ws);
+            } else {
+                const folder = sys.Path.from("{s}", .{plain[1]}) catch return "the folder's path is too long";
+                if (plain[1].len == 0 or plain[1][0] != '/' or c.access(folder.z(), 0) != 0) return "the folder must be a full path to one that exists";
+                const ws = self.addWorkspace(plain[0], plain[1]) orelse return "the host is out of memory";
+                if (self.openRunning(ws, run) == null) {
+                    self.workspaces = self.workspaces[0 .. self.workspaces.len - 1];
+                    alloc.destroy(ws);
+                    return "the host could not start a terminal";
+                }
+                made = true;
+            }
+            const term = self.terms[self.active];
+            out.add("{\"workspace\": ");
+            jsonString(out, term.workspace.name.slice());
+            out.fmt(", \"terminal\": {d}, \"created\": {s}}}", .{ term.pty.id, if (made) "true" else "false" });
+            return null;
+        }
+        if (std.mem.eql(u8, verb, "open") and plain.len == 1) {
+            const ws = self.workspaceNamed(plain[0]) orelse return "there is no workspace of that name";
+            const term = self.openRunning(ws, run) orelse return "the host could not start a terminal";
+            out.fmt("{{\"terminal\": {d}}}", .{term.pty.id});
+            return null;
+        }
+        if ((std.mem.eql(u8, verb, "view") and args.len == 1) or (std.mem.eql(u8, verb, "agent") and (args.len == 1 or args.len == 2))) {
+            const id = std.fmt.parseInt(u64, args[0], 10) catch return "a terminal's id is a number";
+            for (self.terms, 0..) |term, i| {
+                if (term.pty.id != id) continue;
+                if (verb[0] == 'v') {
+                    self.view(i);
+                } else {
+                    const session = if (args.len == 2) args[1] else "";
+                    if (session.len > term.session.len) return "the session's id is too long";
+                    @memcpy(term.session[0..session.len], session);
+                    term.session_len = session.len;
+                }
+                out.add("{}");
+                return null;
+            }
+            return "there is no terminal with that id";
+        }
+        return "the host does not know that call";
     }
 
-    /// Fills the status line: each terminal's number and name, the one in view marked, and the
-    /// keys on the right when there is room for them.
+    /// Opens a terminal running the words of `run`, or the shell when there are none.
+    fn openRunning(self: *Host, ws: *Workspace, run: []const []const u8) ?*Term {
+        if (run.len == 0) return self.open(ws, null);
+        // exec wants each word ending in a zero byte, and a null after the last.
+        const argv = alloc.allocSentinel(?[*:0]const u8, run.len, null) catch return null;
+        defer alloc.free(argv);
+        var made: usize = 0;
+        defer for (argv[0..made]) |word| alloc.free(std.mem.span(word.?));
+        for (run) |word| {
+            const copy = alloc.allocSentinel(u8, word.len, 0) catch return null;
+            @memcpy(copy, word);
+            argv[made] = copy.ptr;
+            made += 1;
+        }
+        return self.open(ws, argv.ptr);
+    }
+
+    fn list(self: *const Host, out: *render.Out) void {
+        if (self.terms.len > 0) {
+            out.fmt("{{\"view\": {d}, \"workspaces\": [", .{self.terms[self.active].pty.id});
+        } else out.add("{\"view\": null, \"workspaces\": [");
+        for (self.workspaces, 0..) |ws, i| {
+            if (i > 0) out.add(", ");
+            out.add("{\"name\": ");
+            jsonString(out, ws.name.slice());
+            out.add(", \"folder\": ");
+            jsonString(out, ws.folder.slice());
+            out.add(", \"terminals\": [");
+            var first = true;
+            for (self.terms) |term| {
+                if (term.workspace != ws) continue;
+                if (!first) out.add(", ");
+                first = false;
+                out.fmt("{{\"id\": {d}, \"pid\": {d}, \"name\": ", .{ term.pty.id, term.pty.pid });
+                jsonString(out, term.name[0..term.name_len]);
+                out.add(", \"title\": ");
+                jsonString(out, term.screen.title[0..term.screen.title_len]);
+                out.add(", \"session\": ");
+                if (term.session_len > 0) jsonString(out, term.session[0..term.session_len]) else out.add("null");
+                out.add("}");
+            }
+            out.add("]}");
+        }
+        out.add("]}");
+    }
+
+    // ---- drawing
+
+    /// A name for a terminal on the status line: the title its program set, or else the
+    /// program's own name.
+    fn label(term: *const Term) []const u8 {
+        if (term.screen.title_len > 0) return term.screen.title[0..term.screen.title_len];
+        return term.name[0..term.name_len];
+    }
+
+    /// Fills the status line: the workspace in view, its terminals by number and name with the
+    /// one in view marked, how many other workspaces there are, and the keys on the right when
+    /// there is room for them.
     fn statusLine(self: *const Host, row: []Cell) void {
         const plain: screen_zig.Attr = .{ .style = .{ .inverse = true } };
         const marked: screen_zig.Attr = .{ .style = .{ .bold = true } };
         const quiet: screen_zig.Attr = .{ .style = .{ .inverse = true, .dim = true } };
         @memset(row, Cell{ .attr = plain });
-        var col: usize = 0;
+        const ws = self.terms[self.active].workspace;
+        var col = put(row, 0, " ", plain);
+        col = putUpTo(row, col, ws.name.slice(), .{ .style = .{ .inverse = true, .bold = true } }, 24);
+        col = put(row, col, " ", plain);
+        var buf: [64]u8 = undefined;
+        var place: usize = 0;
         for (self.terms, 0..) |term, i| {
+            if (term.workspace != ws) continue;
+            place += 1;
             const attr = if (i == self.active) marked else plain;
-            var buf: [8]u8 = undefined;
             col = put(row, col, " ", attr);
-            col = put(row, col, std.fmt.bufPrint(&buf, "{d}", .{i + 1}) catch "", attr);
+            col = put(row, col, std.fmt.bufPrint(&buf, "{d}", .{place}) catch "", attr);
             col = put(row, col, " ", attr);
             col = putUpTo(row, col, label(term), attr, 24);
             col = put(row, col, " ", attr);
         }
-        var buf: [64]u8 = undefined;
+        if (self.workspaces.len > 1) {
+            col = put(row, col, std.fmt.bufPrint(&buf, " +{d} ", .{self.workspaces.len - 1}) catch "", quiet);
+        }
         const keys = if (self.scroll) |top|
             std.fmt.bufPrint(&buf, "looking back {d} lines  q leaves ", .{self.terms[self.active].screen.history.count -| top}) catch ""
         else
-            "^B  c new  n next  p prev  [ look back  d detach ";
+            "^B  c new  n next  w workspace  [ look back  d detach ";
         if (col + 2 + keys.len <= row.len) _ = put(row, row.len - keys.len, keys, if (self.scroll != null) marked else quiet);
     }
 
@@ -480,6 +812,35 @@ const Host = struct {
     }
 };
 
+/// Writes a string as JSON: in quotes, with what JSON does not allow written as escapes.
+fn jsonString(out: *render.Out, text: []const u8) void {
+    out.add("\"");
+    for (text) |byte| {
+        switch (byte) {
+            '"' => out.add("\\\""),
+            '\\' => out.add("\\\\"),
+            0x00...0x1f, 0x7f => out.fmt("\\u{x:0>4}", .{byte}),
+            else => out.add(&.{byte}),
+        }
+    }
+    out.add("\"");
+}
+
+test "a string as JSON" {
+    var out: render.Out = .{ .alloc = std.testing.allocator };
+    defer out.deinit();
+    jsonString(&out, "a \"b\" \\ \n \x1b caf\xc3\xa9");
+    try std.testing.expectEqualStrings("\"a \\\"b\\\" \\\\ \\u000a \\u001b caf\xc3\xa9\"", out.slice());
+}
+
+test "a name that is safe to show and to type" {
+    try std.testing.expect(validName("api-v2_x.y"));
+    try std.testing.expect(!validName(""));
+    try std.testing.expect(!validName(".hidden"));
+    try std.testing.expect(!validName("two words"));
+    try std.testing.expect(!validName("a/b"));
+}
+
 /// Runs the host until its last terminal closes. Returns that terminal's program's exit code.
 pub fn serve() ServeError!u8 {
     const path = try sys.socketPath();
@@ -503,23 +864,34 @@ pub fn serve() ServeError!u8 {
     var buf: [16 * 1024]u8 = undefined;
     var fds: []c.pollfd = &.{};
     defer alloc.free(fds);
+    // A host started by a call has nothing in it until the call is handled. It ends when its
+    // last terminal closes, so it must not end before it has had one.
+    var had_terminal = false;
     while (host.done == null) {
-        // Three fixed slots, then one for each terminal. A slot of -1 has nothing to watch, and
-        // poll skips a negative descriptor.
-        const fixed = 3;
-        const count = fixed + host.terms.len;
+        // Two fixed slots, then one for each caller, then one for each terminal. A slot of -1
+        // has nothing to watch, and poll skips a negative descriptor.
+        const fixed = 2;
+        const callers = host.callers.len;
+        const count = fixed + callers + host.terms.len;
         if (fds.len < count) fds = alloc.realloc(fds, count) catch return error.SocketFailed;
         fds[0] = .{ .fd = listener, .events = c.POLL.IN, .revents = 0 };
         fds[1] = .{ .fd = if (host.client) |cl| cl.fd else -1, .events = c.POLL.IN, .revents = 0 };
-        fds[2] = .{ .fd = host.caller orelse -1, .events = c.POLL.IN, .revents = 0 };
-        for (host.terms, 0..) |term, i| fds[fixed + i] = .{ .fd = term.pty.master, .events = c.POLL.IN, .revents = 0 };
-        if (c.poll(fds.ptr, @intCast(count), -1) < 0) continue; // cut short by a signal: ask again
+        for (host.callers, 0..) |caller, i| fds[fixed + i] = .{ .fd = caller.fd, .events = c.POLL.IN, .revents = 0 };
+        for (host.terms, 0..) |term, i| fds[fixed + callers + i] = .{ .fd = term.pty.master, .events = c.POLL.IN, .revents = 0 };
+        // With nothing in it and no one asking, a host has no reason to stay.
+        const idle = host.terms.len == 0 and host.client == null and callers == 0;
+        const woke = c.poll(fds.ptr, @intCast(count), if (idle) 5000 else -1);
+        if (woke < 0) continue; // cut short by a signal: ask again
+        if (woke == 0 and idle) {
+            if (!had_terminal) host.done = 0;
+            continue;
+        }
 
         // Terminals first, last to first, so one that closes does not move those still to look at.
         var i = count;
-        while (i > fixed and host.done == null) {
+        while (i > fixed + callers and host.done == null) {
             i -= 1;
-            if (fds[i].revents != 0) host.onTerminal(i - fixed, &buf);
+            if (fds[i].revents != 0) host.onTerminal(i - fixed - callers, &buf);
         }
         if (host.done != null) break;
 
@@ -528,24 +900,28 @@ pub fn serve() ServeError!u8 {
             if (got == null or got.?.len == 0) host.dropClient() else host.onClient(got.?);
         }
 
-        if (fds[2].revents != 0 and host.caller != null) {
-            const got = sys.readSome(fds[2].fd, &buf);
+        // Callers the same way: one that is dealt with leaves the list.
+        i = fixed + callers;
+        while (i > fixed and host.done == null) {
+            i -= 1;
+            if (fds[i].revents == 0) continue;
+            const got = sys.readSome(fds[i].fd, &buf);
             if (got == null or got.?.len == 0) {
-                _ = c.close(fds[2].fd); // it hung up without a word
-                host.caller = null;
-            } else host.promote(fds[2].fd, got.?);
+                _ = c.close(fds[i].fd); // it hung up without a word
+                host.forget(i - fixed);
+            } else host.onCaller(i - fixed, got.?);
         }
 
         if (fds[0].revents != 0) {
             const fd = c.accept(listener, null, null);
             if (fd >= 0) {
                 sys.closeOnExec(fd);
-                if (host.caller) |old| _ = c.close(old); // one caller at a time, too
-                host.caller = fd;
+                host.addCaller(fd);
             }
         }
 
+        if (host.terms.len > 0) had_terminal = true;
         if (host.dirty) host.draw();
     }
-    return host.done.?;
+    return host.done orelse 0;
 }

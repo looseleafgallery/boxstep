@@ -34,7 +34,18 @@ pub const Terminal = struct {
 
 pub const SpawnError = error{ NoPty, ForkFailed };
 
-/// Starts `program` on a new PTY of the given size.
+/// What to run in a new terminal.
+pub const Start = struct {
+    /// The program and its arguments, ending in null, as exec wants them. A name with no slash
+    /// is looked for on PATH.
+    argv: [*:null]const ?[*:0]const u8,
+    /// The folder to start it in, or null for the host's own.
+    folder: ?[*:0]const u8 = null,
+    /// Variables to add to its environment: a name and a value each.
+    env: []const [2][*:0]const u8 = &.{},
+};
+
+/// Starts a program on a new PTY of the given size.
 ///
 /// The steps, in the order the kernel needs them:
 ///   1. open a master, and unlock its slave
@@ -43,7 +54,7 @@ pub const SpawnError = error{ NoPty, ForkFailed };
 ///   4. open the slave, and make it the session's controlling terminal. From here ctrl-c on the
 ///      master reaches the child, and the child's death hangs up the master
 ///   5. point standard input, output and error at the slave, and run the program
-pub fn spawn(program: [*:0]const u8, id: u64, rows: u16, cols: u16) SpawnError!Terminal {
+pub fn spawn(start: Start, id: u64, rows: u16, cols: u16) SpawnError!Terminal {
     const flags: c.O = .{ .ACCMODE = .RDWR, .NOCTTY = true };
     const master = sys.posix_openpt(@bitCast(flags));
     if (master < 0) return error.NoPty;
@@ -69,8 +80,10 @@ pub fn spawn(program: [*:0]const u8, id: u64, rows: u16, cols: u16) SpawnError!T
         if (slave > 2) _ = c.close(slave);
         // How a program, and a hook it runs, learns which terminal it is in.
         _ = sys.setenv("BOXSTEP_TERMINAL", id_text.z(), 1);
-        const argv = [_:null]?[*:0]const u8{program};
-        _ = c.execve(program, &argv, @ptrCast(c.environ));
+        for (start.env) |pair| _ = sys.setenv(pair[0], pair[1], 1);
+        // A folder that is gone is not a reason to refuse: the program starts where the host is.
+        if (start.folder) |folder| _ = c.chdir(folder);
+        _ = sys.execvp(start.argv[0].?, start.argv);
         c._exit(127);
     }
     return .{ .id = id, .master = master, .pid = pid };

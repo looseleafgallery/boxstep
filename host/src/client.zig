@@ -59,7 +59,7 @@ fn startHost(state: []const u8) void {
     c._exit(code);
 }
 
-fn connectOrStart(path: *const sys.Path, state: []const u8) ?c_int {
+pub fn connectOrStart(path: *const sys.Path, state: []const u8) ?c_int {
     if (loop.connect(path)) |fd| return fd;
     sys.makeDirs(state);
     startHost(state);

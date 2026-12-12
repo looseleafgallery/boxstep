@@ -1,9 +1,19 @@
 # Inbox handoff
 
-Updated 2026-12-11T21:22Z.
+Updated 2026-12-12T14:19Z.
 
 ## State
 
+- Workspaces are recorded (2026-12-12T14:19Z). A surface adapter may have `workspace(env)`, giving
+  `{"name", "folder"}` for the caller, and `session_in(env, pane, session_id)`, to be told
+  which session a pane holds; only `adapters/boxstep` has them. `cmd_hook` passes the
+  workspace to `index.session_started`, which records it under `workspaces` and points the
+  session and its instance at it (`_joined` in `core/index.py`). Rows of `agents --json` carry
+  `workspace`. `agent_here` now takes the first adapter that answers `here`, not the first
+  that has it, since two surfaces can be installed at once. The other places that pick a
+  surface by what it can do (`open_terminal`, `open_terminal_beside`, `start_agent`) still
+  take the first that has the function; that is herdr today, and has to become "the surface
+  the caller is in" when the host adapter gains them.
 - A move to the background is placed by the earlier session's record (2026-12-11T21:22Z). Seen
   once, live: Claude Code moved a session to the background and started the new one in a
   `claude bg-spare` process with source `fork`. Its transcript had no `derived-from` record, so

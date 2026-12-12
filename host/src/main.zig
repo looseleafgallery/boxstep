@@ -2,6 +2,7 @@
 //!
 //!     boxstep-host attach    look through this terminal at the host, starting one if needed
 //!     boxstep-host serve     run the host in the foreground, for debugging
+//!     boxstep-host ctl WORDS...       ask the host something, or tell it something
 //!     boxstep-host screen ROWS COLS   print the screen that the output on stdin leaves
 //!     boxstep-host version
 //!
@@ -19,18 +20,28 @@ pub const screen = @import("screen.zig");
 pub const render = @import("render.zig");
 pub const loop = @import("loop.zig");
 pub const client = @import("client.zig");
+pub const ctl = @import("ctl.zig");
 
 pub const version = "0.1.0";
 
 const usage =
-    \\usage: boxstep-host attach | serve | screen ROWS COLS | version
+    \\usage: boxstep-host attach | serve | ctl WORDS... | screen ROWS COLS | version
     \\
     \\  attach   look through this terminal at the host, starting one if none is running.
     \\           ctrl-b is the leader key: ctrl-b d detaches and leaves everything running,
     \\           ctrl-b c opens a terminal, ctrl-b n and p go to the next and the one before,
-    \\           ctrl-b 1 to 9 go to one by number, ctrl-b [ looks back through what has
-    \\           scrolled away (q leaves), ctrl-b ctrl-b types a ctrl-b.
+    \\           ctrl-b 1 to 9 go to one by number, ctrl-b w and W go to the next workspace
+    \\           and the one before, ctrl-b [ looks back through what has scrolled away
+    \\           (q leaves), ctrl-b ctrl-b types a ctrl-b.
     \\  serve    run the host in the foreground
+    \\  ctl      one call to the host; its answer is printed as JSON:
+    \\             ctl list                               the workspaces and their terminals
+    \\             ctl workspace NAME FOLDER [-- CMD...]  go to that workspace, making it when
+    \\                                                    there is none, with a terminal in
+    \\                                                    FOLDER running CMD or the shell
+    \\             ctl open NAME [-- CMD...]              a new terminal in that workspace
+    \\             ctl view ID                            bring a terminal into view
+    \\             ctl agent ID [SESSION]                 note the agent session in a terminal
     \\  screen   read a program's output on stdin and print the screen it leaves, a row to a
     \\           line, then the cursor's row and column. For seeing what the host makes of
     \\           a sequence: printf 'a\033[5Cb' | boxstep-host screen 2 20
@@ -54,6 +65,12 @@ pub fn main(init: std.process.Init) u8 {
             error.SocketFailed => "could not make the host's socket",
             error.NoHome => "neither HOME nor XDG_STATE_HOME is set",
             error.TooLong => "the path to the host's socket is too long",
+        });
+    }
+    if (std.mem.eql(u8, command, "ctl") and args.len > 2) {
+        return ctl.run(args[2..]) catch |err| fail(switch (err) {
+            error.NoHome => "neither HOME nor XDG_STATE_HOME is set",
+            error.TooLong => "the call, or a path in it, is too long",
         });
     }
     if (std.mem.eql(u8, command, "screen") and args.len == 4) {
@@ -107,4 +124,5 @@ test {
     _ = render;
     _ = loop;
     _ = client;
+    _ = ctl;
 }

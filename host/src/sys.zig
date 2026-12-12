@@ -23,6 +23,9 @@ pub extern "c" fn cfmakeraw(settings: *Termios) void;
 /// throws away input not yet read, which would lose what was typed while the client started.
 pub const TCSADRAIN = 1;
 pub extern "c" fn setenv(name: [*:0]const u8, value: [*:0]const u8, overwrite: c_int) c_int;
+/// Runs a program found on PATH, with the environment as it stands.
+pub extern "c" fn execvp(file: [*:0]const u8, argv: [*:null]const ?[*:0]const u8) c_int;
+pub extern "c" fn realpath(path: [*:0]const u8, resolved: [*]u8) ?[*:0]u8;
 // Declared here because a request number does not fit a C int on macOS.
 pub extern "c" fn ioctl(fd: c_int, request: c_ulong, ...) c_int;
 

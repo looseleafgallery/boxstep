@@ -155,24 +155,47 @@ log per instance, `threads/<handle>/events.jsonl`. Nothing but `boxstep` reads o
 The terminal host, `boxstep-host` (`host/`), keeps three files of its own there, which nothing
 else reads: `host.sock`, its socket, there while a host runs (`BOXSTEP_HOST_SOCKET` names
 another path); `host.log`, the errors of a host started in the background; and `terminal_seq`,
-the last terminal id given, a decimal number. A program the host runs has `BOXSTEP_TERMINAL`,
-its terminal's id, in its environment. `boxstep-host attach` shows the host's terminals in the
+the last terminal id given, a decimal number. Every terminal of the host is in one workspace:
+a name (letters, digits, `-`, `_` and `.`, at most 64, not starting with `.`) and a folder. A
+program the host runs starts in its workspace's folder and has in its environment
+`BOXSTEP_TERMINAL`, its terminal's id, `BOXSTEP_WORKSPACE`, its workspace's name, and
+`BOXSTEP_WORKSPACE_FOLDER`. `boxstep-host attach` shows the host's terminals in the
 terminal it is run in, one at a time with a status line under it, starting a host when none
-runs. There ctrl-b makes the next key a command to the host: `d` leaves it with everything
-still running, `c` opens a terminal, `n` and `p` go to the next and the one before, `1` to `9`
-to the one with that number on the status line, `[` looks back through what has scrolled
+runs; a host's first workspace is the folder it was started in, named for it. There ctrl-b
+makes the next key a command to the host: `d` leaves it with everything
+still running, `c` opens a terminal in the workspace in view, `n` and `p` go to that
+workspace's next terminal and the one before, `1` to `9`
+to the one with that number on the status line, `w` and `W` to the next workspace and the one
+before, `[` looks back through what has scrolled
 away (`q` leaves that), and ctrl-b again types one. `boxstep-host serve`
 runs a host in the foreground. Both exit 1 with a line on stderr when they can't, 2 on a
 malformed call. `boxstep-host screen <rows> <cols>` reads a program's output on stdin and
 prints the screen it leaves, a row to a line without the spaces at its end, then
 `cursor <row> <col>`, both counted from 1; it touches no file.
+`boxstep-host ctl <words>` makes one call to a running host and prints its answer as one line
+of JSON; it exits 1 with a line on stderr when the host refuses or none runs. The calls:
+`list` gives `{"view": <the id of the terminal in view, or null>, "workspaces": [{"name",
+"folder", "terminals": [{"id", "pid", "name", "title", "session"}]}]}`, where `session` is the
+agent session the host was told the terminal holds, or `""`; `workspace <name> <folder>
+[-- <command>...]` brings that workspace into view, first making it, with one terminal in
+`folder` running the command or else the shell, when the host has none of that name (this
+call alone starts a host when none runs), and gives `{"workspace", "terminal", "created"}`;
+`open <name> [-- <command>...]` opens one more terminal in a workspace and gives
+`{"terminal"}`; `view <id>` brings a terminal into view; `agent <id> [<session>]` notes the
+agent session a terminal holds, or with no session that it holds none. A workspace goes when
+its last terminal does. `BOXSTEP_HOST_BIN` names the `boxstep-host` that `boxstep` calls,
+else the one on `PATH`, else the one built in `host/zig-out/bin`.
+`index.json` holds, under `workspaces`, each workspace a session has started in:
+`{<name>: {"folder": <path or null>, "created_at": <time>}}`. A session started in one has
+`workspace`, its name, and so does that session's instance: an instance is in the workspace
+its session last started in. Any number of instances can be in one workspace.
 `index.json` also holds, under `terminals`, which instance each linked terminal is work for:
 `{<surface>: {<the surface's id for the terminal>: {"instance": <handle>, "at": <time>}}}`.
 
 | Command | What it does |
 |---|---|
 | `boxstep whoami` | Prints the handle of the instance the calling session belongs to. Exits 1 when the caller is not an indexed session, is not placed in an instance yet, or was started from inside another session. `--json` gives `handle`, `role`, `session_id`, `writer`, `writer_session` and `others`, the role's other instances. A contended caller gets `writer: false` and a line on stderr naming the session that holds the instance. |
-| `boxstep agents --json` | `{"agents": [...], "surface": <name or null>, "terminals": [...]}`: under `agents`, one row per instance the operator has not taken off the list, one more for each contended session of it, one per pending session, then one per agent pane the index doesn't know. Under `terminals`, one row per pane of the surface that holds no agent, in the same shape, with `state` `terminal` and `title` the pane's title or else its folder; empty when the surface can't be asked or can't list them. A terminal row also has `id`, the surface's own id for the terminal or null, and `linked_to`, the handle of the instance it is linked to or null. A terminal is linked to at most one instance, by the operator from the view; the link is to the instance, so it outlives a session, and it is dropped once the surface no longer has that terminal. |
+| `boxstep agents --json` | `{"agents": [...], "surface": <name or null>, "terminals": [...]}`: under `agents`, one row per instance the operator has not taken off the list, one more for each contended session of it, one per pending session, then one per agent pane the index doesn't know. Under `terminals`, one row per pane of the surface that holds no agent, in the same shape, with `state` `terminal` and `title` the pane's title or else its folder; empty when the surface can't be asked or can't list them. Every row has `workspace`: for an instance the workspace recorded for it, for any other row the one the surface says its pane is in, null when there is none. A terminal row also has `id`, the surface's own id for the terminal or null, and `linked_to`, the handle of the instance it is linked to or null. A terminal is linked to at most one instance, by the operator from the view; the link is to the instance, so it outlives a session, and it is dropped once the surface no longer has that terminal. |
 | `boxstep role <old> <new>` | Renames a role: every instance whose role is `old` gets the role `new` in `index.json`. Handles, sessions, threads, numbers and hashes don't change, so a session started in the new role continues the old role's work by the fresh-start rule. Prints `role <old> is now <new>: <handles>`. For the operator, from a terminal: run from inside a session it exits 3 and changes nothing. Exits 1 when no instance has the role `old`, 2 when a name is not a role's or the two are the same. |
 | `boxstep item-hash <handle> <n> [--version <v>]` | Prints the SHA-256 of thread `n`'s headline in that instance, as recorded when the number was first used; it stays after the thread closes. `--version` gives a later version's. Exits 1 when the instance never had that number or version. Anything that checks an answer against an item's text asks this, and doesn't read `cards.json`. |
 | `boxstep propose` | A new thread from a JSON item on stdin (the card fields above; `question` or `action` is required). Prints `<handle> #<n>`. `--thread <n>` makes a new version of a thread the operator has not ruled on. |
