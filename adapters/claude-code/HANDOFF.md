@@ -1,6 +1,6 @@
 # Claude Code adapter handoff
 
-Updated 2026-12-05T22:46Z.
+Updated 2026-12-12T00:38Z.
 
 ## adapter.py: the index hook
 
@@ -50,6 +50,36 @@ To register it, add this group to each of `SessionStart`, `UserPromptSubmit` and
   settings file only.
 
 Tests: `python3 -m unittest adapters/claude-code/test_adapter.py`.
+
+## measure-hooks.py: what the hooks report
+
+A measuring tool, added 2026-12-12T00:38Z, for one question: can Claude Code's hooks be the only
+source of an agent's activity (working, idle, blocked on a question of its own)? Today that comes
+from the surface's reading of the pane. It is not installed and is run from the checkout; it goes
+once the answer is in `docs/design-record.md`.
+
+- As a hook it appends one line per event to `measure/hooks.jsonl` under boxstep's state folder
+  (`BOXSTEP_MEASURE_LOG` names another file): the time, the event, the session, a tool's name, a
+  notification's type and words, and the names of every field the input had. It never keeps a
+  prompt, a tool's input or its output. It always exits 0 and prints nothing.
+- `python3 adapters/claude-code/measure-hooks.py --settings` prints the `hooks` entries for
+  SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, Notification, Stop, SubagentStop and
+  SessionEnd, naming this checkout's copy. Add each beside what `~/.claude/settings.json` already
+  has for that event; take them out again when the measuring is done.
+- `python3 adapters/claude-code/measure-hooks.py --summary` reads the log: per session, its
+  events, the time spent working, idle and blocked, how each blocked time ended, every
+  notification's type and words, and the two findings that would count against hooks: work that
+  began while the session counted as idle with no prompt, and a block nothing ended.
+- How an event is read: a prompt or a tool call is working; Stop and SessionStart are idle; a
+  notification whose type or words say permission is blocked, one that says idle or "waiting for
+  your input" is idle, any other says nothing; a subagent's events say nothing of the session.
+  The two notification readings are from Claude Code's documentation, not yet seen live: the
+  summary prints each notification's type and words so they can be checked.
+- Not done: run against a real session. Worth covering: a permission question answered yes and
+  one answered no, a question the agent asks through its own prompt, a long tool call, a
+  subagent, a background task that finishes after Stop, `/clear`, and esc in the middle of a turn.
+
+Tests: `python3 -m unittest adapters/claude-code/test_measure_hooks.py`.
 
 ## herdr-answers-guard.py
 
