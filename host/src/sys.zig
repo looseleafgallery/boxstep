@@ -150,6 +150,65 @@ pub fn closeOnExec(fd: c_int) void {
     _ = c.fcntl(fd, c.F.SETFD, @as(c_int, c.FD_CLOEXEC));
 }
 
+/// The other way: the program this process becomes next keeps the descriptor.
+pub fn keepOnExec(fd: c_int) void {
+    _ = c.fcntl(fd, c.F.SETFD, @as(c_int, 0));
+}
+
+/// Writes a file only its owner can read, beside its place first and then renamed over it,
+/// so nobody reads half of it.
+pub fn writeFile(path: *const Path, bytes: []const u8) bool {
+    const tmp = Path.from("{s}.tmp", .{path.slice()}) catch return false;
+    const fd = c.open(tmp.z(), c.O{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true }, @as(c.mode_t, 0o600));
+    if (fd < 0) return false;
+    const ok = if (writeAll(fd, bytes)) |_| true else |_| false;
+    _ = c.close(fd);
+    return ok and c.rename(tmp.z(), path.z()) == 0;
+}
+
+/// A whole file, to be freed by the caller, or null when it can't be read.
+pub fn readFile(alloc: std.mem.Allocator, path: [*:0]const u8) ?[]u8 {
+    const fd = c.open(path, c.O{ .ACCMODE = .RDONLY }, @as(c.mode_t, 0));
+    if (fd < 0) return null;
+    defer _ = c.close(fd);
+    var bytes: []u8 = &.{};
+    var len: usize = 0;
+    while (true) {
+        if (len == bytes.len) bytes = alloc.realloc(bytes, @max(bytes.len * 2, 64 * 1024)) catch {
+            alloc.free(bytes);
+            return null;
+        };
+        const got = readSome(fd, bytes[len..]) orelse {
+            alloc.free(bytes);
+            return null;
+        };
+        if (got.len == 0) break;
+        len += got.len;
+    }
+    return alloc.realloc(bytes, len) catch bytes[0..len];
+}
+
+/// The full path of the program this process is running.
+pub fn selfExe(buf: *[max_path]u8) ?[]const u8 {
+    switch (@import("builtin").os.tag) {
+        .linux => {
+            const n = c.readlink("/proc/self/exe", buf, buf.len - 1);
+            return if (n > 0) buf[0..@intCast(n)] else null;
+        },
+        .macos => {
+            var raw: [max_path]u8 = undefined;
+            var size: u32 = raw.len;
+            if (_NSGetExecutablePath(&raw, &size) != 0) return null;
+            const full = realpath(@ptrCast(&raw), buf) orelse return null;
+            return std.mem.span(full);
+        },
+        else => return null,
+    }
+}
+
+// macOS has no /proc: the loader is asked for the path the program was started from.
+extern "c" fn _NSGetExecutablePath(buf: [*]u8, size: *u32) c_int;
+
 test "a path keeps its zero" {
     const p = try Path.from("{s}/x", .{"/tmp"});
     try std.testing.expectEqualStrings("/tmp/x", p.slice());

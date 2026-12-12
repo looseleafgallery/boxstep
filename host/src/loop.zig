@@ -27,11 +27,13 @@ const Screen = screen_zig.Screen;
 const Cell = screen_zig.Cell;
 const render = @import("render.zig");
 const width = @import("width.zig");
+const carry = @import("carry.zig");
+const handover = @import("handover.zig");
 
 /// ctrl-b. The key after it is the host's, not the program's. Twice sends one to the program.
 pub const leader_key = 0x02;
 
-pub const ServeError = error{ TooLong, NoHome, AlreadyRunning, SocketFailed };
+pub const ServeError = error{ TooLong, NoHome, AlreadyRunning, SocketFailed, BadResume };
 
 const alloc = std.heap.c_allocator;
 
@@ -211,6 +213,10 @@ const Host = struct {
     dirty: bool = false,
     /// Set when the host is over: the code to exit with.
     done: ?u8 = null,
+    /// Set by an `upgrade` call: the program this host is to become, and the caller waiting to
+    /// hear how that went. Acted on at the end of the round (`serve`), not inside the call.
+    becoming: ?sys.Path = null,
+    becoming_for: c_int = -1,
 
     // ---- the client and callers
 
@@ -269,6 +275,11 @@ const Host = struct {
                     _ = sendTo(caller.fd, .refused, why);
                 } else if (out.failed or out.slice().len > proto.max_payload) {
                     _ = sendTo(caller.fd, .refused, "the answer is too long for one message");
+                } else if (self.becoming != null and self.becoming_for < 0) {
+                    // Its answer comes from the host this one becomes, or from this one if
+                    // that fails. Either way the connection stays open until then.
+                    self.becoming_for = caller.fd;
+                    return self.forget(index);
                 } else _ = sendTo(caller.fd, .answer, out.slice());
                 _ = c.close(caller.fd);
                 return self.forget(index);
@@ -430,10 +441,26 @@ const Host = struct {
             return;
         }
         if (was_active) {
-            // The one that took its place in the list, if that is of the same workspace; else
-            // the one before it; else whatever is nearest.
+            // The next terminal of its workspace, or else the one before it there; with none
+            // left in that workspace, whatever is nearest in the list. Workspaces' terminals
+            // are mixed in the list, so its neighbours there may belong elsewhere.
             var next = @min(index, self.terms.len - 1);
-            if (self.terms[next].workspace != ws and index > 0 and self.terms[index - 1].workspace == ws) next = index - 1;
+            var found = false;
+            for (self.terms[index..], index..) |other, i| {
+                if (other.workspace == ws) {
+                    next = i;
+                    found = true;
+                    break;
+                }
+            }
+            var i = index;
+            while (!found and i > 0) {
+                i -= 1;
+                if (self.terms[i].workspace == ws) {
+                    next = i;
+                    found = true;
+                }
+            }
             self.view(next);
         }
         self.dirty = true;
@@ -751,7 +778,169 @@ const Host = struct {
             }
             return "there is no terminal with that id";
         }
+        if (std.mem.eql(u8, verb, "upgrade") and args.len == 1) {
+            if (self.becoming != null) return "an upgrade is already under way";
+            const to = sys.Path.from("{s}", .{args[0]}) catch return "the program's path is too long";
+            if (args[0].len == 0 or args[0][0] != '/' or c.access(to.z(), c.X_OK) != 0) return "that is not a program this host can run";
+            self.becoming = to;
+            return null;
+        }
         return "the host does not know that call";
+    }
+
+    // ---- handing over to a new host, and taking over from an old one
+
+    fn resumePath(self: *const Host) error{TooLong}!sys.Path {
+        return sys.Path.from("{s}/host.resume", .{self.state.slice()});
+    }
+
+    /// Becomes the program at `to`, which carries on with every terminal, the client and the
+    /// socket. Returns only when that could not be done, with the reason; the host then goes
+    /// on as it was.
+    ///
+    /// The steps: write down what this host knows (handover.zig); have the new program read
+    /// it in a process of its own, to be sure it can, before anything is staked on it; let
+    /// the descriptors it needs outlive this program; `exec`.
+    fn handOver(self: *Host, listener: c_int, to: *const sys.Path) []const u8 {
+        const file = self.resumePath() catch return "the state folder's path is too long";
+        var out: render.Out = .{ .alloc = alloc };
+        defer out.deinit();
+        handover.put(&out, handover.format);
+        handover.putNumber(&out, listener);
+        handover.putNumber(&out, if (self.client) |cl| cl.fd else -1);
+        // What the client has sent of a message that is not whole yet.
+        handover.put(&out, if (self.client) |*cl| cl.decoder.buf[cl.decoder.start..cl.decoder.end] else "");
+        handover.putNumber(&out, self.rows);
+        handover.putNumber(&out, self.cols);
+        handover.putNumber(&out, self.becoming_for);
+        handover.putNumber(&out, if (self.terms.len > 0) @intCast(self.terms[self.active].pty.id) else 0);
+        handover.putNumber(&out, @intCast(self.workspaces.len));
+        for (self.workspaces) |ws| {
+            handover.put(&out, ws.name.slice());
+            handover.put(&out, ws.folder.slice());
+            handover.putNumber(&out, if (ws.last) |term| @intCast(term.pty.id) else 0);
+        }
+        handover.putNumber(&out, @intCast(self.terms.len));
+        for (self.terms) |term| {
+            handover.putNumber(&out, @intCast(term.pty.id));
+            handover.putNumber(&out, term.pty.pid);
+            handover.putNumber(&out, term.pty.master);
+            handover.putNumber(&out, @intCast(std.mem.indexOfScalar(*Workspace, self.workspaces, term.workspace).?));
+            handover.put(&out, term.name[0..term.name_len]);
+            handover.put(&out, term.session[0..term.session_len]);
+            handover.put(&out, @tagName(term.status));
+            handover.putNumber(&out, @intFromBool(term.guessed));
+            handover.putNumber(&out, term.screen.rows);
+            handover.putNumber(&out, term.screen.cols);
+            var drawn: render.Out = .{ .alloc = alloc };
+            defer drawn.deinit();
+            carry.write(&drawn, &term.screen);
+            if (drawn.failed) out.failed = true;
+            handover.put(&out, drawn.slice());
+        }
+        if (out.failed) return "the host is out of memory";
+        if (!sys.writeFile(&file, out.slice())) return "the host could not write its state down";
+
+        // The trial: the new program reads the file and says whether it could.
+        const trial = [_:null]?[*:0]const u8{ to.z(), "serve", "check", file.z() };
+        const pid = c.fork();
+        if (pid == 0) {
+            _ = sys.execvp(to.z(), &trial);
+            c._exit(127);
+        }
+        var status: c_int = 1;
+        if (pid < 0) return self.notHanded(&file, "the host could not start the new program");
+        while (c.waitpid(pid, &status, 0) < 0 and c.errno(-1) == .INTR) {}
+        if (status != 0) return self.notHanded(&file, "the new program could not read what this host wrote: nothing was changed");
+
+        for (self.callers) |caller| _ = c.close(caller.fd); // it would not know them
+        sys.keepOnExec(listener);
+        if (self.client) |cl| sys.keepOnExec(cl.fd);
+        if (self.becoming_for >= 0) sys.keepOnExec(self.becoming_for);
+        for (self.terms) |term| sys.keepOnExec(term.pty.master);
+        const real = [_:null]?[*:0]const u8{ to.z(), "serve", "resume" };
+        _ = sys.execvp(to.z(), &real);
+
+        // Still here: it did not start. Nothing has been lost; put things back.
+        sys.closeOnExec(listener);
+        if (self.client) |cl| sys.closeOnExec(cl.fd);
+        if (self.becoming_for >= 0) sys.closeOnExec(self.becoming_for);
+        for (self.terms) |term| sys.closeOnExec(term.pty.master);
+        while (self.callers.len > 0) self.forget(0);
+        return self.notHanded(&file, "the new program could not be run");
+    }
+
+    fn notHanded(_: *Host, file: *const sys.Path, why: []const u8) []const u8 {
+        _ = c.unlink(file.z());
+        return why;
+    }
+
+    /// Fills this host, which must be empty, from what the host before it wrote. Returns the
+    /// listening socket. The descriptors named in the file are open in this process already.
+    fn takeOver(self: *Host, bytes: []const u8) error{BadResume}!c_int {
+        var r: handover.Reader = .{ .bytes = bytes };
+        const bad = error.BadResume;
+        if (!std.mem.eql(u8, r.next() orelse return bad, handover.format)) return bad;
+        const listener = r.number(c_int) orelse return bad;
+        const client_fd = r.number(c_int) orelse return bad;
+        const unread = r.next() orelse return bad;
+        self.rows = r.number(u16) orelse return bad;
+        self.cols = r.number(u16) orelse return bad;
+        self.becoming_for = r.number(c_int) orelse return bad;
+        const active = r.number(u64) orelse return bad;
+
+        const lasts = alloc.alloc(u64, r.number(usize) orelse return bad) catch return bad;
+        defer alloc.free(lasts);
+        for (lasts) |*last| {
+            const name = r.next() orelse return bad;
+            const folder = r.next() orelse return bad;
+            _ = self.addWorkspace(name, folder) orelse return bad;
+            last.* = r.number(u64) orelse return bad;
+        }
+        const count = r.number(usize) orelse return bad;
+        self.terms = alloc.alloc(*Term, count) catch return bad;
+        self.terms.len = 0;
+        for (0..count) |_| {
+            const id = r.number(u64) orelse return bad;
+            const pid = r.number(c.pid_t) orelse return bad;
+            const master = r.number(c_int) orelse return bad;
+            const at = r.number(usize) orelse return bad;
+            const name = r.next() orelse return bad;
+            const session = r.next() orelse return bad;
+            const status = Status.named(r.next() orelse return bad) orelse .unknown;
+            const guessed = (r.number(u8) orelse return bad) != 0;
+            const rows = r.number(u16) orelse return bad;
+            const cols = r.number(u16) orelse return bad;
+            const drawn = r.next() orelse return bad;
+            if (at >= self.workspaces.len or rows == 0 or cols == 0) return bad;
+            const term = alloc.create(Term) catch return bad;
+            term.* = .{
+                .pty = .{ .id = id, .master = master, .pid = pid },
+                .screen = Screen.init(alloc, rows, cols) catch return bad,
+                .workspace = self.workspaces[at],
+                .status = status,
+                .guessed = guessed,
+            };
+            term.name_len = @min(name.len, term.name.len);
+            @memcpy(term.name[0..term.name_len], name[0..term.name_len]);
+            term.session_len = @min(session.len, term.session.len);
+            @memcpy(term.session[0..term.session_len], session[0..term.session_len]);
+            // The screen comes back the way it was first made: by reading what was printed.
+            term.parser.feed(&term.screen, drawn);
+            term.parser = .{};
+            self.terms.len += 1;
+            self.terms[self.terms.len - 1] = term;
+            if (id == active) self.active = self.terms.len - 1;
+            if (id == lasts[at]) term.workspace.last = term;
+        }
+        if (client_fd >= 0) {
+            self.client = .{ .fd = client_fd };
+            // Nothing is known of what its window shows, so the next render draws it all.
+            self.client.?.shown.resize(self.rows, self.cols) catch return bad;
+            _ = self.client.?.decoder.feed(unread);
+        }
+        self.dirty = true;
+        return listener;
     }
 
     /// Opens a terminal running the words of `run`, or the shell when there are none.
@@ -1006,7 +1195,16 @@ test "a name that is safe to show and to type" {
 }
 
 /// Runs the host until its last terminal closes. Returns that terminal's program's exit code.
-pub fn serve() ServeError!u8 {
+/// `serve check FILE`: whether this program can read what another host wrote for it. It
+/// touches nothing: the descriptors the file names are not open here.
+pub fn check(file: [*:0]const u8) u8 {
+    const bytes = sys.readFile(alloc, file) orelse return 1;
+    var host: Host = .{ .state = sys.stateDir() catch return 1 };
+    _ = host.takeOver(bytes) catch return 1;
+    return 0;
+}
+
+pub fn serve(taking_over: bool) ServeError!u8 {
     const path = try sys.socketPath();
     var host: Host = .{ .state = try sys.stateDir() };
     sys.makeDirs(host.state.slice());
@@ -1019,7 +1217,24 @@ pub fn serve() ServeError!u8 {
     ignore.handler = .{ .handler = c.SIG.IGN };
     _ = c.sigaction(.PIPE, &ignore, null);
 
-    const listener = try listenOn(&path);
+    var listener: c_int = undefined;
+    if (taking_over) {
+        // This process was the host before, and became this program. What that host knew is
+        // in a file; what it had open is still open.
+        const file = try host.resumePath();
+        const bytes = sys.readFile(alloc, file.z()) orelse return error.BadResume;
+        defer alloc.free(bytes);
+        _ = c.unlink(file.z());
+        listener = try host.takeOver(bytes);
+        sys.closeOnExec(listener);
+        if (host.client) |cl| sys.closeOnExec(cl.fd);
+        for (host.terms) |term| sys.closeOnExec(term.pty.master);
+        if (host.becoming_for >= 0) {
+            _ = sendTo(host.becoming_for, .answer, "{\"upgraded\": true, \"version\": \"" ++ proto.version ++ "\"}");
+            _ = c.close(host.becoming_for);
+            host.becoming_for = -1;
+        }
+    } else listener = try listenOn(&path);
     defer {
         _ = c.close(listener);
         _ = c.unlink(path.z());
@@ -1030,7 +1245,7 @@ pub fn serve() ServeError!u8 {
     defer alloc.free(fds);
     // A host started by a call has nothing in it until the call is handled. It ends when its
     // last terminal closes, so it must not end before it has had one.
-    var had_terminal = false;
+    var had_terminal = taking_over;
     while (host.done == null) {
         // Two fixed slots, then one for each caller, then one for each terminal. A slot of -1
         // has nothing to watch, and poll skips a negative descriptor.
@@ -1085,6 +1300,15 @@ pub fn serve() ServeError!u8 {
         }
 
         if (host.terms.len > 0) had_terminal = true;
+        if (host.becoming) |to| {
+            const why = host.handOver(listener, &to); // comes back only when it could not
+            if (host.becoming_for >= 0) {
+                _ = sendTo(host.becoming_for, .refused, why);
+                _ = c.close(host.becoming_for);
+            }
+            host.becoming = null;
+            host.becoming_for = -1;
+        }
         if (host.dirty) host.draw();
     }
     return host.done orelse 0;

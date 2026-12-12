@@ -52,7 +52,7 @@ fn startHost(state: []const u8) void {
     _ = c.dup2(null_fd, 0);
     _ = c.dup2(if (log_fd >= 0) log_fd else null_fd, 1);
     _ = c.dup2(if (log_fd >= 0) log_fd else null_fd, 2);
-    const code = loop.serve() catch |err| {
+    const code = loop.serve(false) catch |err| {
         std.debug.print("boxstep-host: could not serve: {s}\n", .{@errorName(err)});
         c._exit(1);
     };

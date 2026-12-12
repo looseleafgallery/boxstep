@@ -21,8 +21,10 @@ pub const render = @import("render.zig");
 pub const loop = @import("loop.zig");
 pub const client = @import("client.zig");
 pub const ctl = @import("ctl.zig");
+pub const carry = @import("carry.zig");
+pub const handover = @import("handover.zig");
 
-pub const version = "0.1.0";
+pub const version = proto.version;
 
 const usage =
     \\usage: boxstep-host attach | serve | ctl WORDS... | screen ROWS COLS | version
@@ -46,6 +48,8 @@ const usage =
     \\             ctl close ID                           hang up on a terminal's program
     \\             ctl read ID [LINES]                    the last lines it showed, 200 unless said
     \\             ctl send ID TEXT                       type TEXT into it
+    \\             ctl upgrade                            the running host becomes this
+    \\                                                    boxstep-host, keeping its terminals
     \\             ctl agent ID [SESSION]                 note the agent session in a terminal
     \\             ctl status ID SESSION STATUS           note what that agent is doing: working,
     \\                                                    blocked, idle or unknown
@@ -67,11 +71,16 @@ pub fn main(init: std.process.Init) u8 {
         });
     }
     if (std.mem.eql(u8, command, "serve")) {
-        return loop.serve() catch |err| fail(switch (err) {
+        // `serve resume` is how a host being replaced starts the one that replaces it, and
+        // `serve check FILE` is that host asking first whether this one can read what it wrote.
+        if (args.len == 4 and std.mem.eql(u8, args[2], "check")) return loop.check(args[3]);
+        const taking_over = args.len == 3 and std.mem.eql(u8, args[2], "resume");
+        return loop.serve(taking_over) catch |err| fail(switch (err) {
             error.AlreadyRunning => "a host is already running on this socket",
             error.SocketFailed => "could not make the host's socket",
             error.NoHome => "neither HOME nor XDG_STATE_HOME is set",
             error.TooLong => "the path to the host's socket is too long",
+            error.BadResume => "could not take over from the host before: what it left could not be read",
         });
     }
     if (std.mem.eql(u8, command, "ctl") and args.len > 2) {
@@ -128,6 +137,8 @@ test {
     _ = vt;
     _ = width;
     _ = screen;
+    _ = carry;
+    _ = handover;
     _ = render;
     _ = loop;
     _ = client;

@@ -28,8 +28,17 @@ pub fn run(words: []const []const u8) CtlError!u8 {
 
     var payload: [proto.max_payload]u8 = undefined;
     var len: usize = 0;
+    // `upgrade` means "become the program that is asking". The host is told where that is.
+    var self_buf: [sys.max_path]u8 = undefined;
+    var all: [65][]const u8 = undefined;
+    var list = words;
+    if (words.len == 1 and std.mem.eql(u8, words[0], "upgrade")) {
+        all[0] = words[0];
+        all[1] = sys.selfExe(&self_buf) orelse return fail("boxstep-host: could not find its own program's path\n");
+        list = all[0..2];
+    }
     var folder: [sys.max_path]u8 = undefined;
-    for (words, 0..) |given, i| {
+    for (list, 0..) |given, i| {
         var word = given;
         // A workspace's folder may be given as you would type it. The host wants the full path,
         // since its own folder is not yours.
