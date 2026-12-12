@@ -1057,6 +1057,32 @@ class HostTest(unittest.TestCase):
         w.type(LEADER + b"t")
         w.until("under-9")
 
+    def test_a_threads_view_killed_from_outside_leaves_no_view_and_the_terminal_in_view_again(self):
+        self.store()
+        w = self.window()
+        w.until("ready$")
+        w.type(b"echo stay-$((8 + 9))\n")
+        w.until("stay-17")
+        w.type(LEADER + b"t")
+        w.until("Ship the first thing?")
+        pid = [t for ws in self.ctl("list")["workspaces"] for t in ws["terminals"] if t["id"] == self.threads_view()][0]["pid"]
+        os.killpg(pid, signal.SIGKILL)
+        rows = self.until_gone(w, "Ship the first thing?")
+        self.assertIn("stay-17", "\n".join(rows))
+        self.assertIsNone(self.threads_view())
+        self.assertEqual(self.ids(), [1])
+        w.type(LEADER + b"t")  # and the key still works afterwards
+        w.until("Ship the first thing?")
+
+    def test_the_count_is_still_there_after_detaching_and_attaching_again(self):
+        self.store()
+        w = self.window()
+        w.until(" 3 waiting")
+        self.detach(w)
+        self.propose("s1", {"question": "Asked while nobody looked?"})
+        again = self.window()
+        again.until(" 4 waiting", wait=5)
+
     # ---- looking back
 
     def test_lines_that_scrolled_away_can_be_looked_back_at(self):
