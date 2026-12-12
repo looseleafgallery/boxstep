@@ -60,6 +60,15 @@ def adapters():
     return found
 
 
+def surface_that(mods, can):
+    """The surface to ask for `can`: the one the caller is shown in when it can, else the first
+    that can and may be asked from here."""
+    _, mine = first(mods, "placement", os.environ)
+    if mine and hasattr(mine, can):
+        return mine
+    return next((m for m in mods if hasattr(m, can) and getattr(m, "usable", lambda env: True)(os.environ)), None)
+
+
 def first(mods, name, *args):
     """The first answer any adapter gives to `name`, with the adapter that gave it."""
     for mod in mods:
@@ -739,7 +748,7 @@ def start_agent(mods, role, folder):
     It is named for its role, and for the folder too when that isn't home. Returns None, or why
     it couldn't. The session enters the index by its own hooks, like any other."""
     harness = next((m for m in mods if hasattr(m, "launch") and role in (getattr(m, "roles", lambda env: [])(os.environ) or [])), None)
-    surface = next((m for m in mods if hasattr(m, "start_agent")), None)
+    surface = surface_that(mods, "start_agent")
     if not harness:
         return "no harness here has a role called %s" % role
     if not surface:
@@ -783,7 +792,7 @@ def cmd_ui(kind, paint_once, quick=False, here=False):
         return mod.focus(os.environ, row["pane"])
 
     def new():
-        mod = next((m for m in mods if hasattr(m, "open_terminal")), None)
+        mod = surface_that(mods, "open_terminal")
         return mod.open_terminal(os.environ)[1] if mod else "nothing here can open a terminal"
 
     def close(row):
@@ -815,8 +824,7 @@ def cmd_ui(kind, paint_once, quick=False, here=False):
 
     def beside(agent):
         """A new terminal linked to an agent, then shown: None, or why it couldn't."""
-        mod = surface(agent, "open_terminal_beside") if agent.get("pane") else next(
-            (m for m in mods if hasattr(m, "open_terminal_beside")), None)
+        mod = surface(agent, "open_terminal_beside") if agent.get("pane") else surface_that(mods, "open_terminal_beside")
         if not mod:
             return "nothing here can open a terminal"
         made, why = mod.open_terminal_beside(os.environ, agent.get("pane"))

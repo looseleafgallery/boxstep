@@ -33,7 +33,11 @@ More are made with `ctl`, which is also how the rest of boxstep talks to the hos
     boxstep-host ctl workspace site ~/code/site        # go to "site", making it if there is none
     boxstep-host ctl workspace site ~/code/site -- vim # the same, with vim as its first terminal
     boxstep-host ctl open site -- htop                 # one more terminal in it
+    boxstep-host ctl open site hidden -- htop          # the same, without bringing it into view
     boxstep-host ctl view 4                            # bring terminal 4 into view
+    boxstep-host ctl read 4 50                         # the last 50 lines terminal 4 showed
+    boxstep-host ctl send 4 'ls -la'                   # type into terminal 4 (no enter is added)
+    boxstep-host ctl close 4                           # hang up on what runs in terminal 4
     boxstep-host ctl agent 4 SESSION                   # note the agent session terminal 4 holds
     boxstep-host ctl status 4 SESSION working          # note what that agent is doing
 

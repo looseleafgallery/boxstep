@@ -6,8 +6,10 @@ surface is still in use beside the host, a command run there is about that surfa
 """
 import json
 import os
+import re
 import shutil
 import subprocess
+import time
 
 NAME = "boxstep"
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -35,16 +37,31 @@ def _binary(env):
     return None
 
 
-def _call(env, *words):
-    """One call to the host. Its answer, or None when there is no host or it refused."""
+def _ask(env, *words):
+    """One call to the host: (its answer, None), or (None, why there is none)."""
+    if not env.get("BOXSTEP_TERMINAL"):
+        return None, "this is not one of boxstep's own terminals"
     binary = _binary(env)
     if not binary:
-        return None
+        return None, "boxstep-host can't be found"
     try:
         out = subprocess.run([binary, "ctl", *words], capture_output=True, text=True, timeout=5, env=env)
-        return json.loads(out.stdout) if out.returncode == 0 else None
-    except (OSError, ValueError, subprocess.SubprocessError):
-        return None
+        if out.returncode:
+            said = out.stderr.strip()
+            return None, (said[len("boxstep-host: "):] if said.startswith("boxstep-host: ") else said)[:120] or "exit %d" % out.returncode
+        return json.loads(out.stdout), None
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        return None, str(exc)
+
+
+def _call(env, *words):
+    """One call to the host. Its answer, or None when there is no host or it refused."""
+    return _ask(env, *words)[0]
+
+
+def usable(env):
+    """Whether this surface can be asked to open things: only from inside the host."""
+    return bool(env.get("BOXSTEP_TERMINAL"))
 
 
 def _terminals(env):
@@ -129,3 +146,105 @@ def activity(env, pane, session_id, status):
     """Tells the host what the agent session in a terminal is doing: working, blocked or idle.
     The host refuses it for a terminal that holds another session."""
     _call(env, "status", str(pane), session_id, status)
+
+
+def terminal_ids(env):
+    """The host's id for every terminal it has, whatever runs in it, or None when it can't be
+    asked. An id is never given twice."""
+    return pane_ids(env)
+
+
+def focus(env, pane):
+    """Brings a terminal into view. Returns None, or why it couldn't."""
+    _, why = _ask(env, "view", str(pane))
+    return "boxstep's host could not go to %s: %s" % (pane, why) if why else None
+
+
+def close(env, pane):
+    """Closes a terminal by hanging up on what runs in it. Returns None, or why it couldn't. A
+    program may ignore a hang-up, so this waits to see the terminal go."""
+    _, why = _ask(env, "close", str(pane))
+    if why:
+        return "boxstep's host could not close %s: %s" % (pane, why)
+    end = time.time() + 2
+    while time.time() < end:
+        ids = pane_ids(env)
+        if ids is None or str(pane) not in ids:
+            return None
+        time.sleep(0.05)
+    return "%s was told to end and is still running" % pane
+
+
+def deliver(env, pane, text):
+    """Submits text to the agent in a terminal, as if typed there. Returns None, or why it
+    couldn't. The line and the enter that submits it are sent apart: an agent's interface can
+    take a line that arrives with its enter for a paste."""
+    for _, t in _terminals(env) or []:
+        if str(t["id"]) == str(pane) and t.get("status") == "blocked" and not t.get("guessed"):
+            return "the agent in %s is waiting on a prompt of its own: answer that first" % pane
+    for part in (text, "\r"):
+        _, why = _ask(env, "send", str(pane), part)
+        if why:
+            return "boxstep's host could not reach %s: %s" % (pane, why)
+        time.sleep(0.05)
+    return None
+
+
+def read(env, pane, lines=200):
+    """The last `lines` lines a terminal showed, as (text, None), or (None, why it couldn't be read)."""
+    found, why = _ask(env, "read", str(pane), str(int(lines)))
+    if why or not isinstance((found or {}).get("text"), str):
+        return None, "boxstep's host could not read %s: %s" % (pane, why or "it gave no text")
+    return found["text"], None
+
+
+def open_terminal(env):
+    """A new terminal in the caller's workspace, shown. Returns (its pane, None), or (None, why
+    it couldn't)."""
+    found, why = _ask(env, "open", env.get("BOXSTEP_WORKSPACE") or "")
+    if why:
+        return None, "boxstep's host could not open a terminal: %s" % why
+    return str(found["terminal"]), None
+
+
+def open_terminal_beside(env, pane=None):
+    """A new terminal for work beside the agent in `pane`: one more in that terminal's workspace,
+    so in its folder. With no pane, in the caller's workspace. Returns ({"pane", "id"}, None), or
+    (None, why it couldn't).
+
+    INVARIANT: it is not shown; the caller goes to it once it has recorded what it is for."""
+    name = env.get("BOXSTEP_WORKSPACE") or ""
+    for ws, t in _terminals(env) or []:
+        if pane and str(t["id"]) == str(pane):
+            name = ws["name"]
+    found, why = _ask(env, "open", name, "hidden")
+    if why:
+        return None, "boxstep's host could not open a terminal: %s" % why
+    return {"pane": str(found["terminal"]), "id": str(found["terminal"])}, None
+
+
+def start_agent(env, executable, args, cwd, name):
+    """A new agent, shown once it has started: `executable` with `args`, in the workspace `name`.
+    The workspace is made in `cwd` when the host has none of that name; when it has one in that
+    folder the agent joins it. Returns (its pane, None), or (None, why it couldn't).
+
+    INVARIANT: nothing is shown until the agent has started, so a start that fails leaves the
+    caller's view on screen to say why."""
+    name = re.sub(r"[^A-Za-z0-9._-]", "-", name).lstrip(".")[:64] or "agent"
+    folder = os.path.realpath(cwd)
+    found, why = _ask(env, "list")
+    if why:
+        return None, "boxstep's host could not start %s: %s" % (name, why)
+    there = next((ws for ws in found.get("workspaces") or [] if ws.get("name") == name), None)
+    if there and there.get("folder") != folder:
+        return None, "the workspace %s is in %s: start it from there, or close that workspace first" % (name, there.get("folder"))
+    asked = ["open", name, "hidden"] if there else ["workspace", name, folder, "hidden"]
+    made, why = _ask(env, *asked, "--", executable, *args)
+    if why:
+        return None, "boxstep's host could not start %s: %s" % (name, why)
+    pane = str(made["terminal"])
+    time.sleep(0.4)  # a program that can't be run is gone by now, and its terminal with it
+    if pane not in (pane_ids(env) or []):
+        return None, "%s did not start: %s ended at once" % (name, executable)
+    unseen = focus(env, pane)
+    return pane, "%s started, but %s" % (name, unseen) if unseen else None

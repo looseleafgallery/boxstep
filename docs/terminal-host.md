@@ -92,7 +92,7 @@ Each is its own pull request. herdr stays usable until stage 6.
 | 2. The screen in memory | Parser and screen model: the host knows what a terminal shows, attached or not |
 | 3. Several terminals | The host draws the client's whole screen, sending only what changed. Switching, a leader key, a first status line, looking back through the scrollback |
 | 4. Workspaces | The workspace in the store and in the host; agents started in a workspace; `boxstep-host ctl`, the way the Python core asks the host things. Then, as its own pull request, an agent's activity from hooks, with the host's guess at an interruption |
-| 5. Parity | Everything the herdr adapter does today, done by the host |
+| 5. Parity | Everything the herdr adapter does today, done by the host: go to a terminal, close it, read it, send an agent a line, open a terminal, start an agent |
 | 6. Cut over | The herdr adapter and its plugins go |
 | 7. Upgrade in place | The host replaces itself without losing terminals |
 

@@ -1,6 +1,6 @@
 # Inbox handoff
 
-Updated 2026-12-12T14:19Z.
+Updated 2026-12-12T14:59Z.
 
 ## State
 
@@ -11,9 +11,10 @@ Updated 2026-12-12T14:19Z.
   session and its instance at it (`_joined` in `core/index.py`). Rows of `agents --json` carry
   `workspace`. `agent_here` now takes the first adapter that answers `here`, not the first
   that has it, since two surfaces can be installed at once. The other places that pick a
-  surface by what it can do (`open_terminal`, `open_terminal_beside`, `start_agent`) still
-  take the first that has the function; that is herdr today, and has to become "the surface
-  the caller is in" when the host adapter gains them.
+  surface by what it can do (`open_terminal`, `open_terminal_beside`, `start_agent`) ask
+  `surface_that` (2026-12-12T14:59Z): the surface the caller is shown in when it can do it, else the first
+  that can and says it may be asked from here (`usable(env)`, which only `adapters/boxstep`
+  has: false outside the host).
 - A move to the background is placed by the earlier session's record (2026-12-11T21:22Z). Seen
   once, live: Claude Code moved a session to the background and started the new one in a
   `claude bg-spare` process with source `fork`. Its transcript had no `derived-from` record, so

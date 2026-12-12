@@ -57,7 +57,7 @@ One linked to an agent carries that agent's handle; `L` links one, `u` makes it 
 | `adapters/herdr/pick/` | herdr plugin `boxstep.pick`, the agent picker, which shows each agent's open count |
 | `core/ui.py` | `boxstep ui`, the full-screen view: agents, terminals (with a key for a new one), each with a jump to its pane, and the threads that wait on the operator |
 | `adapters/herdr/ui/` | herdr plugin `boxstep.ui`, which opens `boxstep ui` |
-| `adapters/boxstep/adapter.py` | boxstep's own terminal host as a surface, for a session started in one of its terminals: where it is shown and which workspace it is in |
+| `adapters/boxstep/adapter.py` | boxstep's own terminal host as a surface, for whatever runs in one of its terminals: where a session is shown, its workspace and status, and going to, reading, closing and opening terminals and starting agents |
 | `adapters/herdr/adapter.py` | herdr as a surface: where a session is shown, and each agent pane's status |
 | `adapters/claude-code/adapter.py` | Claude Code as a harness: its hook input as session events |
 | `adapters/herdr/agent-focus.sh` | jumps to the pane running a named session |

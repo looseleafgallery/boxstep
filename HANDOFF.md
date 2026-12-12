@@ -1,6 +1,6 @@
 # boxstep handoff
 
-Updated 2026-12-12T14:33Z.
+Updated 2026-12-12T14:59Z.
 
 ## State
 
@@ -41,8 +41,14 @@ Updated 2026-12-12T14:33Z.
   line and in `agents --json` (`observed`). No hook fires at an interruption, so the host
   guesses from esc and from a key to a blocked agent, and marks the guess with `?`. The hook
   now has to be registered for PreToolUse, PostToolUse, Notification and Stop too:
-  `adapters/claude-code/HANDOFF.md`. Next is stage 5, the rest of what the herdr adapter
-  does. Detail: `host/HANDOFF.md`.
+  `adapters/claude-code/HANDOFF.md`. Detail: `host/HANDOFF.md`.
+- **Stage 5, parity** (2026-12-12T14:59Z): the host adapter does everything the herdr adapter does for the
+  core (go to, close, read, deliver, open a terminal, open one beside an agent, start an
+  agent), through new `ctl` calls (`close`, `read`, `send`, `hidden`). The core asks the
+  surface the caller is in (`surface_that` in `core/boxstep.py`), so `boxstep ui` inside the
+  host uses the host and everywhere else uses herdr. Next is the cut-over, stage 6, which
+  removes herdr; it should follow real use of the host, which nothing here has had.
+  Detail: `host/HANDOFF.md`.
 - **A session moved to the background joins its instance** (2026-12-11T21:22Z): one whose own
   record names nothing is placed by the earlier session's `continued-in`, instead of staying a
   pending row for good. Detail: `core/HANDOFF.md`.
