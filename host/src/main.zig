@@ -27,8 +27,9 @@ const usage =
     \\
     \\  attach   look through this terminal at the host, starting one if none is running.
     \\           ctrl-b is the leader key: ctrl-b d detaches and leaves everything running,
-    \\           ctrl-b c opens a terminal, ctrl-b n and p go to the next and the last one,
-    \\           ctrl-b 1 to 9 go to one by number, ctrl-b ctrl-b types a ctrl-b.
+    \\           ctrl-b c opens a terminal, ctrl-b n and p go to the next and the one before,
+    \\           ctrl-b 1 to 9 go to one by number, ctrl-b [ looks back through what has
+    \\           scrolled away (q leaves), ctrl-b ctrl-b types a ctrl-b.
     \\  serve    run the host in the foreground
     \\  screen   read a program's output on stdin and print the screen it leaves, a row to a
     \\           line, then the cursor's row and column. For seeing what the host makes of
