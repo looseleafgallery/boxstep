@@ -888,9 +888,7 @@ class HostTest(unittest.TestCase):
         w = self.window()
         w.until(" 3 waiting")
         n = self.propose("s1", {"question": "One more thing?"})
-        start = time.time()
         w.until(" 4 waiting", wait=5)
-        self.assertLess(time.time() - start, 5)
         self.boxstep("drop", n, stdin="", session="s1")
         w.until(" 3 waiting", wait=5)
 
@@ -992,14 +990,98 @@ class HostTest(unittest.TestCase):
         w.until("ready$")
         w.type(LEADER + b"t")
         w.until("Ship the first thing?")
-        w.type(LEADER + LEADER)  # a ctrl-b reaches the view, and is no command to the host
-        w.type(b"jk")
-        w.type(b"j\r")  # the second row, opened
+        # The rows, as the view ranks them: dev#1 (it holds up dev#4), then dev#2, then ops#1.
+        # j j k lands on the second row only when both keys arrive: without j it would be the
+        # first, without k the third.
+        w.type(b"jjk\r")
         rows = w.until("a answers it from here")
+        self.assertTrue(rows[0].startswith(":threads  dev#2"), rows[0])
         shown = "\n".join(rows)
+        self.assertIn("Ship the second thing?", shown)
+        self.assertNotIn("Ship the first thing?", shown)
+        self.assertNotIn("Scale the ops thing?", shown)
+        # ctrl-b ctrl-b leaves no leader waiting: the q after it reaches the view and quits it.
+        # Were the second ctrl-b taken as the leader, q would be a host command, and do nothing.
+        w.type(LEADER + LEADER + b"q")
+        self.until_gone(w, "a answers it from here")
+        self.assertIsNone(self.threads_view())
+
+    def test_ctrl_b_twice_types_a_ctrl_b_into_the_threads_views_terminal(self):
+        # The view ignores a ctrl-b, so a stand-in for it shows what its terminal receives.
+        stand_in = os.path.join(self.tmp, "stand-in")
+        os.mkdir(stand_in)
+        with open(os.path.join(stand_in, "boxstep"), "w") as f:
+            f.write('#!/bin/sh\nif [ "$1" = ui ]; then exec cat -v; fi\nexec %s "$@"\n' % CORE)
+        os.chmod(os.path.join(stand_in, "boxstep"), 0o755)
+        self.env["PATH"] = stand_in + ":/usr/bin:/bin"
+        w = self.window()
+        w.until("ready$")
+        w.type(LEADER + b"t")
+        end = time.time() + 5
+        while self.threads_view() is None and time.time() < end:
+            time.sleep(0.05)
         self.assertEqual(self.threads_view(), self.ctl("list")["view"])
-        self.assertEqual(("Ship the first thing?" in shown) + ("Ship the second thing?" in shown) +
-                         ("Scale the ops thing?" in shown), 1, shown)
+        w.type(LEADER + LEADER + b"arrived\r")
+        w.until("^Barrived")
+        self.assertEqual(self.threads_view(), self.ctl("list")["view"])  # and the host did nothing with it
+
+    def test_looking_back_is_not_started_over_the_threads_view(self):
+        self.store()
+        w = self.window()
+        w.until("ready$")
+        w.type(b"echo under-$((2 + 9))\n")
+        w.until("under-11")
+        w.type(LEADER + b"t")
+        w.until("Ship the first thing?")
+        w.type(LEADER + b"[")
+        time.sleep(0.3)
+        self.assertNotIn("looking back", w.screen()[-1])
+        w.type(b"q")  # reaches the view, which quits
+        rows = w.until("under-11")
+        self.assertTrue(rows[-1].startswith(" work  1 sh "), rows[-1])
+
+    def host_log(self):
+        try:
+            with open(os.path.join(self.tmp, "boxstep", "host.log")) as f:
+                return f.read()
+        except FileNotFoundError:
+            return ""
+
+    def test_a_count_that_cannot_be_read_from_an_index_of_another_version_is_shown_and_logged(self):
+        self.store()
+        w = self.window()
+        w.until(" 3 waiting")
+        path = os.path.join(self.tmp, "boxstep", "index.json")
+        with open(path) as f:
+            doc = json.load(f)
+        doc["version"] = 99
+        with open(path, "w") as f:
+            json.dump(doc, f)
+        rows = w.until(" ? waiting", wait=5)
+        self.assertNotIn("3 waiting", rows[-1])
+        end = time.time() + 5
+        while "is not a version" not in self.host_log() and time.time() < end:
+            time.sleep(0.05)
+        log = self.host_log()
+        self.assertIn("boxstep waiting exited 1: ValueError: index.json is not a version 1 index", log)
+        time.sleep(2.5)  # asked again, failing the same way: said once
+        self.assertEqual(self.host_log().count("boxstep waiting"), 1, self.host_log())
+
+    def test_a_count_that_cannot_be_read_from_a_broken_log_line_is_shown_and_logged(self):
+        self.store()
+        w = self.window()
+        w.until(" 3 waiting")
+        path = os.path.join(self.tmp, "boxstep", "threads", "dev", "events.jsonl")
+        with open(path) as f:
+            lines = f.readlines()
+        lines[1] = "{not json\n"  # a line in the middle, which is an error and not skipped
+        with open(path, "w") as f:
+            f.writelines(lines)
+        w.until(" ? waiting", wait=5)
+        end = time.time() + 5
+        while "boxstep waiting" not in self.host_log() and time.time() < end:
+            time.sleep(0.05)
+        self.assertIn("boxstep waiting exited 1: ", self.host_log())
 
     def test_when_the_threads_view_cannot_start_the_operator_is_told_and_stays_put(self):
         self.env["PATH"] = "/usr/bin:/bin"  # no boxstep there
@@ -1032,7 +1114,7 @@ class HostTest(unittest.TestCase):
         rows = w.until("ended with an error")
         self.assertIn("stay-14", "\n".join(rows[:-1]))
         self.assertEqual(self.ctl("list")["view"], 1)
-        self.assertNotIn("waiting", rows[-1])  # a boxstep that fails counts nothing
+        w.until(" ? waiting")  # a boxstep that fails gives no count, and does not look like none
 
     def test_the_count_and_the_threads_view_survive_an_upgrade(self):
         self.store()

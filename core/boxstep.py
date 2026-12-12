@@ -1088,8 +1088,8 @@ def cmd_threads():
 
 
 def cmd_waiting():
-    """The `waiting` group of the threads view, over every instance: what the host's status line
-    counts. It reads and never writes, since the host asks every few seconds."""
+    """The `waiting` group of the threads view, over every instance. A query: it reads the store
+    and never writes, so it is safe to ask as often as anyone likes."""
     idx = index.read()
     print(sum(waiting(handle)[0] for handle in idx["instances"]))
     return 0

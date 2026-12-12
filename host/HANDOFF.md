@@ -1,6 +1,6 @@
 # Terminal host handoff
 
-Updated 2026-12-12T17:05Z.
+Updated 2026-12-12T17:22Z.
 
 ## State
 
@@ -99,6 +99,11 @@ Stages 1 to 5 and 7 of [`docs/terminal-host.md`](../docs/terminal-host.md).
   store file. The count, the view and the terminal it opened over are written at the end of
   `host.resume`, so they survive an upgrade, and a host of 0.2.0 can still be taken over
   from. `boxstep-host version` is now 0.3.0.
+  Round 2 (2026-12-12T17:22Z): a count that can't be read (`boxstep waiting` exits non-zero, can't be
+  run, prints something else, or takes over 10 s) shows `? waiting`, never the same as
+  nothing waiting, and its reason goes to stderr, which is `host.log`, once for each new
+  reason (`count_failed`, `count_why`; `-2` in `host.resume`). ctrl-b `[` does nothing over
+  the threads view, so its `q` always reaches the view.
 
 How it works, the order to read it in, and how to add to it: [`README.md`](README.md).
 
@@ -213,7 +218,7 @@ presentation phase is where they get looked at properly.
   each on an empty store; not measured on a large one). It is a stand-in until the store
   says when a thread changes.
 - The count and the view need `boxstep` on the PATH the host started with. A host started
-  from a shell without it shows no count, and ctrl-b `t` says so.
+  from a shell without it shows `? waiting`, and ctrl-b `t` says so.
 - A threads view quit by ctrl-c exits with an error, and the status line says the view
   ended with one.
 

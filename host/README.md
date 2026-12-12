@@ -31,7 +31,7 @@ that shell, ctrl-c included, as in any terminal. Then:
    terminal: the status line says what it is doing after its name. ctrl-b `c`, then
    `boxstep ui`, lists it.
 5. When a thread waits on you, the status line says `1 waiting`. ctrl-b `t` shows the threads
-   view; `q` brings you back.
+   view; `q` brings you back. `? waiting` means the count could not be read: `host.log` says why.
 6. `exit` in the last terminal ends the host.
 
 If the screen stays empty above the status line, the host is not hearing from the shell:
@@ -48,7 +48,7 @@ In `attach`, ctrl-b is the leader key: the key after it is a command to the host
 | ctrl-b `1` to `9` | the terminal with that number on the status line |
 | ctrl-b `w`, ctrl-b `W` | the next workspace, the one before: each comes back at the terminal you left it on |
 | ctrl-b `[` | look back through what has scrolled away: `k` `j` or the arrows a line, `u` `d` or page up and down half a window, `g` the oldest line, `G` the newest, `q` or escape to leave |
-| ctrl-b `t` | the threads view (`boxstep ui --kind threads`) over the whole window; its `q`, or ctrl-b `t` again, closes it and brings back the terminal you were in |
+| ctrl-b `t` | the threads view (`boxstep ui --kind threads`) over the whole window; its `q`, or ctrl-b `t` again, closes it and brings back the terminal you were in. ctrl-b `[` does nothing there |
 | ctrl-b ctrl-b | types a ctrl-b |
 
 Run `attach` again, from any terminal, and you are back where you were.

@@ -1,13 +1,13 @@
 # Inbox handoff
 
-Updated 2026-12-12T17:05Z.
+Updated 2026-12-12T17:22Z.
 
 ## State
 
 - `boxstep waiting` (2026-12-12T17:05Z): how many threads wait on the operator over every instance, a
   number and a newline. It is `waiting()` summed over the index's instances, the same group
-  `thread_rows` calls `waiting`, and reads with `index.read()`, never `imported()`, since the
-  terminal host runs it every two seconds and it must write nothing. A list not yet imported
+  `thread_rows` calls `waiting`, and reads with `index.read()`, never `imported()`: it is a
+  query and writes nothing. The terminal host runs it every two seconds. A list not yet imported
   is not counted until something else imports it.
 - Workspaces are recorded (2026-12-12T14:19Z). A surface adapter may have `workspace(env)`, giving
   `{"name", "folder"}` for the caller, and `session_in(env, pane, session_id)`, to be told

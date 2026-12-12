@@ -135,9 +135,10 @@ const Count = struct {
     pid: c.pid_t,
     fd: c_int,
     started: i64,
-    said: [32]u8 = undefined,
+    /// The end of what it printed: enough for a count, or for the last line of an error.
+    said: [2048]u8 = undefined,
     len: usize = 0,
-    /// It printed more than a count.
+    /// It printed more than `said` holds, so what is kept is the end of it.
     over: bool = false,
 };
 
@@ -250,12 +251,18 @@ const Host = struct {
     /// The terminal that was in view when the threads view opened, to go back to.
     back: ?*Term = null,
     /// How many threads wait on the operator, as `boxstep waiting` last said; null when it
-    /// could not say. A stand-in for a `WaitingChanged` event from the store, which boxstep does
-    /// not send yet: the host asks every `count_every` ms while a window is attached.
+    /// has not said, or could not. A stand-in for a `WaitingChanged` event from the store, which
+    /// boxstep does not send yet: the host asks every `count_every` ms while a window is attached.
     waiting: ?u32 = null,
+    /// The last time it was asked, it could not say: the status line shows `? waiting`, which
+    /// must never look like nothing waiting.
+    count_failed: bool = false,
     counting: ?Count = null,
     /// When to ask next, on `now`'s clock.
     count_due: i64 = 0,
+    /// Why the count could not be read, as last written to host.log.
+    count_why: [200]u8 = undefined,
+    count_why_len: usize = 0,
     /// A sentence for the operator on the status line, until the next key.
     notice: [120]u8 = undefined,
     notice_len: usize = 0,
@@ -738,32 +745,51 @@ const Host = struct {
         var buf: [64]u8 = undefined;
         if (sys.readSome(run.fd, &buf)) |got| {
             if (got.len > 0) {
-                if (run.len + got.len > run.said.len) run.over = true else {
-                    @memcpy(run.said[run.len..][0..got.len], got);
-                    run.len += got.len;
+                // Keep the end: an error's last line says what went wrong.
+                if (run.len + got.len > run.said.len) {
+                    run.over = true;
+                    const keep = run.said.len - @min(got.len, run.said.len);
+                    std.mem.copyForwards(u8, run.said[0..@min(run.len, keep)], run.said[run.len - @min(run.len, keep) .. run.len]);
+                    run.len = @min(run.len, keep);
                 }
+                const take = got[got.len - @min(got.len, run.said.len - run.len) ..];
+                @memcpy(run.said[run.len..][0..take.len], take);
+                run.len += take.len;
                 return;
             }
         }
         const said = run.*;
-        const count: ?u32 = if (self.stopCount() and !said.over)
-            std.fmt.parseInt(u32, std.mem.trim(u8, said.said[0..said.len], " \n"), 10) catch null
-        else
-            null;
-        self.setWaiting(count);
+        const exited = self.stopCount();
+        const text = std.mem.trim(u8, said.said[0..said.len], " \n");
+        const count: ?u32 = if (exited.ok and !said.over) std.fmt.parseInt(u32, text, 10) catch null else null;
+        if (count) |n| return self.setWaiting(n, false);
+        // It could not say. The reason goes to host.log, once for each new reason.
+        var why_buf: [200]u8 = undefined;
+        const last = if (std.mem.lastIndexOfScalar(u8, text, '\n')) |at| text[at + 1 ..] else text;
+        const why = std.fmt.bufPrint(&why_buf, "boxstep waiting {s}: {s}", .{ exited.how, if (last.len > 0) last else "it printed nothing" }) catch "boxstep waiting failed";
+        if (!self.count_failed or !std.mem.eql(u8, why, self.count_why[0..self.count_why_len])) {
+            sys.writeAll(2, why) catch {};
+            sys.writeAll(2, "\n") catch {};
+            self.count_why_len = @min(why.len, self.count_why.len);
+            @memcpy(self.count_why[0..self.count_why_len], why[0..self.count_why_len]);
+        }
+        self.setWaiting(null, true);
     }
 
-    fn setWaiting(self: *Host, count: ?u32) void {
+    fn setWaiting(self: *Host, count: ?u32, failed: bool) void {
         const same = if (count) |n| (self.waiting != null and self.waiting.? == n) else self.waiting == null;
-        if (same) return;
+        if (same and failed == self.count_failed) return;
         self.waiting = count;
+        self.count_failed = failed;
         self.dirty = true;
     }
 
-    /// Ends the run of `boxstep waiting`, if there is one, and reaps it. True when it exited
-    /// by itself with nothing wrong. One still going is killed.
-    fn stopCount(self: *Host) bool {
-        const run = self.counting orelse return false;
+    const Ended = struct { ok: bool, how: []const u8 };
+
+    /// Ends the run of `boxstep waiting`, if there is one, and reaps it. `ok` when it exited
+    /// by itself with nothing wrong; else `how` says what happened. One still going is killed.
+    fn stopCount(self: *Host) Ended {
+        const run = self.counting orelse return .{ .ok = false, .how = "was not running" };
         self.counting = null;
         self.count_due = now() + count_every;
         _ = c.close(run.fd);
@@ -772,21 +798,35 @@ const Host = struct {
         var tries: usize = 0;
         while (tries < 100) : (tries += 1) {
             const got = c.waitpid(run.pid, &status, c.W.NOHANG);
-            if (got == run.pid) return status == 0;
-            if (got < 0 and c.errno(-1) != .INTR) return false;
+            if (got == run.pid) {
+                const bits: u32 = @bitCast(status);
+                if (bits == 0) return .{ .ok = true, .how = "exited 0" };
+                if (bits & 0x7f != 0) return .{ .ok = false, .how = "was ended by a signal" };
+                return .{ .ok = false, .how = switch ((bits >> 8) & 0xff) {
+                    127 => "could not be run (exit 127)",
+                    1 => "exited 1",
+                    2 => "exited 2",
+                    else => "exited with an error",
+                } };
+            }
+            if (got < 0 and c.errno(-1) != .INTR) return .{ .ok = false, .how = "could not be waited for" };
             const nap: c.timespec = .{ .sec = 0, .nsec = 2 * std.time.ns_per_ms };
             _ = c.nanosleep(&nap, null);
         }
         _ = c.kill(run.pid, .KILL);
         while (c.waitpid(run.pid, &status, 0) < 0 and c.errno(-1) == .INTR) {}
-        return false;
+        return .{ .ok = false, .how = "did not finish, and was killed" };
     }
 
     /// Asks `boxstep waiting` when it is time to, while a window is attached, and ends a run
     /// that has gone on too long.
     fn tick(self: *Host) void {
         if (self.counting) |run| {
-            if (now() - run.started > count_limit) _ = self.stopCount();
+            if (now() - run.started > count_limit) {
+                _ = self.stopCount();
+                sys.writeAll(2, "boxstep waiting took too long, and was killed\n") catch {};
+                self.setWaiting(null, true);
+            }
         } else if (self.client != null and now() >= self.count_due) self.startCount();
     }
 
@@ -801,6 +841,8 @@ const Host = struct {
     /// Starts looking back through the terminal in view. A program on the alternate screen (an
     /// editor, a pager) has no scrollback to look through, and does its own scrolling.
     fn startScroll(self: *Host) void {
+        // The threads view's status line has no room for look-back, and `q` there quits the view.
+        if (self.terms[self.active].is_threads) return;
         const seen = &self.terms[self.active].screen;
         if (seen.alt) return;
         self.scroll = seen.history.count; // the top of the live screen: nothing moved yet
@@ -1054,9 +1096,9 @@ const Host = struct {
             handover.put(&out, drawn.slice());
         }
         // Added after the terminals, so a host of the version before can still be taken over
-        // from: what waits on the operator (-1 for unknown), the threads view and the terminal
+        // from: what waits on the operator (-1 for not known yet, -2 for could not be read), the threads view and the terminal
         // it opened over (0 for none).
-        handover.putNumber(&out, if (self.waiting) |n| n else -1);
+        handover.putNumber(&out, if (self.waiting) |n| n else if (self.count_failed) -2 else -1);
         handover.putNumber(&out, if (self.threads) |term| @intCast(term.pty.id) else 0);
         handover.putNumber(&out, if (self.back) |term| @intCast(term.pty.id) else 0);
         if (out.failed) return "the host is out of memory";
@@ -1157,6 +1199,7 @@ const Host = struct {
         // Fields a host of the version before did not write: the file may stop here.
         if (r.number(i64)) |waiting| {
             self.waiting = if (waiting >= 0) std.math.cast(u32, waiting) else null;
+            self.count_failed = waiting == -2;
             const threads = r.number(u64) orelse return bad;
             const back = r.number(u64) orelse return bad;
             for (self.terms) |term| {
@@ -1346,6 +1389,8 @@ const Host = struct {
     /// `<n> waiting`, when anything waits on the operator. Nothing when nothing does, or when
     /// `boxstep waiting` could not say.
     fn putWaiting(self: *const Host, row: []Cell, col: usize, buf: []u8) usize {
+        // A count that could not be read must not look like nothing waiting; host.log says why.
+        if (self.count_failed) return put(row, col, " ? waiting ", .{ .style = .{ .inverse = true, .bold = true } });
         const n = self.waiting orelse return col;
         if (n == 0) return col;
         return put(row, col, std.fmt.bufPrint(buf, " {d} waiting ", .{n}) catch "", .{ .style = .{ .inverse = true, .bold = true } });
