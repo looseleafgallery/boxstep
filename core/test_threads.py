@@ -674,6 +674,15 @@ def panes(env):
         self.assertEqual((first["headline"], first["version"], first["surface"], first["thread"]["number"]), ("push", 1, "surf", "2"))
         self.assertEqual((doc["threads"][3]["blocked_by"], doc["threads"][4]["blocked_by"]), ("2", "dev#2"))
         self.assertEqual(doc["surface"], "surf")
+        # what the host's status line counts is the view's waiting group, and nothing else
+        res = self.boxstep("waiting")
+        self.assertEqual((res.returncode, res.stdout), (0, "%d\n" % sum(r["group"] == "waiting" for r in doc["threads"])))
+        self.assertEqual(res.stdout, "2\n")
+
+    def test_waiting_counts_none_in_an_empty_store_and_writes_nothing(self):
+        res = self.boxstep("waiting")
+        self.assertEqual((res.returncode, res.stdout), (0, "0\n"), res.stderr)
+        self.assertFalse(os.path.exists(os.path.join(self.env["XDG_STATE_HOME"], "boxstep")))
 
     # ── rulings, observed from what the operator types ──
 

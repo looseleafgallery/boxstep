@@ -34,10 +34,13 @@ const usage =
     \\           ctrl-b c opens a terminal, ctrl-b n and p go to the next and the one before,
     \\           ctrl-b 1 to 9 go to one by number, ctrl-b w and W go to the next workspace
     \\           and the one before, ctrl-b [ looks back through what has scrolled away
-    \\           (q leaves), ctrl-b ctrl-b types a ctrl-b.
+    \\           (q leaves), ctrl-b t shows the threads view (q, or ctrl-b t, goes
+    \\           back), ctrl-b ctrl-b types a ctrl-b. The status line says how many
+    \\           threads wait on you.
     \\  serve    run the host in the foreground
     \\  ctl      one call to the host; its answer is printed as JSON:
-    \\             ctl list                               the workspaces and their terminals
+    \\             ctl list                               the workspaces and their terminals,
+    \\                                                    and the threads view's terminal
     \\             ctl workspace NAME FOLDER [-- CMD...]  go to that workspace, making it when
     \\                                                    there is none, with a terminal in
     \\                                                    FOLDER running CMD or the shell

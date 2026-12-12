@@ -13,6 +13,7 @@ import shutil
 import signal
 import struct
 import subprocess
+import sys
 import tempfile
 import termios
 import time
@@ -22,6 +23,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 BIN = os.environ.get("BOXSTEP_HOST_BIN") or os.path.join(HERE, "zig-out", "bin", "boxstep-host")
 LEADER = b"\x02"  # ctrl-b: the next key is a command to the host
 DETACH = LEADER + b"d"
+# this checkout's `boxstep`, which the host runs for the threads view and the waiting count
+CORE = os.path.join(os.path.dirname(HERE), "core", "boxstep.py")
 
 
 class Window:
@@ -98,8 +101,12 @@ class HostTest(unittest.TestCase):
     def setUp(self):
         # a short path: a socket's path has a small limit
         self.tmp = tempfile.mkdtemp(prefix="bxh", dir="/tmp")
-        self.env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": self.tmp, "XDG_STATE_HOME": self.tmp,
-                    "SHELL": "/bin/sh", "PS1": "ready$ ", "TERM": "xterm-256color"}
+        # `boxstep` on the PATH is this checkout's, so the host never runs another
+        self.bin = os.path.join(self.tmp, "bin")
+        os.mkdir(self.bin)
+        os.symlink(CORE, os.path.join(self.bin, "boxstep"))
+        self.env = {"PATH": self.bin + ":" + os.environ.get("PATH", "/usr/bin:/bin"), "HOME": self.tmp,
+                    "XDG_STATE_HOME": self.tmp, "SHELL": "/bin/sh", "PS1": "ready$ ", "TERM": "xterm-256color"}
         self.sock = os.path.join(self.tmp, "boxstep", "host.sock")
         # the folder the first window is opened in: the first workspace is named for it
         self.work = os.path.join(self.tmp, "work")
@@ -126,6 +133,14 @@ class HostTest(unittest.TestCase):
             else:
                 os.kill(last.pid, signal.SIGKILL)
                 os.waitpid(last.pid, 0)
+        # a program that does not take `exit`, such as the threads view, is hung up on instead
+        if os.path.exists(self.sock):
+            found = self.ctl("list")
+            for t in [t for ws in found["workspaces"] for t in ws["terminals"]] if isinstance(found, dict) else []:
+                try:
+                    os.killpg(t["pid"], signal.SIGKILL)
+                except OSError:
+                    pass
         shutil.rmtree(self.tmp, ignore_errors=True)
 
     def window(self, **size):
@@ -811,6 +826,236 @@ class HostTest(unittest.TestCase):
         w = self.window()
         rows = w.until("started-16")
         self.assertTrue(rows[-1].startswith(" api  1 sh "), rows[-1])
+
+    # ---- the threads view and what waits on the operator
+
+    def boxstep(self, *args, stdin=None, session=None):
+        env = dict(self.env, **({"CLAUDE_CODE_SESSION_ID": session} if session else {}))
+        out = subprocess.run([sys.executable, CORE, *args], input=stdin, capture_output=True, text=True, env=env, timeout=30)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        return out.stdout
+
+    def hook(self, session, role, event, **more):
+        self.boxstep("hook", "claude-code", stdin=json.dumps(dict(
+            {"hook_event_name": event, "session_id": session, "agent_type": role}, **more)))
+
+    def propose(self, session, card):
+        return self.boxstep("propose", stdin=json.dumps(card), session=session).split("#")[1].strip()
+
+    def store(self):
+        """Two instances: dev with two threads waiting, one ruled and one blocked on another
+        thread, and ops with one waiting. Three wait on the operator."""
+        self.hook("s1", "dev", "SessionStart", source="startup")
+        self.hook("o1", "ops", "SessionStart", source="startup")
+        self.propose("s1", {"question": "Ship the first thing?"})
+        self.propose("s1", {"question": "Ship the second thing?"})
+        ruled = self.propose("s1", {"kind": "go", "action": "merge the ruled thing"})
+        self.hook("s1", "dev", "UserPromptSubmit", prompt="go %s" % ruled)
+        blocked = self.propose("s1", {"question": "Ship the blocked thing?"})
+        self.boxstep("blocked", blocked, "--by", "1", session="s1")
+        self.propose("o1", {"question": "Scale the ops thing?"})
+
+    def until_gone(self, window, marker, wait=10):
+        """Reads until the window no longer shows `marker` anywhere, and returns its rows."""
+        end = time.time() + wait
+        while marker in "\n".join(window.screen()):
+            if time.time() > end:
+                raise AssertionError("still shows %r:\n%s" % (marker, "\n".join(window.screen())))
+            if select.select([window.fd], [], [], 0.1)[0]:
+                window.seen += os.read(window.fd, 65536)
+        return window.screen()
+
+    def threads_view(self):
+        """The id of the terminal running the threads view, as `ctl list` says, or None."""
+        return self.ctl("list")["threads"]
+
+    def test_the_status_line_counts_what_waits_on_you_in_every_workspace(self):
+        self.store()
+        w = self.window(rows=24, cols=80)
+        w.until("ready$")
+        w.type(LEADER + b"c")
+        rows = w.until(" 3 waiting")
+        self.assertTrue(rows[-1].startswith(" work  1 sh  2 sh "), rows[-1])
+        other = os.path.join(self.tmp, "other")
+        os.mkdir(other)
+        self.ctl("workspace", "other", other)
+        w.type(LEADER + b"c")
+        rows = w.until(" other  1 sh  2 sh ")
+        self.assertIn(" 3 waiting", rows[-1])
+
+    def test_the_count_follows_the_store_with_no_key_pressed(self):
+        self.store()
+        w = self.window()
+        w.until(" 3 waiting")
+        n = self.propose("s1", {"question": "One more thing?"})
+        start = time.time()
+        w.until(" 4 waiting", wait=5)
+        self.assertLess(time.time() - start, 5)
+        self.boxstep("drop", n, stdin="", session="s1")
+        w.until(" 3 waiting", wait=5)
+
+    def test_with_nothing_waiting_the_status_line_says_nothing_of_waiting(self):
+        w = self.window()
+        w.until("ready$")
+        time.sleep(2.5)  # the host has asked an empty store at least once
+        self.assertNotIn("waiting", w.screen()[-1])
+        self.hook("s1", "dev", "SessionStart", source="startup")
+        go = self.propose("s1", {"kind": "go", "action": "push it"})
+        held = self.propose("s1", {"question": "Held?"})
+        w.until(" 2 waiting")
+        self.hook("s1", "dev", "UserPromptSubmit", prompt="go %s" % go)
+        self.boxstep("blocked", held, "--by", go, session="s1")
+        rows = self.until_gone(w, "waiting")  # one ruled and one blocked: nothing waits
+        self.assertTrue(rows[-1].startswith(" work  1 sh "), rows[-1])
+
+    def test_ctrl_b_t_shows_the_threads_view_from_any_workspace(self):
+        self.store()
+        w = self.window()
+        w.until("ready$")
+        w.type(LEADER + b"t")
+        rows = w.until("Ship the first thing?")
+        self.assertIn("Scale the ops thing?", "\n".join(rows))
+        self.assertTrue(rows[-1].startswith(" threads  3 waiting "), rows[-1])
+        w.type(LEADER + b"t")
+        w.until(" work  1 sh ")
+        other = os.path.join(self.tmp, "other")
+        os.mkdir(other)
+        self.ctl("workspace", "other", other)
+        w.until(" other  1 sh ")
+        w.type(LEADER + b"t")
+        w.until("Ship the first thing?")
+
+    def test_leaving_the_threads_view_returns_to_the_terminal_it_opened_over(self):
+        self.store()
+        w = self.window()
+        w.until("ready$")
+        other = os.path.join(self.tmp, "other")
+        os.mkdir(other)
+        self.ctl("workspace", "other", other)
+        w.type(LEADER + b"c")
+        w.until(" other  1 sh  2 sh ")
+        w.type(b"echo mark-$BOXSTEP_TERMINAL-$((3 + 4))\n")
+        w.until("mark-3-7")
+        before = w.until("3 waiting")
+        for leave in (b"q", LEADER + b"t"):
+            w.type(LEADER + b"t")
+            w.until("Ship the first thing?")
+            w.type(leave)
+            rows = self.until_gone(w, "Ship the first thing?")
+            self.assertEqual(rows[:-1], before[:-1])
+            self.assertEqual(rows[-1], before[-1])
+            self.assertEqual(self.ctl("list")["view"], 3)
+
+    def test_there_is_never_more_than_one_threads_view(self):
+        self.store()
+        w = self.window()
+        w.until("ready$")
+        w.type(LEADER + b"c")
+        w.until(" 1 sh  2 sh ")
+        for key in (b"1", b"2", b"1"):
+            w.type(LEADER + key)
+            w.type(LEADER + b"t")
+            w.until("Ship the first thing?")
+            views = [t for ws in self.ctl("list")["workspaces"] for t in ws["terminals"] if t["name"] == "boxstep"]
+            self.assertLessEqual(len(views), 1, views)
+            self.assertEqual(self.threads_view(), self.ctl("list")["view"])
+            w.type(LEADER + b"t")
+            self.until_gone(w, "Ship the first thing?")
+        w.type(LEADER + b"t")
+        w.until("Ship the first thing?")
+        w.type(b"q")
+        self.until_gone(w, "Ship the first thing?")
+        end = time.time() + 5
+        while self.ids() != [1, 2] and time.time() < end:
+            time.sleep(0.05)
+        self.assertEqual(self.ids(), [1, 2])
+        self.assertIsNone(self.threads_view())
+
+    def test_going_anywhere_else_from_the_threads_view_closes_it(self):
+        self.store()
+        w = self.window()
+        w.until("ready$")
+        w.type(LEADER + b"t")
+        w.until("Ship the first thing?")
+        w.type(LEADER + b"c")
+        rows = w.until(" work  1 sh  2 sh ")
+        self.assertNotIn("Ship the first thing?", "\n".join(rows))
+        self.assertIsNone(self.threads_view())
+        end = time.time() + 5
+        while self.ids() != [1, 3] and time.time() < end:
+            time.sleep(0.05)
+        self.assertEqual(self.ids(), [1, 3])
+
+    def test_the_threads_views_own_keys_work_in_the_host(self):
+        self.store()
+        w = self.window()
+        w.until("ready$")
+        w.type(LEADER + b"t")
+        w.until("Ship the first thing?")
+        w.type(LEADER + LEADER)  # a ctrl-b reaches the view, and is no command to the host
+        w.type(b"jk")
+        w.type(b"j\r")  # the second row, opened
+        rows = w.until("a answers it from here")
+        shown = "\n".join(rows)
+        self.assertEqual(self.threads_view(), self.ctl("list")["view"])
+        self.assertEqual(("Ship the first thing?" in shown) + ("Ship the second thing?" in shown) +
+                         ("Scale the ops thing?" in shown), 1, shown)
+
+    def test_when_the_threads_view_cannot_start_the_operator_is_told_and_stays_put(self):
+        self.env["PATH"] = "/usr/bin:/bin"  # no boxstep there
+        w = self.window()
+        w.until("ready$")
+        w.type(b"echo stay-$((5 + 6))\n")
+        w.until("stay-11")
+        w.type(LEADER + b"t")
+        rows = w.until("needs boxstep")
+        self.assertIn("stay-11", "\n".join(rows[:-1]))
+        self.assertIn("the threads view needs boxstep on the host's PATH", rows[-1])
+        self.assertEqual(self.ctl("list")["view"], 1)
+        self.assertIsNone(self.threads_view())
+        w.type(b"echo on-$((6 + 6))\n")  # the next key clears it
+        rows = w.until("on-12")
+        self.assertNotIn("needs boxstep", rows[-1])
+
+    def test_a_threads_view_that_fails_says_so_and_returns_to_where_it_opened(self):
+        broken = os.path.join(self.tmp, "broken")
+        os.mkdir(broken)
+        with open(os.path.join(broken, "boxstep"), "w") as f:
+            f.write("#!/bin/sh\nexit 1\n")
+        os.chmod(os.path.join(broken, "boxstep"), 0o755)
+        self.env["PATH"] = broken + ":/usr/bin:/bin"
+        w = self.window()
+        w.until("ready$")
+        w.type(b"echo stay-$((7 + 7))\n")
+        w.until("stay-14")
+        w.type(LEADER + b"t")
+        rows = w.until("ended with an error")
+        self.assertIn("stay-14", "\n".join(rows[:-1]))
+        self.assertEqual(self.ctl("list")["view"], 1)
+        self.assertNotIn("waiting", rows[-1])  # a boxstep that fails counts nothing
+
+    def test_the_count_and_the_threads_view_survive_an_upgrade(self):
+        self.store()
+        w = self.window()
+        w.until("ready$")
+        w.type(b"echo under-$((4 + 5))\n")
+        w.until("under-9")
+        w.type(LEADER + b"t")
+        rows = w.until("Ship the first thing?")
+        w.until(" threads  3 waiting")
+        view = self.threads_view()
+        self.assertEqual(self.ctl("upgrade")["upgraded"], True)
+        self.assertEqual(self.threads_view(), view)
+        rows = w.until(" threads  3 waiting")
+        self.assertIn("Ship the first thing?", "\n".join(rows))
+        w.type(b"q")
+        rows = w.until("under-9")
+        self.assertIn(" 3 waiting", rows[-1])
+        self.assertTrue(rows[-1].startswith(" work  1 sh "), rows[-1])
+        w.type(LEADER + b"t")
+        w.until("Ship the first thing?")
+        w.type(LEADER + b"t")
+        w.until("under-9")
 
     # ---- looking back
 
