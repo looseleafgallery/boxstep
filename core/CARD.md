@@ -151,7 +151,15 @@ allows reads, and moves from `answers/` into that same `answers/applied/` or `an
 
 Instances, sessions and threads: see `docs/agent-model.md` and `invariants.md`. The store is
 `$XDG_STATE_HOME/boxstep` (default `~/.local/state/boxstep`): `index.json`, and one append-only
-log per instance, `threads/<handle>/events.jsonl`. Nothing but `boxstep` reads or writes it.
+log per instance, `threads/<handle>/events.jsonl`. Nothing but `boxstep` reads or writes those.
+The terminal host, `boxstep-host` (`host/`), keeps three files of its own there, which nothing
+else reads: `host.sock`, its socket, there while a host runs (`BOXSTEP_HOST_SOCKET` names
+another path); `host.log`, the errors of a host started in the background; and `terminal_seq`,
+the last terminal id given, a decimal number. A program the host runs has `BOXSTEP_TERMINAL`,
+its terminal's id, in its environment. `boxstep-host attach` shows the host's terminal in the
+terminal it is run in, starting a host when none runs, and ctrl-] leaves it; `boxstep-host serve`
+runs a host in the foreground. Both exit 1 with a line on stderr when they can't, 2 on a
+malformed call.
 `index.json` also holds, under `terminals`, which instance each linked terminal is work for:
 `{<surface>: {<the surface's id for the terminal>: {"instance": <handle>, "at": <time>}}}`.
 
