@@ -1259,7 +1259,7 @@ pub fn serve(taking_over: bool) ServeError!u8 {
         for (host.terms, 0..) |term, i| fds[fixed + callers + i] = .{ .fd = term.pty.master, .events = c.POLL.IN, .revents = 0 };
         // With nothing in it and no one asking, a host has no reason to stay.
         const idle = host.terms.len == 0 and host.client == null and callers == 0;
-        const woke = c.poll(fds.ptr, @intCast(count), if (idle) 5000 else -1);
+        const woke = sys.wait(fds[0..count], if (idle) 5000 else -1);
         if (woke < 0) continue; // cut short by a signal: ask again
         if (woke == 0 and idle) {
             if (!had_terminal) host.done = 0;

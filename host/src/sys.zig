@@ -113,7 +113,7 @@ pub fn writeAll(fd: c_int, bytes: []const u8) error{WriteFailed}!void {
                 .AGAIN => {
                     // the other end is full: wait until it can take more
                     var fds = [_]c.pollfd{.{ .fd = fd, .events = c.POLL.OUT, .revents = 0 }};
-                    _ = c.poll(&fds, 1, -1);
+                    _ = wait(&fds, -1);
                     continue;
                 },
                 else => return error.WriteFailed,
@@ -143,6 +143,48 @@ pub fn getSize(fd: c_int) ?c.winsize {
 pub fn setSize(fd: c_int, rows: u16, cols: u16) void {
     const size: c.winsize = .{ .row = rows, .col = cols, .xpixel = 0, .ypixel = 0 };
     _ = ioctl(fd, request.set_size, &size);
+}
+
+/// Waits until one of `fds` can be read (or written, for one that asks with POLL.OUT), or
+/// `timeout_ms` passes; -1 waits for ever. Each ready one gets its `revents` set. Returns how
+/// many are ready, 0 on a timeout, below 0 when a signal cut the wait short. A descriptor
+/// of -1 is skipped.
+///
+/// This is `poll` in shape and `select` underneath, on purpose. On macOS `poll` does not
+/// report a terminal or a PTY as readable (it works there for sockets only), which is why
+/// tmux also uses `select` on that system. `select` has one limit `poll` has not: it can't
+/// watch a descriptor numbered 1024 or more.
+pub fn wait(fds: []c.pollfd, timeout_ms: c_int) c_int {
+    var reading: FdSet align(8) = @splat(0);
+    var writing: FdSet align(8) = @splat(0);
+    var highest: c_int = -1;
+    for (fds) |*each| {
+        each.revents = 0;
+        if (each.fd < 0 or each.fd >= fd_set_bits) continue;
+        const set = if (each.events & c.POLL.OUT != 0) &writing else &reading;
+        set[@intCast(@divTrunc(each.fd, 8))] |= @as(u8, 1) << @intCast(@mod(each.fd, 8));
+        highest = @max(highest, each.fd);
+    }
+    var limit: c.timeval = .{ .sec = @divTrunc(timeout_ms, 1000), .usec = @mod(timeout_ms, 1000) * 1000 };
+    const woke = select(highest + 1, &reading, &writing, null, if (timeout_ms < 0) null else &limit);
+    if (woke <= 0) return woke;
+    for (fds) |*each| {
+        if (each.fd < 0 or each.fd >= fd_set_bits) continue;
+        const set = if (each.events & c.POLL.OUT != 0) &writing else &reading;
+        if (set[@intCast(@divTrunc(each.fd, 8))] & (@as(u8, 1) << @intCast(@mod(each.fd, 8))) != 0) each.revents = each.events;
+    }
+    return woke;
+}
+
+// The set `select` takes: one bit for each descriptor, 1024 of them, on Linux and macOS
+// alike. Both keep them in machine words, which on the little-endian machines this runs on
+// puts descriptor n at bit n % 8 of byte n / 8.
+const fd_set_bits = 1024;
+const FdSet = [fd_set_bits / 8]u8;
+extern "c" fn select(nfds: c_int, reading: ?*align(8) FdSet, writing: ?*align(8) FdSet, failing: ?*align(8) FdSet, timeout: ?*c.timeval) c_int;
+
+comptime {
+    if (builtin.cpu.arch.endian() != .little) @compileError("sys.wait lays out select's set for a little-endian machine");
 }
 
 /// Marks a descriptor so a program started later does not inherit it.

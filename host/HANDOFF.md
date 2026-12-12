@@ -1,6 +1,6 @@
 # Terminal host handoff
 
-Updated 2026-12-12T16:15Z.
+Updated 2026-12-12T16:24Z.
 
 ## State
 
@@ -75,6 +75,13 @@ Stages 1 to 5 and 7 of [`docs/terminal-host.md`](../docs/terminal-host.md).
   statuses and an attached window all carry on; the caller's answer comes from the new host.
   If the trial fails the upgrade is refused and nothing changes. `boxstep-host version` is
   now 0.2.0.
+- The loop waits with `select`, not `poll` (2026-12-12T16:24Z): `sys.wait` in `src/sys.zig`, used by the
+  host's loop, the client's and `writeAll`. The operator's first run of `attach` showed the
+  status line and an empty screen that took no keys. The likeliest cause is that on macOS
+  `poll` reports only sockets as readable, never a PTY or a terminal, so the host never
+  read the shell and the client never read the keyboard. Not confirmed on a Mac: the change
+  was made and tested on Linux, where both calls work. A terminal's size is now also set from
+  the child's end of the PTY, since macOS can refuse it on a master whose slave is not open.
 - Fixed with it: when a terminal closed and its neighbours in the host's list were another
   workspace's, the view jumped to that workspace though its own had terminals left.
 

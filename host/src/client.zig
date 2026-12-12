@@ -109,7 +109,7 @@ pub fn attach() AttachError!u8 {
         };
         // Wake a few times a second even when nothing arrives, to see whether the window's size
         // changed. The usual way is a SIGWINCH handler; asking is simpler and quick enough.
-        _ = c.poll(&fds, fds.len, 250);
+        _ = sys.wait(&fds, 250);
         if (sys.getSize(1)) |now| {
             if (now.row != size.row or now.col != size.col) {
                 size = now;

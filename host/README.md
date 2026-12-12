@@ -11,6 +11,31 @@ screen shows, and several of them behind one window with a status line.
     boxstep-host screen ROWS COLS    print the screen that the output on stdin leaves
     boxstep-host version
 
+## A first session
+
+    cd host && zig build && cd ..
+    cd ~/code/some-project
+    /path/to/boxstep/host/zig-out/bin/boxstep-host attach
+
+You should see your shell's prompt, with one line in reverse video at the bottom: the
+workspace's name (the folder's), then ` 1 ` and your shell's name. Everything you type goes to
+that shell, ctrl-c included, as in any terminal. Then:
+
+1. ctrl-b `c` opens a second terminal. The status line shows ` 1 zsh  2 zsh`, the one in view
+   in bold. ctrl-b `n` and ctrl-b `1` move between them.
+2. Run something long (`top`), press ctrl-b `d`. You are back in your own terminal and it
+   says `[boxstep: detached]`. Run `attach` again: `top` is still running.
+3. `boxstep-host ctl workspace notes ~/notes` from any shell makes a second workspace and
+   goes to it. ctrl-b `w` moves between workspaces.
+4. With boxstep's hook registered (`adapters/claude-code/HANDOFF.md`), start `claude` in a
+   terminal: the status line says what it is doing after its name. ctrl-b `c`, then
+   `boxstep ui`, lists it.
+5. `exit` in the last terminal ends the host.
+
+If the screen stays empty above the status line, the host is not hearing from the shell:
+`boxstep-host ctl read 1` prints what the host has from it, and `host.log` in
+`~/.local/state/boxstep` has anything the host complained of.
+
 In `attach`, ctrl-b is the leader key: the key after it is a command to the host.
 
 | Keys | What they do |
