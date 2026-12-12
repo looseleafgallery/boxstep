@@ -1,9 +1,18 @@
 # boxstep handoff
 
-Updated 2026-12-11T21:22Z.
+Updated 2026-12-12T00:38Z.
 
 ## State
 
+- **The move off herdr has begun** (2026-12-12T00:38Z). The operator decided boxstep will host
+  its own terminals: a long-running host process that owns the pseudo-terminals and draws them,
+  a thin client, and the store as it is, with workspaces (a folder, its agents and the operator's
+  own terminals) in place of herdr's workspaces and of links. It is built in stages, each its own
+  pull request, and herdr stays usable until the stage that removes its adapter. Stage 0 is
+  here: `adapters/claude-code/measure-hooks.py` logs what Claude Code's hooks report, to learn
+  whether they can be the only source of an agent's activity. Not run against a real session
+  yet; how to, and what to cover: `adapters/claude-code/HANDOFF.md`. The design is not in this
+  repo yet; it lands in `docs/` with stage 1.
 - **A session moved to the background joins its instance** (2026-12-11T21:22Z): one whose own
   record names nothing is placed by the earlier session's `continued-in`, instead of staying a
   pending row for good. Detail: `core/HANDOFF.md`.
