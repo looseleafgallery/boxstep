@@ -4,7 +4,7 @@
 //! cells, each a character and how it is drawn, plus the cursor and the handful of settings a
 //! program can change. Nothing here draws anything. The parser (`vt.zig`) calls the five methods
 //! at the bottom (`print`, `execute`, `escDispatch`, `csiDispatch`, `oscDispatch`) and the grid
-//! changes. `paint.zig` reads the result and writes the bytes that show it on a real terminal.
+//! changes. `render.zig` reads the result and writes the bytes that show it on a real terminal.
 //!
 //! Things worth knowing before reading on:
 //!

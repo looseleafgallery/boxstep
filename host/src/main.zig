@@ -7,7 +7,7 @@
 //!
 //! Where to start reading: `proto.zig` (the messages), `pty.zig` (a program on a pseudo-terminal),
 //! `loop.zig` (the host), `client.zig` (the client), then `vt.zig` (reading what a program
-//! prints), `screen.zig` (the screen it leaves) and `paint.zig` (showing that screen again).
+//! prints), `screen.zig` (the screen it leaves) and `render.zig` (drawing a screen on a real terminal).
 const std = @import("std");
 const c = std.c;
 pub const proto = @import("proto.zig");
@@ -16,7 +16,7 @@ pub const pty = @import("pty.zig");
 pub const vt = @import("vt.zig");
 pub const width = @import("width.zig");
 pub const screen = @import("screen.zig");
-pub const paint = @import("paint.zig");
+pub const render = @import("render.zig");
 pub const loop = @import("loop.zig");
 pub const client = @import("client.zig");
 
@@ -26,7 +26,9 @@ const usage =
     \\usage: boxstep-host attach | serve | screen ROWS COLS | version
     \\
     \\  attach   look through this terminal at the host, starting one if none is running.
-    \\           ctrl-] detaches and leaves the shell running.
+    \\           ctrl-b is the leader key: ctrl-b d detaches and leaves everything running,
+    \\           ctrl-b c opens a terminal, ctrl-b n and p go to the next and the last one,
+    \\           ctrl-b 1 to 9 go to one by number, ctrl-b ctrl-b types a ctrl-b.
     \\  serve    run the host in the foreground
     \\  screen   read a program's output on stdin and print the screen it leaves, a row to a
     \\           line, then the cursor's row and column. For seeing what the host makes of
@@ -101,7 +103,7 @@ test {
     _ = vt;
     _ = width;
     _ = screen;
-    _ = paint;
+    _ = render;
     _ = loop;
     _ = client;
 }

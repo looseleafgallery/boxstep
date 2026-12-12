@@ -9,7 +9,7 @@ const c = std.c;
 const sys = @import("sys.zig");
 const proto = @import("proto.zig");
 const loop = @import("loop.zig");
-const paint = @import("paint.zig");
+const render = @import("render.zig");
 
 pub const AttachError = error{ TooLong, NoHome, NotATerminal, NoHost };
 
@@ -96,6 +96,9 @@ pub fn attach() AttachError!u8 {
 
     rawMode();
     defer restore();
+    // The host draws the whole screen. It draws on the terminal's alternate screen, as a
+    // full-screen program does, so what the window showed before comes back on the way out.
+    sys.writeAll(1, screen_on) catch {};
 
     var decoder: proto.Decoder = .{};
     var buf: [16 * 1024]u8 = undefined;
@@ -140,10 +143,14 @@ pub fn attach() AttachError!u8 {
     }
 }
 
+const screen_on = "\x1b[?1049h\x1b[H\x1b[2J";
+const screen_off = "\x1b[?1049l";
+
 fn leave(why: []const u8, code: u8) u8 {
-    // The program may have left this terminal on its alternate screen, with the mouse reported
-    // or the arrow keys changed. The shell this returns to should not inherit that.
-    sys.writeAll(1, paint.leave) catch {};
+    // The host may have switched things on in this terminal for the program in view: mouse
+    // reports, the arrow keys' other form. The shell this returns to should not inherit that.
+    // Then back from the alternate screen, to what the window showed before the attach.
+    sys.writeAll(1, render.reset ++ "\x1b[?25h" ++ screen_off) catch {};
     restore();
     sys.writeAll(1, "\r\n[boxstep: ") catch {};
     sys.writeAll(1, why) catch {};

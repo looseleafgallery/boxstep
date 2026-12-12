@@ -156,8 +156,12 @@ The terminal host, `boxstep-host` (`host/`), keeps three files of its own there,
 else reads: `host.sock`, its socket, there while a host runs (`BOXSTEP_HOST_SOCKET` names
 another path); `host.log`, the errors of a host started in the background; and `terminal_seq`,
 the last terminal id given, a decimal number. A program the host runs has `BOXSTEP_TERMINAL`,
-its terminal's id, in its environment. `boxstep-host attach` shows the host's terminal in the
-terminal it is run in, starting a host when none runs, and ctrl-] leaves it; `boxstep-host serve`
+its terminal's id, in its environment. `boxstep-host attach` shows the host's terminals in the
+terminal it is run in, one at a time with a status line under it, starting a host when none
+runs. There ctrl-b makes the next key a command to the host: `d` leaves it with everything
+still running, `c` opens a terminal, `n` and `p` go to the next and the one before, `1` to `9`
+to the one with that number on the status line, `[` looks back through what has scrolled
+away (`q` leaves that), and ctrl-b again types one. `boxstep-host serve`
 runs a host in the foreground. Both exit 1 with a line on stderr when they can't, 2 on a
 malformed call. `boxstep-host screen <rows> <cols>` reads a program's output on stdin and
 prints the screen it leaves, a row to a line without the spaces at its end, then

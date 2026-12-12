@@ -61,7 +61,7 @@ One linked to an agent carries that agent's handle; `L` links one, `u` makes it 
 | `adapters/claude-code/adapter.py` | Claude Code as a harness: its hook input as session events |
 | `adapters/herdr/agent-focus.sh` | jumps to the pane running a named session |
 | `adapters/claude-code/herdr-answers-guard.py` | Claude Code hook that keeps sessions from writing answers |
-| [`host/`](host/README.md) | `boxstep-host`, boxstep's own terminal host and its client, in Zig: stage 1 of the move off herdr, not used by the rest yet |
+| [`host/`](host/README.md) | `boxstep-host`, boxstep's own terminal host and its client, in Zig: the first stages of the move off herdr, not used by the rest yet |
 | [`docs/terminal-host.md`](docs/terminal-host.md) | the design of that move: terminals, workspaces, the host's parts, the stages |
 
 Lists and cards are stored in `~/.cache/herdr-inbox` (or `$XDG_CACHE_HOME/herdr-inbox`), the index

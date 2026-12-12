@@ -1,20 +1,29 @@
 # boxstep-host
 
 boxstep's own terminal host, and the client that attaches to it. One binary, written in Zig.
-The design is in [`docs/terminal-host.md`](../docs/terminal-host.md); this is stages 1 and 2
-of it: one shell that keeps running when the window closes, and a host that knows what that
-shell's screen shows, so a window that attaches sees it.
+The design is in [`docs/terminal-host.md`](../docs/terminal-host.md); this is stages 1 to 3 of
+it: terminals that keep running when the window closes, a host that knows what each one's
+screen shows, and several of them behind one window with a status line.
 
     boxstep-host attach              look through this terminal at the host, starting one if needed
     boxstep-host serve               run the host in the foreground, for debugging
     boxstep-host screen ROWS COLS    print the screen that the output on stdin leaves
     boxstep-host version
 
-In `attach`, ctrl-] detaches and leaves the shell running. Run `attach` again, from any
-terminal, and you are back in the same shell, with the screen as it was and what was printed
-in between.
+In `attach`, ctrl-b is the leader key: the key after it is a command to the host.
 
-`screen` is for looking at the model on its own:
+| Keys | What they do |
+|---|---|
+| ctrl-b `d` | detach: the window gets its own screen back, everything keeps running |
+| ctrl-b `c` | a new terminal, brought into view |
+| ctrl-b `n`, ctrl-b `p` | the next terminal, the one before |
+| ctrl-b `1` to `9` | the terminal with that number on the status line |
+| ctrl-b `[` | look back through what has scrolled away: `k` `j` or the arrows a line, `u` `d` or page up and down half a window, `g` the oldest line, `G` the newest, `q` or escape to leave |
+| ctrl-b ctrl-b | types a ctrl-b |
+
+Run `attach` again, from any terminal, and you are back where you were.
+
+`screen` is for looking at the screen model on its own:
 
     printf 'one\r\n\033[5Ctwo\033[1;1HX' | boxstep-host screen 3 20
 
@@ -33,50 +42,59 @@ macOS; only Linux has been run.
 
 ## How it works
 
-Three ideas carry stage 1, and a fourth stage 2.
+Five ideas carry it.
 
 **A pseudo-terminal (PTY)** is a pair of file descriptors the kernel joins back to back. A
 program on one end, the slave, believes it is on a terminal: it can ask for the size, switch
 echo off, receive ctrl-c as a signal. Whoever holds the other end, the master, reads what the
 program prints and writes what it should read as typing. A terminal emulator holds a master.
-So does this host.
+So does this host, one for each terminal.
 
 **The host outlives the window** because it is not the window's child in any way that matters.
 `attach` forks it into a session of its own, with no terminal, so the hang-up that closing a
-window sends never reaches it. The shell is the host's child, on the host's PTY.
+window sends never reaches it. The shells are the host's children, on the host's PTYs.
 
-**The client is a pipe with one job on each side.** It puts your terminal in raw mode, so keys
-arrive as they are pressed and nothing is echoed twice, and then copies: keys to the host,
-bytes from the host to the screen. Your real terminal emulator still does the drawing.
+**The host keeps its own copy of every screen.** Everything a program prints goes through a
+parser into a grid of cells in the host's memory: the same work a terminal emulator does,
+without the pixels. So the host knows what each terminal shows whether or not anyone is
+looking, and whether or not it is the one in view.
 
-**The host keeps its own copy of the screen.** Everything the program prints also goes through
-a parser into a grid of cells in the host's memory: the same work a terminal emulator does,
-without the pixels. So the host knows what the terminal shows whether or not anyone is looking.
-When a client attaches, the host writes out the bytes that make a blank terminal look like
-that grid ("painting"), and then goes back to passing the program's bytes through. The three
-pieces are a pipeline: `vt.zig` finds where each escape sequence begins and ends, `screen.zig`
-does what each one says to the grid, `paint.zig` turns a grid back into escape sequences.
+**The host draws the client's whole screen.** A program's bytes never reach your real terminal.
+After each round of work the host puts together a frame, the grid of the terminal in view
+with the status line under it, and compares it with what it last sent the client. It sends
+only the difference: after a keystroke a few bytes, after switching terminals most of a
+screen. That is why switching, the status line and looking back need no special cases. They
+are all just a different frame.
+
+**The client is a pipe.** It puts your terminal in raw mode, so keys arrive as they are pressed
+and nothing is echoed twice, switches to your terminal's alternate screen, and then copies:
+keys to the host, bytes from the host to the screen. It keeps nothing.
+
+The pieces are a pipeline:
+
+    program -> PTY -> vt.zig -> screen.zig -> (frame) -> render.zig -> socket -> client -> your terminal
+               bytes   parser    the model     loop.zig    the difference
 
 What happens on `attach`, in order:
 
 1. The client connects to the socket (`host.sock` in boxstep's state folder). If nobody
    answers it starts a host and tries again for two seconds.
-2. It sends its window's size. The host starts the shell on a new PTY of that size on the
-   first size it is told, so the shell never draws for the wrong size. When the shell is
-   already running, the host fits the screen to the new size and paints it into the client:
-   first the lines that have scrolled away, so they land in your terminal's own scrollback,
-   then the screen, then the cursor and the settings the program had switched on.
-3. The client goes raw and both sides sit in `poll`: the client on your keys and the socket,
-   the host on the socket, the PTY and the listener.
-4. Keys travel as `input` messages; the host writes them to the PTY. Output travels back as
-   `output` messages; the client writes them to your screen.
-5. A few times a second the client compares its window's size to the last it sent, and sends
-   a `resize` when it changed. The host sets the PTY's size and the kernel tells the program.
-6. ctrl-] makes the host say `bye` ("detached") and hang up. The client switches off what
-   the program may have switched on (the alternate screen, mouse reports), puts your terminal
-   back as it was and exits. A closed window just looks like a hang-up from the client.
-7. When the shell exits the host says `bye` ("the shell exited"), removes its socket and exits
-   with the shell's code.
+2. It sends its window's size. The host gives every terminal that size less the status line's
+   row, and opens the first terminal if there is none.
+3. The client goes raw, switches to the alternate screen, and both sides sit in `poll`: the
+   client on your keys and the socket, the host on the socket and every PTY.
+4. Keys travel as `input` messages. The host writes them to the PTY of the terminal in view,
+   except the leader key and the key after it, which it acts on itself.
+5. When anything in view may have changed the host renders: frame, difference, `output`
+   messages. A client that has just attached knows nothing, so its first render is the whole
+   screen.
+6. A few times a second the client compares its window's size to the last it sent, and sends
+   a `resize` when it changed.
+7. Detaching makes the host say `bye` and hang up. The client switches off what the host
+   switched on in your terminal, leaves the alternate screen, and exits. A closed window just
+   looks like a hang-up from the client.
+8. When a terminal's program exits the terminal goes, and the one beside it comes into view.
+   When the last one goes the host says `bye`, removes its socket and exits.
 
 ## Reading order
 
@@ -84,43 +102,52 @@ What happens on `attach`, in order:
 |---|---|---|
 | `src/proto.zig` | The messages on the socket: one byte of kind, four of length, then the payload | `Decoder`: bytes arrive in any pieces, so it collects until a whole message is there |
 | `src/pty.zig` | Starting a program on a PTY | `spawn`: `posix_openpt`, `fork`, `setsid`, open the slave, make it the controlling terminal, `dup2` onto 0, 1 and 2, `execve` |
-| `src/loop.zig` | The host: one thread around `poll` | `serve`'s loop; `promote`: a connection becomes the client only when it speaks; `onTerminal` and `repaint` |
-| `src/client.zig` | The client | `rawMode` and `restore`, `startHost` (the double fork), `attach`'s loop |
 | `src/vt.zig` | The parser: bytes into "print this", "run this control code", "this sequence with these numbers" | The comment at the top lists the five kinds. `step` is the state machine; `inCsi` collects a sequence's numbers |
 | `src/screen.zig` | The screen model: two grids of cells, the cursor, the scrollback, the modes | `print` (the delayed wrap at the last column), `index` and `scrollUp` (how a line reaches the scrollback), `csiDispatch` (the table of what each sequence does) |
-| `src/paint.zig` | A screen model back into bytes | `paint`, in its four numbered steps, and the round-trip tests under it |
+| `src/render.zig` | Makes a real terminal match a frame, sending only what differs | `render`: the loop over rows, then the modes, then the cursor. The tests under it use a second screen model as a stand-in for the real terminal |
+| `src/loop.zig` | The host: one thread around `poll` | `serve`'s loop; `onInput` and `command` (the leader key); `open` and `close`; `draw` (how a frame is put together) and `statusLine`; `scrollKeys` |
+| `src/client.zig` | The client | `rawMode` and `restore`, `startHost` (the double fork), `attach`'s loop |
 | `src/width.zig` | How many columns a character takes | |
 | `src/sys.zig` | Paths and the few libc calls the rest needs | Why `Termios` is its own type, and why the ioctl numbers are written out |
 | `src/main.zig` | The command line | |
 
-## Adding a sequence the host does not know
+## Adding to it
 
-The usual way the model grows. A program draws wrong after an attach, and the cause is a
-sequence `screen.zig` ignores.
+**A command after the leader key.** Add a case to `command` in `loop.zig`. If it changes what
+is in view, set `self.dirty = true` and the next render does the rest. Add a row to the table
+at the top of this file, a line to the usage text in `main.zig`, and a test in `test_host.py`.
 
-1. Find it: capture the program's output (`script -q out.raw`, or a pipe) and look at it with
+**Something on the status line.** `statusLine` in `loop.zig` fills one row of cells with `put`.
+It is drawn like any other row, so there is nothing else to do.
+
+**A sequence the host does not know.** A program draws wrong, and the cause is a sequence
+`screen.zig` ignores.
+
+1. Find it: record the program's output (`script -qf out.raw`) and look at it with
    `boxstep-host screen ROWS COLS < out.raw`.
 2. Write the test first, in `screen.zig`, in the style of the ones there: feed the bytes,
    expect the rows.
-3. Add the case to `csiDispatch`, `escDispatch` or `setMode`. If it is a setting the terminal
-   keeps (a mode), add a field to `Modes` and a line to `paint`, and to the round-trip test
-   "modes, the title, ..." in `paint.zig`. A setting the model tracks and `paint` forgets is the
-   bug this design is most open to.
+3. Add the case to `csiDispatch`, `escDispatch` or `setMode`. If it is a setting that changes
+   what the real terminal sends back (a mouse mode, say), add a field to `Modes`, a line to
+   `render` that passes it on, a line to `render.reset` that switches it off, and a check in
+   the renderer's tests.
 
-## Patterns to follow when adding to it
+## Patterns to follow
 
 - **One thread, one `poll`.** Anything new the host must wait on is another entry in the poll
   list and a function that handles it. No threads, no locks.
+- **Change the model, mark it dirty, let `draw` draw.** Nothing but `render` writes escape
+  sequences for the client's terminal.
 - **Every write finishes.** Use `sys.writeAll`; a bare `write` may take part of what it is given.
 - **Everything on the socket is a framed message.** A new thing to say is a new `Kind` in
   `proto.zig`, with a test there. Unknown kinds are skipped, so old and new can talk.
 - **Memory is asked for in few places.** Buffers for messages and paths are fixed and live in
-  the structs that use them. The allocator is used for the screen's grids (at start and on a
-  resize), for each line kept in the scrollback, and for the bytes of one paint. Running out is
-  handled where it happens: a line is not kept, a paint is skipped. Nothing aborts.
-- **What the model tracks, `paint` restores,** and a round-trip test in `paint.zig` proves it:
-  draw, paint into a fresh screen, compare.
+  the structs that use them. The allocator is used for a terminal and its grids, for each line
+  kept in the scrollback, and for one frame and its bytes at each render. Running out is
+  handled where it happens: a line is not kept, a render is skipped, a terminal is not opened.
+  Nothing aborts.
 - **libc through `std.c`,** and through an `extern` in `sys.zig` where the standard library has
   no name for a call or has the wrong shape for it. Say why next to the `extern`.
 - **A behaviour gets an end-to-end test** in `test_host.py`, named for what the operator would
-  see. A pure function gets a `test` block beside it.
+  see. Its `Window.screen()` gives the text a window shows. A pure function gets a `test`
+  block beside it.
