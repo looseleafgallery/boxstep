@@ -49,6 +49,32 @@ def hook_events(payload):
     return events
 
 
+def activity(payload):
+    """What one hook input says its session is doing: "working", "blocked" (it waits on an
+    answer to a question of its own), "idle", or None when it says nothing.
+
+    Measured on real sessions with measure-hooks.py (2026-12-12): these are right, except that
+    no hook fires when the operator interrupts, so "working" outlasts an esc and "blocked"
+    outlasts an answer, until the next prompt or the idle notification about a minute on.
+    A surface that carries the operator's keys can cover that. A subagent's hooks carry its
+    parent's session id and say nothing about the session."""
+    kind = payload.get("hook_event_name")
+    if not isinstance(payload.get("session_id"), str) or payload.get("agent_id"):
+        return None
+    if kind in ("UserPromptSubmit", "PreToolUse", "PostToolUse"):
+        return "working"
+    if kind in ("Stop", "SessionStart"):
+        return "idle"
+    if kind == "Notification":
+        what = payload.get("notification_type") if isinstance(payload.get("notification_type"), str) else ""
+        said = payload.get("message").lower() if isinstance(payload.get("message"), str) else ""
+        if "permission" in what or "permission" in said:
+            return "blocked"
+        if "idle" in what or "waiting for your input" in said:
+            return "idle"
+    return None
+
+
 PASTED = re.compile(r'<pasted_content id="([^"]*)">.*?(?:</pasted_content id="\1">|\Z)', re.S)
 INJECTED = re.compile(r"\s*<[A-Za-z][\w-]*[\s>]")
 

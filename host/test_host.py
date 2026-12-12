@@ -473,6 +473,101 @@ class HostTest(unittest.TestCase):
         self.assertEqual(self.ctl("agent", "1"), {})
         self.assertIsNone(self.ctl("list")["workspaces"][0]["terminals"][0]["session"])
 
+    # ---- what an agent is doing
+
+    def status(self, terminal=0, workspace=0):
+        t = self.ctl("list")["workspaces"][workspace]["terminals"][terminal]
+        return t["status"], t["guessed"]
+
+    def agent(self):
+        """A window whose terminal holds a session, with a program in it that swallows keys."""
+        w = self.window()
+        w.until("ready$")
+        w.type(b"cat > /dev/null\n")
+        self.assertEqual(self.ctl("agent", "1", "s1"), {})
+        return w
+
+    def leave(self, w):
+        w.type(b"\x03")
+        w.until("^C")  # a ctrl-c throws away what was typed with it
+        w.type(b"echo left-$((1 + 1))\n")
+        w.until("left-2")
+
+    def test_a_status_is_kept_listed_and_shown_on_the_status_line(self):
+        w = self.agent()
+        self.assertEqual(self.status(), ("unknown", False))
+        self.assertNotIn("unknown", w.screen()[-1])
+        for said in ("working", "blocked", "idle"):
+            self.assertEqual(self.ctl("status", "1", "s1", said), {})
+            self.assertEqual(self.status(), (said, False))
+            w.until(" 1 sh %s " % said)
+        self.leave(w)
+
+    def test_a_status_for_another_session_or_no_such_status_is_refused(self):
+        w = self.agent()
+        self.assertIn("does not hold that session", self.ctl("status", "1", "other", "working"))
+        self.assertIn("working, blocked, idle or unknown", self.ctl("status", "1", "s1", "dancing"))
+        self.assertIn("no terminal with that id", self.ctl("status", "9", "s1", "idle"))
+        self.assertEqual(self.status(), ("unknown", False))
+        self.leave(w)
+
+    def test_esc_to_a_working_agent_is_a_guess_that_it_is_idle_until_a_hook_says(self):
+        w = self.agent()
+        self.ctl("status", "1", "s1", "working")
+        w.type(b"abc")  # typing while it works says nothing
+        w.until("abc")
+        self.assertEqual(self.status(), ("working", False))
+        w.type(b"\x1b")
+        w.until(" 1 sh idle? ")
+        self.assertEqual(self.status(), ("idle", True))
+        self.ctl("status", "1", "s1", "working")  # the next hook is believed over the guess
+        self.assertEqual(self.status(), ("working", False))
+        self.leave(w)
+
+    def test_a_key_to_a_blocked_agent_is_a_guess_that_its_question_was_answered(self):
+        w = self.agent()
+        self.ctl("status", "1", "s1", "blocked")
+        w.type(b"\x1b[B")  # an arrow only moves between the answers
+        w.until("^[[B")
+        self.assertEqual(self.status(), ("blocked", False))
+        w.type(b"\r")
+        w.until(" 1 sh working? ")
+        self.assertEqual(self.status(), ("working", True))
+        self.ctl("status", "1", "s1", "blocked")
+        w.type(b"\x1b")  # esc declines
+        w.until(" 1 sh idle? ")
+        self.leave(w)
+
+    def test_keys_to_a_terminal_with_no_agent_guess_nothing(self):
+        w = self.window()
+        w.until("ready$")
+        w.type(b"cat > /dev/null\n")
+        w.type(b"\x1b")
+        self.assertEqual(self.status(), ("unknown", False))
+        self.leave(w)
+
+    def test_a_new_session_in_a_terminal_starts_with_no_status(self):
+        w = self.agent()
+        self.ctl("status", "1", "s1", "working")
+        self.ctl("agent", "1", "s2")
+        self.assertEqual(self.status(), ("unknown", False))
+        self.leave(w)
+
+    def test_an_agent_blocked_in_a_workspace_out_of_view_is_counted_on_the_status_line(self):
+        w = self.agent()
+        self.ctl("status", "1", "s1", "blocked")
+        other = os.path.join(self.tmp, "other")
+        os.mkdir(other)
+        self.ctl("workspace", "other", other)
+        w.until(" other  1 sh  +1 (1 blocked)")
+        self.ctl("status", "1", "s1", "idle")
+        w.type(b"echo x-$((2 + 3))\n")
+        w.until("x-5")
+        self.assertNotIn("blocked", w.screen()[-1])
+        w.type(b"exit\n")
+        w.until(" work ")
+        self.leave(w)
+
     def test_calls_the_host_cannot_do_are_refused_with_the_reason(self):
         w = self.window()
         w.until("ready$")

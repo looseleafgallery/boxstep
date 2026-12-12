@@ -80,6 +80,25 @@ class HookEventsTest(unittest.TestCase):
         self.assertEqual(self.events(hook_event_name="SessionStart", source="startup", agent_id="a1",
                                      agent_type="general-purpose"), [])
 
+    def test_what_a_hook_says_its_session_is_doing(self):
+        says = lambda **payload: adapter.activity(dict({"session_id": "s1"}, **payload))
+        for event in ("UserPromptSubmit", "PreToolUse", "PostToolUse"):
+            self.assertEqual(says(hook_event_name=event), "working")
+        for event in ("Stop", "SessionStart"):
+            self.assertEqual(says(hook_event_name=event), "idle")
+        self.assertEqual(says(hook_event_name="Notification", notification_type="permission_prompt",
+                              message="Claude needs your permission"), "blocked")
+        self.assertEqual(says(hook_event_name="Notification", message="Claude needs your permission to use Bash"), "blocked")
+        self.assertEqual(says(hook_event_name="Notification", notification_type="idle_prompt",
+                              message="Claude is waiting for your input"), "idle")
+        self.assertIsNone(says(hook_event_name="Notification", notification_type="agent_completed", message="tooling finished"))
+        self.assertIsNone(says(hook_event_name="SessionEnd"))
+        self.assertIsNone(says(hook_event_name="SubagentStop"))
+
+    def test_a_subagents_hooks_and_input_without_a_session_say_nothing_of_the_session(self):
+        self.assertIsNone(adapter.activity({"session_id": "s1", "hook_event_name": "PreToolUse", "agent_id": "a1"}))
+        self.assertIsNone(adapter.activity({"hook_event_name": "Stop"}))
+
     def test_a_fork_start_carries_its_source(self):
         (ev,) = self.events(hook_event_name="SessionStart", source="fork", session_title="dev")
         self.assertEqual(ev["source"], "fork")

@@ -687,6 +687,29 @@ exit 0
             {"hook_event_name": "SessionEnd", "session_id": "a", "reason": "other"}), **env)
         self.assertEqual(self.calls()[-1], "ctl agent 3")  # the terminal holds no session now
 
+    def test_each_hook_in_the_hosts_terminal_tells_the_host_what_the_session_is_doing(self):
+        env = self.host()
+        self.listed("")
+        hook = lambda **payload: self.boxstep("hook", "claude-code", stdin=json.dumps(dict(payload, session_id="a")), **env)
+        hook(hook_event_name="SessionStart", source="startup", agent_type="dev")
+        hook(hook_event_name="PreToolUse", tool_name="Bash")
+        hook(hook_event_name="Notification", notification_type="permission_prompt", message="Claude needs your permission")
+        hook(hook_event_name="PostToolUse", tool_name="Bash")
+        hook(hook_event_name="PreToolUse", tool_name="Task", agent_id="sub")  # a subagent's: not the session's
+        hook(hook_event_name="Stop")
+        hook(hook_event_name="SessionEnd", reason="other")
+        said = [c for c in self.calls() if c.startswith("ctl status") or c.startswith("ctl agent")]
+        self.assertEqual(said, ["ctl agent 3 a", "ctl status 3 a idle", "ctl status 3 a working", "ctl status 3 a blocked",
+                                "ctl status 3 a working", "ctl status 3 a idle", "ctl agent 3"])
+
+    def test_a_hook_outside_the_host_tells_it_nothing(self):
+        env = self.host()
+        del env["BOXSTEP_TERMINAL"]
+        for event in ("SessionStart", "PreToolUse", "Stop"):
+            res = self.boxstep("hook", "claude-code", stdin=json.dumps({"hook_event_name": event, "session_id": "a"}), **env)
+            self.assertEqual((res.returncode, res.stdout), (0, ""))
+        self.assertFalse(os.path.exists(os.path.join(self.tmp.name, "calls")))
+
     def test_outside_the_host_nothing_is_asked_of_it_and_no_workspace_is_recorded(self):
         env = self.host()
         del env["BOXSTEP_TERMINAL"]

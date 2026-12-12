@@ -294,7 +294,25 @@ def cmd_hook(name):
     mod = next((m for m in mods if getattr(m, "NAME", None) == name and hasattr(m, "hook_events")), None)
     if not mod:
         raise ValueError("no harness adapter named %r" % name)
-    events = mod.hook_events(json.load(sys.stdin))
+    payload = json.load(sys.stdin)
+    try:
+        return hooked(mods, mod, mod.hook_events(payload))
+    finally:
+        # After the events: a session's start is what tells the surface which pane holds it.
+        active(mods, mod, payload)
+
+
+def active(mods, harness, payload):
+    """Passes on what a hook says its session is doing, to a surface that can't see it."""
+    status = getattr(harness, "activity", lambda payload: None)(payload)
+    if not status:
+        return
+    place, surface = first(mods, "placement", os.environ)
+    if place and hasattr(surface, "activity"):
+        surface.activity(os.environ, place["pane"], payload["session_id"], status)
+
+
+def hooked(mods, mod, events):
     if not events:
         return 0
     idx = index.read()

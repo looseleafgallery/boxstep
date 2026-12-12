@@ -82,6 +82,47 @@ const Term = struct {
     /// The agent session running in it, as boxstep's hooks reported it. Empty for none.
     session: [128]u8 = undefined,
     session_len: usize = 0,
+    /// What that agent is doing, as its harness's hooks last said.
+    status: Status = .unknown,
+    /// True when `status` is the host's own guess, made from a key it carried, and not what
+    /// a hook said. See `guess`.
+    guessed: bool = false,
+
+    /// What a key the operator pressed does to an agent's status, when no hook will say.
+    ///
+    /// A harness reports that its agent started working, asked a question, or stopped. It
+    /// reports nothing when the operator interrupts: after esc the last hook still says
+    /// "working", and after a permission question is answered it still says "blocked" until
+    /// something else happens. The host carries those keys, so it can guess:
+    ///
+    ///   esc alone, to an agent working or blocked    -> probably idle
+    ///   enter or a printed key, to one blocked       -> probably working (the question was answered)
+    ///
+    /// A guess is marked as one, and the next hook replaces it.
+    fn guess(self: *Term, keys: []const u8) void {
+        if (self.session_len == 0 or keys.len != 1) return;
+        const key = keys[0];
+        const to: Status = switch (self.status) {
+            .working => if (key == 0x1b) .idle else return,
+            .blocked => if (key == 0x1b) .idle else if (key == '\r' or (key >= 0x20 and key < 0x7f)) .working else return,
+            else => return,
+        };
+        self.status = to;
+        self.guessed = true;
+    }
+};
+
+/// What an agent is doing.
+const Status = enum {
+    unknown,
+    working,
+    /// Waiting on an answer to a question of its own, such as a permission.
+    blocked,
+    idle,
+
+    fn named(name: []const u8) ?Status {
+        return std.meta.stringToEnum(Status, name);
+    }
 };
 
 fn sockaddr(path: *const sys.Path) error{TooLong}!c.sockaddr.un {
@@ -455,7 +496,11 @@ const Host = struct {
 
     fn toTerminal(self: *Host, bytes: []const u8) void {
         if (bytes.len == 0 or self.terms.len == 0) return;
-        sys.writeAll(self.terms[self.active].pty.master, bytes) catch {};
+        const term = self.terms[self.active];
+        sys.writeAll(term.pty.master, bytes) catch {};
+        const before = term.status;
+        term.guess(bytes);
+        if (term.status != before) self.dirty = true;
     }
 
     /// The key after the leader. A key that is no command does nothing.
@@ -638,9 +683,30 @@ const Host = struct {
                 } else {
                     const session = if (args.len == 2) args[1] else "";
                     if (session.len > term.session.len) return "the session's id is too long";
+                    if (!std.mem.eql(u8, session, term.session[0..term.session_len])) {
+                        term.status = .unknown; // another session's status says nothing of this one
+                        term.guessed = false;
+                    }
                     @memcpy(term.session[0..session.len], session);
                     term.session_len = session.len;
+                    self.dirty = true;
                 }
+                out.add("{}");
+                return null;
+            }
+            return "there is no terminal with that id";
+        }
+        if (std.mem.eql(u8, verb, "status") and args.len == 3) {
+            const id = std.fmt.parseInt(u64, args[0], 10) catch return "a terminal's id is a number";
+            const status = Status.named(args[2]) orelse return "a status is working, blocked, idle or unknown";
+            for (self.terms) |term| {
+                if (term.pty.id != id) continue;
+                // A hook can run in a process that only inherited this terminal's id, so the
+                // session it speaks for must be the one the terminal holds.
+                if (!std.mem.eql(u8, args[1], term.session[0..term.session_len])) return "that terminal does not hold that session";
+                term.status = status;
+                term.guessed = false;
+                self.dirty = true;
                 out.add("{}");
                 return null;
             }
@@ -688,7 +754,7 @@ const Host = struct {
                 jsonString(out, term.screen.title[0..term.screen.title_len]);
                 out.add(", \"session\": ");
                 if (term.session_len > 0) jsonString(out, term.session[0..term.session_len]) else out.add("null");
-                out.add("}");
+                out.fmt(", \"status\": \"{s}\", \"guessed\": {s}}}", .{ @tagName(term.status), if (term.guessed) "true" else "false" });
             }
             out.add("]}");
         }
@@ -727,9 +793,21 @@ const Host = struct {
             col = put(row, col, " ", attr);
             col = putUpTo(row, col, label(term), attr, 24);
             col = put(row, col, " ", attr);
+            // An agent's terminal says what the agent is doing; `?` marks the host's guess.
+            if (term.session_len > 0 and term.status != .unknown) {
+                col = put(row, col, @tagName(term.status), attr);
+                col = put(row, col, if (term.guessed) "? " else " ", attr);
+            }
         }
         if (self.workspaces.len > 1) {
             col = put(row, col, std.fmt.bufPrint(&buf, " +{d} ", .{self.workspaces.len - 1}) catch "", quiet);
+            // An agent waiting on an answer somewhere out of sight is the one thing worth
+            // saying about the workspaces not shown.
+            var waiting: usize = 0;
+            for (self.terms) |term| {
+                if (term.workspace != ws and term.session_len > 0 and term.status == .blocked) waiting += 1;
+            }
+            if (waiting > 0) col = put(row, col, std.fmt.bufPrint(&buf, "({d} blocked) ", .{waiting}) catch "", plain);
         }
         const keys = if (self.scroll) |top|
             std.fmt.bufPrint(&buf, "looking back {d} lines  q leaves ", .{self.terms[self.active].screen.history.count -| top}) catch ""

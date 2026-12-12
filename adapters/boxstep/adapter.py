@@ -84,11 +84,15 @@ def pane_ids(env):
 
 def panes(env):
     """Every terminal that holds an agent session, or None when the host can't be asked. The
-    host does not say what an agent is doing yet, so each one's status is unknown."""
+    status is what its harness's hooks last told the host: working, blocked, idle or unknown.
+    One that ends in `?` is the host's guess from a key the operator pressed, since no hook
+    fires at an interruption."""
     found = _terminals(env)
     if found is None:
         return None
-    return [dict(_row(ws, t), session_id=t["session"], status="unknown") for ws, t in found if t.get("session")]
+    return [dict(_row(ws, t), session_id=t["session"],
+                 status=(t.get("status") or "unknown") + ("?" if t.get("guessed") else ""))
+            for ws, t in found if t.get("session")]
 
 
 def terminals(env):
@@ -119,3 +123,9 @@ def session_in(env, pane, session_id):
     """Tells the host which agent session a terminal holds, or with None that it holds none.
     The host only knows what its terminals print; boxstep's hooks know what runs in them."""
     _call(env, "agent", str(pane), *([session_id] if session_id else []))
+
+
+def activity(env, pane, session_id, status):
+    """Tells the host what the agent session in a terminal is doing: working, blocked or idle.
+    The host refuses it for a terminal that holds another session."""
+    _call(env, "status", str(pane), session_id, status)

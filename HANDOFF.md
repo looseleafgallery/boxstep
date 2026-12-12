@@ -1,6 +1,6 @@
 # boxstep handoff
 
-Updated 2026-12-12T14:19Z.
+Updated 2026-12-12T14:33Z.
 
 ## State
 
@@ -35,9 +35,14 @@ Updated 2026-12-12T14:19Z.
   session started in a host terminal is placed there and its workspace is recorded: a
   `workspaces` record in `index.json`, `workspace` on the session and its instance, and on
   every row of `agents --json`. The index version is still 1 and herdr's linked terminals are
-  still there; both change at the cut-over. Next, as its own pull request: an agent's
-  activity from hooks, with the host's hint for an interruption. Then stage 5, the rest of
-  what the herdr adapter does. Detail: `host/HANDOFF.md`.
+  still there; both change at the cut-over. Detail: `host/HANDOFF.md`.
+- **An agent's activity from hooks** (2026-12-12T14:33Z): each hook of a session in a host terminal tells the
+  host whether the session is working, blocked or idle, and the host names it on the status
+  line and in `agents --json` (`observed`). No hook fires at an interruption, so the host
+  guesses from esc and from a key to a blocked agent, and marks the guess with `?`. The hook
+  now has to be registered for PreToolUse, PostToolUse, Notification and Stop too:
+  `adapters/claude-code/HANDOFF.md`. Next is stage 5, the rest of what the herdr adapter
+  does. Detail: `host/HANDOFF.md`.
 - **A session moved to the background joins its instance** (2026-12-11T21:22Z): one whose own
   record names nothing is placed by the earlier session's `continued-in`, instead of staying a
   pending row for good. Detail: `core/HANDOFF.md`.

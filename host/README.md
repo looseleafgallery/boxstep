@@ -35,6 +35,7 @@ More are made with `ctl`, which is also how the rest of boxstep talks to the hos
     boxstep-host ctl open site -- htop                 # one more terminal in it
     boxstep-host ctl view 4                            # bring terminal 4 into view
     boxstep-host ctl agent 4 SESSION                   # note the agent session terminal 4 holds
+    boxstep-host ctl status 4 SESSION working          # note what that agent is doing
 
 A terminal starts in its workspace's folder, with `BOXSTEP_WORKSPACE` and
 `BOXSTEP_WORKSPACE_FOLDER` beside `BOXSTEP_TERMINAL` in its environment. A workspace goes when
@@ -148,6 +149,11 @@ the same functions the keys use (`open`, `view`), write the JSON answer into `ou
 whatever words it is given. Add a line to the usage text in `main.zig`, the call to
 `core/CARD.md`, and a test in `test_host.py` (the `ctl` helper there). If the Python core is to
 use it, it goes through `adapters/boxstep/adapter.py`.
+
+**What an agent is doing.** It arrives, it is not read off the screen: the harness's hooks
+run `boxstep hook`, which calls `ctl status`. The host adds one thing, in `Term.guess`: what
+a key it carries says when no hook will. To change a guess or add one, change that function
+and its tests in `test_host.py` ("what an agent is doing").
 
 **Something on the status line.** `statusLine` in `loop.zig` fills one row of cells with `put`.
 It is drawn like any other row, so there is nothing else to do.
