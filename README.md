@@ -61,12 +61,15 @@ One linked to an agent carries that agent's handle; `L` links one, `u` makes it 
 | `adapters/claude-code/adapter.py` | Claude Code as a harness: its hook input as session events |
 | `adapters/herdr/agent-focus.sh` | jumps to the pane running a named session |
 | `adapters/claude-code/herdr-answers-guard.py` | Claude Code hook that keeps sessions from writing answers |
+| [`host/`](host/README.md) | `boxstep-host`, boxstep's own terminal host and its client, in Zig: stage 1 of the move off herdr, not used by the rest yet |
+| [`docs/terminal-host.md`](docs/terminal-host.md) | the design of that move: terminals, workspaces, the host's parts, the stages |
 
 Lists and cards are stored in `~/.cache/herdr-inbox` (or `$XDG_CACHE_HOME/herdr-inbox`), the index
 in `~/.local/state/boxstep` (or `$XDG_STATE_HOME/boxstep`). Nothing outside this repo reads or
 writes their files: use `herdr-inbox-ingest` and `boxstep`.
 
-Code that names a multiplexer or an agent harness belongs under `adapters/`. `core/` still calls
+Code that names another multiplexer or an agent harness belongs under `adapters/`; boxstep's own
+terminal host is `host/`. `core/` still calls
 herdr and reads Claude Code's session id in a few places; those move out in later steps.
 
 ## Install
@@ -94,4 +97,4 @@ without a file removes it.
 
 ## Tests
 
-    python3 -m unittest core/test_inbox.py core/test_index.py core/test_threads.py core/test_answers.py core/test_ui.py adapters/claude-code/test_herdr_answers_guard.py adapters/claude-code/test_adapter.py adapters/claude-code/test_measure_hooks.py adapters/herdr/test_adapter.py test_install.py
+    python3 -m unittest core/test_inbox.py core/test_index.py core/test_threads.py core/test_answers.py core/test_ui.py adapters/claude-code/test_herdr_answers_guard.py adapters/claude-code/test_adapter.py adapters/claude-code/test_measure_hooks.py adapters/herdr/test_adapter.py test_install.py host/test_host.py

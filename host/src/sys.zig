@@ -1,0 +1,166 @@
+//! The few things every other file needs from the operating system: where boxstep keeps its
+//! files, and reads and writes that finish what they start.
+const std = @import("std");
+const builtin = @import("builtin");
+const c = std.c;
+
+// libc calls the standard library has no public name for.
+pub extern "c" fn posix_openpt(flags: c_int) c_int;
+pub extern "c" fn grantpt(fd: c_int) c_int;
+pub extern "c" fn unlockpt(fd: c_int) c_int;
+pub extern "c" fn ptsname(fd: c_int) ?[*:0]u8;
+
+/// A terminal's settings, as libc's `struct termios`. Only libc looks inside: this program gets
+/// them, has libc change them, and puts them back. So it is just room for the bytes, and more
+/// room than any libc needs (glibc's is 60 bytes, macOS's 72). The standard library's own
+/// `termios` is not used because on Linux it is the kernel's layout, which is shorter than
+/// glibc's: handing that to glibc lets it write past the end.
+pub const Termios = extern struct { bytes: [256]u8 align(8) = @splat(0) };
+pub extern "c" fn tcgetattr(fd: c_int, settings: *Termios) c_int;
+pub extern "c" fn tcsetattr(fd: c_int, when: c_int, settings: *const Termios) c_int;
+pub extern "c" fn cfmakeraw(settings: *Termios) void;
+/// "Change once pending output is written": 1 on Linux and macOS. The other choice, FLUSH, also
+/// throws away input not yet read, which would lose what was typed while the client started.
+pub const TCSADRAIN = 1;
+pub extern "c" fn tcgetpgrp(fd: c_int) c.pid_t;
+pub extern "c" fn setenv(name: [*:0]const u8, value: [*:0]const u8, overwrite: c_int) c_int;
+// Declared here because a request number does not fit a C int on macOS.
+pub extern "c" fn ioctl(fd: c_int, request: c_ulong, ...) c_int;
+
+/// The three ioctl requests a terminal host needs. Their numbers differ by system, and the
+/// standard library does not name all of them on macOS, so they are spelled out here.
+const Requests = struct { get_size: c_ulong, set_size: c_ulong, set_controlling: c_ulong };
+pub const request: Requests = switch (builtin.os.tag) {
+    .linux => .{ .get_size = c.T.IOCGWINSZ, .set_size = c.T.IOCSWINSZ, .set_controlling = c.T.IOCSCTTY },
+    // from <sys/ttycom.h>: _IOR('t', 104, struct winsize), _IOW('t', 103, ...), _IO('t', 97)
+    .macos => .{ .get_size = 0x40087468, .set_size = 0x80087467, .set_controlling = 0x20007461 },
+    else => @compileError("boxstep-host runs on Linux and macOS"),
+};
+
+pub const max_path = 512;
+
+/// A path as libc wants it: bytes with a zero after them, kept in the struct itself.
+pub const Path = struct {
+    buf: [max_path]u8 = undefined,
+    len: usize = 0,
+
+    pub fn z(self: *const Path) [*:0]const u8 {
+        return @ptrCast(self.buf[0..self.len :0]);
+    }
+
+    pub fn slice(self: *const Path) []const u8 {
+        return self.buf[0..self.len];
+    }
+
+    pub fn from(comptime fmt: []const u8, args: anytype) error{TooLong}!Path {
+        var p: Path = .{};
+        const out = std.fmt.bufPrint(p.buf[0 .. max_path - 1], fmt, args) catch return error.TooLong;
+        p.len = out.len;
+        p.buf[p.len] = 0;
+        return p;
+    }
+};
+
+fn env(name: [*:0]const u8) ?[]const u8 {
+    const value = c.getenv(name) orelse return null;
+    const text = std.mem.span(value);
+    return if (text.len == 0) null else text;
+}
+
+/// boxstep's state folder, the one the index is in: $XDG_STATE_HOME/boxstep, else
+/// ~/.local/state/boxstep.
+pub fn stateDir() error{ TooLong, NoHome }!Path {
+    if (env("XDG_STATE_HOME")) |base| return Path.from("{s}/boxstep", .{base});
+    const home = env("HOME") orelse return error.NoHome;
+    return Path.from("{s}/.local/state/boxstep", .{home});
+}
+
+/// The socket a client finds the host on: the file BOXSTEP_HOST_SOCKET names, else `host.sock`
+/// in the state folder.
+pub fn socketPath() error{ TooLong, NoHome }!Path {
+    if (env("BOXSTEP_HOST_SOCKET")) |named| return Path.from("{s}", .{named});
+    const dir = try stateDir();
+    return Path.from("{s}/host.sock", .{dir.slice()});
+}
+
+/// Makes a folder and those above it, for this person only. A folder that is there is fine.
+pub fn makeDirs(path: []const u8) void {
+    var i: usize = 1;
+    while (i <= path.len) : (i += 1) {
+        if (i == path.len or path[i] == '/') {
+            const part = Path.from("{s}", .{path[0..i]}) catch return;
+            _ = c.mkdir(part.z(), 0o700);
+        }
+    }
+}
+
+pub fn dirOf(path: []const u8) []const u8 {
+    const cut = std.mem.lastIndexOfScalar(u8, path, '/') orelse return ".";
+    return if (cut == 0) "/" else path[0..cut];
+}
+
+/// Writes all of `bytes`, however many calls that takes. `write` may take only part of what it is
+/// given, and may be cut short by a signal; neither is an error.
+pub fn writeAll(fd: c_int, bytes: []const u8) error{WriteFailed}!void {
+    var done: usize = 0;
+    while (done < bytes.len) {
+        const n = c.write(fd, bytes.ptr + done, bytes.len - done);
+        if (n < 0) {
+            switch (c.errno(n)) {
+                .INTR => continue,
+                .AGAIN => {
+                    // the other end is full: wait until it can take more
+                    var fds = [_]c.pollfd{.{ .fd = fd, .events = c.POLL.OUT, .revents = 0 }};
+                    _ = c.poll(&fds, 1, -1);
+                    continue;
+                },
+                else => return error.WriteFailed,
+            }
+        }
+        done += @intCast(n);
+    }
+}
+
+/// Reads once. Returns the bytes read, an empty slice at the end of the stream, or null when the
+/// read failed for good. A read cut short by a signal is tried again.
+pub fn readSome(fd: c_int, buf: []u8) ?[]u8 {
+    while (true) {
+        const n = c.read(fd, buf.ptr, buf.len);
+        if (n >= 0) return buf[0..@intCast(n)];
+        if (c.errno(n) == .INTR) continue;
+        return null;
+    }
+}
+
+pub fn getSize(fd: c_int) ?c.winsize {
+    var size: c.winsize = undefined;
+    if (ioctl(fd, request.get_size, &size) != 0) return null;
+    return size;
+}
+
+pub fn setSize(fd: c_int, rows: u16, cols: u16) void {
+    const size: c.winsize = .{ .row = rows, .col = cols, .xpixel = 0, .ypixel = 0 };
+    _ = ioctl(fd, request.set_size, &size);
+}
+
+/// Marks a descriptor so a program started later does not inherit it.
+pub fn closeOnExec(fd: c_int) void {
+    _ = c.fcntl(fd, c.F.SETFD, @as(c_int, c.FD_CLOEXEC));
+}
+
+test "a path keeps its zero" {
+    const p = try Path.from("{s}/x", .{"/tmp"});
+    try std.testing.expectEqualStrings("/tmp/x", p.slice());
+    try std.testing.expectEqual(0, p.z()[6]);
+}
+
+test "a path that is too long is refused" {
+    const long: [max_path]u8 = @splat('a');
+    try std.testing.expectError(error.TooLong, Path.from("{s}", .{long[0..]}));
+}
+
+test "the folder a path is in" {
+    try std.testing.expectEqualStrings("/a/b", dirOf("/a/b/c.sock"));
+    try std.testing.expectEqualStrings("/", dirOf("/c.sock"));
+    try std.testing.expectEqualStrings(".", dirOf("c.sock"));
+}

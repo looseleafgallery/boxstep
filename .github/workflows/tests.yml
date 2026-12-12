@@ -13,5 +13,9 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: python3 -m unittest core/test_inbox.py core/test_index.py core/test_threads.py core/test_answers.py core/test_ui.py adapters/claude-code/test_herdr_answers_guard.py adapters/claude-code/test_adapter.py adapters/claude-code/test_measure_hooks.py adapters/herdr/test_adapter.py test_install.py
+      # Zig from PyPI, pinned: the host in host/ is built first so its end-to-end tests run
+      - run: python3 -m venv "$RUNNER_TEMP/zig" && "$RUNNER_TEMP/zig/bin/pip" install ziglang==0.17.1
+      - run: cd host && "$RUNNER_TEMP/zig/bin/python" -m ziglang fmt --check src build.zig && "$RUNNER_TEMP/zig/bin/python" -m ziglang build && "$RUNNER_TEMP/zig/bin/python" -m ziglang build test
+      - run: test -x host/zig-out/bin/boxstep-host
+      - run: python3 -m unittest core/test_inbox.py core/test_index.py core/test_threads.py core/test_answers.py core/test_ui.py adapters/claude-code/test_herdr_answers_guard.py adapters/claude-code/test_adapter.py adapters/claude-code/test_measure_hooks.py adapters/herdr/test_adapter.py test_install.py host/test_host.py
       - run: bash -n install.sh && bash -n check.sh

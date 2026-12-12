@@ -1,6 +1,6 @@
 # boxstep handoff
 
-Updated 2026-12-12T00:38Z.
+Updated 2026-12-12T04:49Z.
 
 ## State
 
@@ -10,9 +10,14 @@ Updated 2026-12-12T00:38Z.
   own terminals) in place of herdr's workspaces and of links. It is built in stages, each its own
   pull request, and herdr stays usable until the stage that removes its adapter. Stage 0 is
   here: `adapters/claude-code/measure-hooks.py` logs what Claude Code's hooks report, to learn
-  whether they can be the only source of an agent's activity. Not run against a real session
-  yet; how to, and what to cover: `adapters/claude-code/HANDOFF.md`. The design is not in this
-  repo yet; it lands in `docs/` with stage 1.
+  whether they can be the only source of an agent's activity; how to run it, and what to
+  cover: `adapters/claude-code/HANDOFF.md`. The operator ran it on one real session
+  (2026-12-12): an ordinary turn read correctly; a permission question, esc, `/clear` and a
+  background task are not measured yet. The design is `docs/terminal-host.md`.
+- **Stage 1, the terminal host** (2026-12-12T04:49Z): `host/`, in Zig, builds `boxstep-host`.
+  `boxstep-host attach` gives one shell that keeps running when the window closes and is found
+  again by the next attach. Nothing else uses it yet and `install.sh` does not build it; herdr
+  is still the surface. Next is stage 2, the screen kept in memory. Detail: `host/HANDOFF.md`.
 - **A session moved to the background joins its instance** (2026-12-11T21:22Z): one whose own
   record names nothing is placed by the earlier session's `continued-in`, instead of staying a
   pending row for good. Detail: `core/HANDOFF.md`.
@@ -87,7 +92,7 @@ Updated 2026-12-12T00:38Z.
     `a` answers a thread from the view with a line bound to the version shown (`go 3@2`).
     Next: retire the old pane and picker for agents' items once the operator has used the view.
 - Area handoffs: `core/HANDOFF.md`, `adapters/herdr/pick/HANDOFF.md`,
-  `adapters/claude-code/HANDOFF.md`.
+  `adapters/claude-code/HANDOFF.md`, `host/HANDOFF.md`.
 
 ## Known gaps against the rules in CLAUDE.md
 

@@ -1,0 +1,8 @@
+.{
+    .name = .boxstep_host,
+    .version = "0.1.0",
+    .fingerprint = 0xfeb60968b62a39cc,
+    .minimum_zig_version = "0.17.1",
+    .dependencies = .{},
+    .paths = .{ "build.zig", "build.zig.zon", "src" },
+}
