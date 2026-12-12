@@ -24,6 +24,6 @@ The decision inbox: its app, its contract and its store. The README is the map.
 
 ## Tests
 
-`python3 -m unittest core/test_inbox.py core/test_index.py core/test_threads.py core/test_answers.py core/test_ui.py adapters/claude-code/test_herdr_answers_guard.py adapters/claude-code/test_adapter.py adapters/claude-code/test_measure_hooks.py adapters/herdr/test_adapter.py test_install.py host/test_host.py`,
+`python3 -m unittest core/test_inbox.py core/test_index.py core/test_threads.py core/test_answers.py core/test_ui.py adapters/claude-code/test_herdr_answers_guard.py adapters/claude-code/test_adapter.py adapters/claude-code/test_measure_hooks.py adapters/herdr/test_adapter.py adapters/boxstep/test_adapter.py test_install.py host/test_host.py`,
 then `./check.sh` on a machine where `install.sh` has run. `host/test_host.py` is skipped until
 the host is built: `cd host && zig build && zig build test` (Zig 0.17.1; `host/README.md`).

@@ -1,6 +1,6 @@
 # boxstep handoff
 
-Updated 2026-12-12T05:33Z.
+Updated 2026-12-12T14:19Z.
 
 ## State
 
@@ -27,8 +27,17 @@ Updated 2026-12-12T05:33Z.
   and draws the client's whole screen itself, the one in view and a status line, sending only
   what changed. ctrl-b is the leader key (new, next, previous, by number, look back, detach).
   The key, the commands and the status line were picked to have something to try and are the
-  operator's to change. Next is stage 4: workspaces, in the store and in the host, and the
-  agent's activity from hooks. Detail: `host/HANDOFF.md`.
+  operator's to change. Detail: `host/HANDOFF.md`.
+- **Stage 4, workspaces** (2026-12-12T14:19Z): the host groups its terminals into workspaces (a name and a
+  folder), and `boxstep-host ctl` lets anything ask a running host what it holds or tell it
+  to open something. `adapters/boxstep/adapter.py` is the host as a surface. It answers only
+  for a caller inside one of the host's terminals, so herdr works as before everywhere else. A
+  session started in a host terminal is placed there and its workspace is recorded: a
+  `workspaces` record in `index.json`, `workspace` on the session and its instance, and on
+  every row of `agents --json`. The index version is still 1 and herdr's linked terminals are
+  still there; both change at the cut-over. Next, as its own pull request: an agent's
+  activity from hooks, with the host's hint for an interruption. Then stage 5, the rest of
+  what the herdr adapter does. Detail: `host/HANDOFF.md`.
 - **A session moved to the background joins its instance** (2026-12-11T21:22Z): one whose own
   record names nothing is placed by the earlier session's `continued-in`, instead of staying a
   pending row for good. Detail: `core/HANDOFF.md`.
@@ -128,7 +137,7 @@ Carried over as they were, on purpose: this move changes no behaviour. Each is a
 
 ## Tested
 
-- `python3 -m unittest core/test_inbox.py core/test_index.py adapters/claude-code/test_herdr_answers_guard.py adapters/claude-code/test_adapter.py adapters/herdr/test_adapter.py test_install.py`.
+- `python3 -m unittest core/test_inbox.py core/test_index.py adapters/claude-code/test_herdr_answers_guard.py adapters/claude-code/test_adapter.py adapters/herdr/test_adapter.py adapters/boxstep/test_adapter.py test_install.py`.
 - 2026-12-05, the index: the hook run by real headless Claude Code 2.1.337 sessions against a
   scratch state folder: a fresh start made an instance, a resume and its end kept it, and a second
   fresh start continued it. Not tested: the hook in an interactive session or inside herdr (so

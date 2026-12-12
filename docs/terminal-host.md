@@ -47,9 +47,13 @@ Decisions that shape these:
 
 ### In the store
 
-Proposed, not yet built: a `workspaces` record in `index.json`; a `workspace` pointer on each
-instance; a session's placement names a terminal id; the `terminals` links go; of terminals the
-store keeps only `terminal_seq`, the last id given. The index version becomes 2.
+Built in stage 4: a `workspaces` record in `index.json` (name, folder, when first seen); a
+`workspace` pointer on each session started in one and on its instance; a session's placement
+names a terminal id; of terminals the store keeps only `terminal_seq`, the last id given. The
+store holds no list of a workspace's agents: they are the instances that point at it.
+
+Left for the cut-over (stage 6), because herdr's linked terminals still use them until then:
+the `terminals` links go, and the index version becomes 2.
 
 ## The parts
 
@@ -87,7 +91,7 @@ Each is its own pull request. herdr stays usable until stage 6.
 | 1. One terminal that survives | Host, client, socket. One shell that outlives the window |
 | 2. The screen in memory | Parser and screen model: the host knows what a terminal shows, attached or not |
 | 3. Several terminals | The host draws the client's whole screen, sending only what changed. Switching, a leader key, a first status line, looking back through the scrollback |
-| 4. Workspaces | The workspace in the store and in the host; agents started in a workspace |
+| 4. Workspaces | The workspace in the store and in the host; agents started in a workspace; `boxstep-host ctl`, the way the Python core asks the host things. An agent's activity from hooks, with the hint for an interruption, follows as its own pull request |
 | 5. Parity | Everything the herdr adapter does today, done by the host |
 | 6. Cut over | The herdr adapter and its plugins go |
 | 7. Upgrade in place | The host replaces itself without losing terminals |

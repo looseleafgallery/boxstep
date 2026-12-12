@@ -482,6 +482,39 @@ class InvariantTest(unittest.TestCase):
         self.assertEqual(index.next_handle(idx, "dev") in idx["instances"], False)
 
 
+class WorkspaceTest(unittest.TestCase):
+    def setUp(self):
+        self.idx = index.empty()
+
+    def instance_of(self, sid):
+        return self.idx["sessions"][sid].get("instance")
+
+    def test_a_session_started_in_a_workspace_records_it_and_its_instance_points_at_it(self):
+        start(self.idx, "a", workspace={"name": "app", "folder": "/code/app"})
+        self.assertEqual(self.idx["workspaces"], {"app": {"folder": "/code/app", "created_at": "2026-01-01T00:00:00Z"}})
+        self.assertEqual((self.idx["sessions"]["a"]["workspace"], self.idx["instances"]["dev"]["workspace"]), ("app", "app"))
+
+    def test_a_workspace_takes_any_number_of_instances_and_keeps_its_first_time(self):
+        start(self.idx, "a", workspace={"name": "app", "folder": "/code/app"})
+        start(self.idx, "b", role="qa", now="2026-01-02T00:00:00Z", workspace={"name": "app", "folder": "/code/app"})
+        self.assertEqual([self.idx["instances"][h]["workspace"] for h in ("dev", "qa")], ["app", "app"])
+        self.assertEqual(self.idx["workspaces"]["app"]["created_at"], "2026-01-01T00:00:00Z")
+
+    def test_an_instance_goes_where_its_next_session_starts(self):
+        start(self.idx, "a", workspace={"name": "app", "folder": "/code/app"})
+        index.session_ended(self.idx, "a", "other", "2026-01-01T00:00:01Z")
+        start(self.idx, "b", now="2026-01-01T00:00:02Z", workspace={"name": "site", "folder": "/code/site"})
+        self.assertEqual((self.instance_of("b"), self.idx["instances"]["dev"]["workspace"]), ("dev", "site"))
+        self.assertEqual(sorted(self.idx["workspaces"]), ["app", "site"])  # a workspace is remembered
+
+    def test_a_session_outside_any_workspace_records_none(self):
+        start(self.idx, "a")
+        start(self.idx, "b", role="qa", workspace=None)
+        self.assertNotIn("workspaces", self.idx)
+        self.assertNotIn("workspace", self.idx["sessions"]["a"])
+        self.assertNotIn("workspace", self.idx["instances"]["qa"])
+
+
 class CommandTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -610,6 +643,59 @@ class CommandTest(unittest.TestCase):
         got = {r["handle"]: (r["state"], r["waiting"], r["oldest_waiting"], r["pane"]) for r in doc["agents"]}
         self.assertEqual(got, {"dev": ("live", 0, None, None), "ops": ("idle", 0, None, None),
                                "qa": ("orphan", 2, "2026-01-01T00:00:00Z", None)})
+
+    def host(self):
+        """A stand-in for boxstep's terminal host: it writes down each call, and lists what
+        `HOST_LIST` holds."""
+        path = os.path.join(self.tmp.name, "boxstep-host")
+        with open(path, "w") as f:
+            f.write("""#!/bin/sh
+echo "$*" >> "$HOME/calls"
+[ "$2" = list ] && cat "$HOME/list"
+exit 0
+""")
+        os.chmod(path, 0o755)
+        return {"BOXSTEP_HOST_BIN": path, "BOXSTEP_TERMINAL": "3", "BOXSTEP_WORKSPACE": "app",
+                "BOXSTEP_WORKSPACE_FOLDER": "/code/app"}
+
+    def listed(self, session):
+        with open(os.path.join(self.tmp.name, "list"), "w") as f:
+            json.dump({"view": 3, "workspaces": [{"name": "app", "folder": "/code/app", "terminals": [
+                {"id": 3, "pid": 1, "name": "claude", "title": "", "session": session},
+                {"id": 4, "pid": 2, "name": "sh", "title": "", "session": ""}]}]}, f)
+
+    def calls(self):
+        with open(os.path.join(self.tmp.name, "calls")) as f:
+            return [line.strip() for line in f]
+
+    def test_a_session_started_in_the_hosts_terminal_joins_its_workspace_and_the_host_is_told(self):
+        env = self.host()
+        self.listed("")
+        self.boxstep("hook", "claude-code", stdin=json.dumps(
+            {"hook_event_name": "SessionStart", "session_id": "a", "source": "startup", "agent_type": "dev"}), **env)
+        idx = self.index()
+        self.assertEqual(idx["workspaces"]["app"]["folder"], "/code/app")
+        self.assertEqual((idx["instances"]["dev"]["workspace"], idx["sessions"]["a"]["workspace"]), ("app", "app"))
+        self.assertEqual(idx["sessions"]["a"]["placement"], {"surface": "boxstep", "pane": "3"})
+        self.assertIn("ctl agent 3 a", self.calls())
+        self.listed("a")
+        doc = json.loads(self.boxstep("agents", "--json", **env).stdout)
+        self.assertEqual([(r["handle"], r["state"], r["pane"], r["workspace"]) for r in doc["agents"]],
+                         [("dev", "live", "3", "app")])
+        self.assertEqual([(t["pane"], t["workspace"], t["dir"]) for t in doc["terminals"]], [("4", "app", "app")])
+        self.boxstep("hook", "claude-code", stdin=json.dumps(
+            {"hook_event_name": "SessionEnd", "session_id": "a", "reason": "other"}), **env)
+        self.assertEqual(self.calls()[-1], "ctl agent 3")  # the terminal holds no session now
+
+    def test_outside_the_host_nothing_is_asked_of_it_and_no_workspace_is_recorded(self):
+        env = self.host()
+        del env["BOXSTEP_TERMINAL"]
+        self.hook(hook_event_name="SessionStart", session_id="a", source="startup", agent_type="dev")
+        self.boxstep("hook", "claude-code", stdin=json.dumps(
+            {"hook_event_name": "SessionStart", "session_id": "b", "source": "startup", "agent_type": "dev"}), **env)
+        self.boxstep("agents", "--json", **env)
+        self.assertNotIn("workspaces", self.index())
+        self.assertFalse(os.path.exists(os.path.join(self.tmp.name, "calls")))
 
     def test_agents_finds_a_live_sessions_pane_by_id_or_by_where_it_started(self):
         fake = os.path.join(self.tmp.name, "adapters")

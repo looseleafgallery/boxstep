@@ -165,6 +165,8 @@ def _placed(idx, sid, handle):
     _shown(idx, handle)
     session.pop("pending", None)
     session.pop("child_of", None)
+    if session.get("workspace"):
+        idx["instances"][handle]["workspace"] = session["workspace"]
 
 
 def _place_fresh(idx, sid, now):
@@ -184,10 +186,35 @@ def _place_fresh(idx, sid, now):
 def session_started(idx, ev, now=None):
     """SessionStarted. `ev`: session_id, source, role, title, harness, transcript_path, placement,
     pid, pid_started (when that process began, as the harness adapter words it), ancestors (the
-    pids above pid). Returns {handle, session_id, created, earlier}; handle
+    pids above pid), workspace ({"name", "folder"} where the surface groups its terminals, else
+    None). Returns {handle, session_id, created, earlier}; handle
     is None for a session that is pending or a child. Returns None when a session with no role
     has nothing to join."""
     now = now or now_iso()
+    result = _session_started(idx, ev, now)
+    _joined(idx, ev["session_id"], ev.get("workspace"), now)
+    return result
+
+
+def _joined(idx, sid, workspace, now):
+    """A session runs in a workspace: a named folder of the surface's that holds agents and the
+    operator's own terminals. The workspace is recorded, with its folder, the first time a
+    session is seen in it, and the session's instance points at it. An instance is where its
+    session last started: one that starts somewhere else takes the instance along. Nothing is
+    refused; any number of instances can point at one workspace."""
+    session = idx["sessions"].get(sid)
+    name = (workspace or {}).get("name")
+    if not session or not name:
+        return
+    session["workspace"] = name
+    record = idx.setdefault("workspaces", {}).setdefault(name, {"folder": None, "created_at": now})
+    if workspace.get("folder"):
+        record["folder"] = workspace["folder"]
+    if session.get("instance"):
+        idx["instances"][session["instance"]]["workspace"] = name
+
+
+def _session_started(idx, ev, now):
     sid, place = ev["session_id"], ev.get("placement")
     known = idx["sessions"].get(sid)
     if known:
