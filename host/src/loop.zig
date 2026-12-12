@@ -726,7 +726,7 @@ const Host = struct {
         const pid = c.fork();
         if (pid == 0) {
             _ = c.dup2(ends[1], 1);
-            _ = c.dup2(ends[1], 2); // what it says when it fails is no count, and is dropped
+            _ = c.dup2(ends[1], 2); // a failure's last line is the reason host.log gets
             _ = sys.execvp("boxstep", &argv);
             c._exit(127);
         }
@@ -758,12 +758,17 @@ const Host = struct {
                 return;
             }
         }
-        const said = run.*;
+        self.endCount();
+    }
+
+    /// Ends the run of `boxstep waiting` and takes its count, or, when it gives none, shows
+    /// `? waiting` and writes why to host.log, once for each new reason.
+    fn endCount(self: *Host) void {
+        const said = self.counting.?;
         const exited = self.stopCount();
         const text = std.mem.trim(u8, said.said[0..said.len], " \n");
         const count: ?u32 = if (exited.ok and !said.over) std.fmt.parseInt(u32, text, 10) catch null else null;
         if (count) |n| return self.setWaiting(n, false);
-        // It could not say. The reason goes to host.log, once for each new reason.
         var why_buf: [200]u8 = undefined;
         const last = if (std.mem.lastIndexOfScalar(u8, text, '\n')) |at| text[at + 1 ..] else text;
         const why = std.fmt.bufPrint(&why_buf, "boxstep waiting {s}: {s}", .{ exited.how, if (last.len > 0) last else "it printed nothing" }) catch "boxstep waiting failed";
@@ -822,11 +827,7 @@ const Host = struct {
     /// that has gone on too long.
     fn tick(self: *Host) void {
         if (self.counting) |run| {
-            if (now() - run.started > count_limit) {
-                _ = self.stopCount();
-                sys.writeAll(2, "boxstep waiting took too long, and was killed\n") catch {};
-                self.setWaiting(null, true);
-            }
+            if (now() - run.started > count_limit) self.endCount();
         } else if (self.client != null and now() >= self.count_due) self.startCount();
     }
 
@@ -1386,8 +1387,8 @@ const Host = struct {
         if (col + 2 + keys.len <= row.len) _ = put(row, row.len - keys.len, keys, if (self.scroll != null) marked else quiet);
     }
 
-    /// `<n> waiting`, when anything waits on the operator. Nothing when nothing does, or when
-    /// `boxstep waiting` could not say.
+    /// `<n> waiting` when anything waits on the operator, `? waiting` when the count could
+    /// not be read, and nothing when nothing waits or no count has come yet.
     fn putWaiting(self: *const Host, row: []Cell, col: usize, buf: []u8) usize {
         // A count that could not be read must not look like nothing waiting; host.log says why.
         if (self.count_failed) return put(row, col, " ? waiting ", .{ .style = .{ .inverse = true, .bold = true } });

@@ -177,8 +177,8 @@ When `boxstep` is not on that PATH, or the view exits with an error, the status 
 in a sentence until the next key, and the terminal in view stays. While a window is
 attached the host runs `boxstep waiting` every two seconds, and its status line shows
 `<n> waiting` when that count is above 0 and nothing about waiting when it is 0. When
-`boxstep waiting` can't give a count (it exits non-zero, can't be run, or prints something
-else) the status line shows `? waiting` until it can, and the host writes
+`boxstep waiting` can't give a count (it exits non-zero, can't be run, prints something
+else, or has not finished after 10 seconds, when the host kills it) the status line shows `? waiting` until it can, and the host writes
 `boxstep waiting <how it ended>: <the last line it printed>` to `host.log`, once for each new
 reason. That output is the only way the host learns the count. ctrl-b `[` does nothing over
 the threads view. `boxstep-host serve`

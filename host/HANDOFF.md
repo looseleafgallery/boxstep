@@ -1,6 +1,6 @@
 # Terminal host handoff
 
-Updated 2026-12-12T17:22Z.
+Updated 2026-12-12T17:47Z.
 
 ## State
 
@@ -104,6 +104,8 @@ Stages 1 to 5 and 7 of [`docs/terminal-host.md`](../docs/terminal-host.md).
   nothing waiting, and its reason goes to stderr, which is `host.log`, once for each new
   reason (`count_failed`, `count_why`; `-2` in `host.resume`). ctrl-b `[` does nothing over
   the threads view, so its `q` always reaches the view.
+  Round 3 (2026-12-12T17:47Z): a run that times out goes the same way as any other failure (`endCount`):
+  `boxstep waiting did not finish, and was killed: <last line>`, once for each new reason.
 
 How it works, the order to read it in, and how to add to it: [`README.md`](README.md).
 

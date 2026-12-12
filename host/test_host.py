@@ -1047,8 +1047,46 @@ class HostTest(unittest.TestCase):
         except FileNotFoundError:
             return ""
 
+    def counted(self, waiting="exec %s waiting" % CORE):
+        """Puts a `boxstep` first on the PATH that notes each `boxstep waiting` the host starts,
+        then runs `waiting` (by default this checkout's). Returns how many have started so far."""
+        wrap = os.path.join(self.tmp, "counted")
+        os.mkdir(wrap)
+        runs = os.path.join(self.tmp, "runs")
+        with open(os.path.join(wrap, "boxstep"), "w") as f:
+            f.write('#!/bin/sh\nif [ "$1" = waiting ]; then echo x >> %s; %s; fi\nexec %s "$@"\n' % (runs, waiting, CORE))
+        os.chmod(os.path.join(wrap, "boxstep"), 0o755)
+        self.env["PATH"] = wrap + ":" + self.env["PATH"]
+
+        def started():
+            try:
+                with open(runs) as f:
+                    return len(f.readlines())
+            except FileNotFoundError:
+                return 0
+        return started
+
+    def logged(self, line, wait=10):
+        """Waits until host.log has `line`."""
+        end = time.time() + wait
+        while line not in self.host_log():
+            if time.time() > end:
+                self.fail("host.log never had %r; it ends:\n%s" % (line, self.host_log()[-400:]))
+            time.sleep(0.05)
+
+    def after_runs(self, started, more, wait):
+        """Waits until `more` further runs of `boxstep waiting` have started: every run before the
+        last of them has finished."""
+        goal = started() + more
+        end = time.time() + wait
+        while started() < goal:
+            if time.time() > end:
+                self.fail("only %d runs of boxstep waiting started, not %d" % (started(), goal))
+            time.sleep(0.05)
+
     def test_a_count_that_cannot_be_read_from_an_index_of_another_version_is_shown_and_logged(self):
         self.store()
+        started = self.counted()
         w = self.window()
         w.until(" 3 waiting")
         path = os.path.join(self.tmp, "boxstep", "index.json")
@@ -1059,13 +1097,25 @@ class HostTest(unittest.TestCase):
             json.dump(doc, f)
         rows = w.until(" ? waiting", wait=5)
         self.assertNotIn("3 waiting", rows[-1])
-        end = time.time() + 5
-        while "is not a version" not in self.host_log() and time.time() < end:
-            time.sleep(0.05)
+        why = "boxstep waiting exited 1: ValueError: index.json is not a version 1 index"
+        self.logged(why)
+        self.after_runs(started, 2, wait=10)  # one more run failed the same way, and has ended
         log = self.host_log()
-        self.assertIn("boxstep waiting exited 1: ValueError: index.json is not a version 1 index", log)
-        time.sleep(2.5)  # asked again, failing the same way: said once
-        self.assertEqual(self.host_log().count("boxstep waiting"), 1, self.host_log())
+        self.assertEqual(log.count("boxstep waiting"), 1, "host.log ends:\n" + log[-400:])
+
+    def test_a_count_that_does_not_finish_is_killed_shown_and_logged_once(self):
+        self.store()
+        started = self.counted("echo half a count; exec sleep 60")
+        w = self.window()
+        w.until("ready$")
+        rows = w.until(" ? waiting", wait=15)  # after the 10 s the host gives one run
+        self.assertNotIn("3 waiting", rows[-1])
+        why = "boxstep waiting did not finish, and was killed: half a count"
+        self.logged(why)
+        self.after_runs(started, 2, wait=30)  # a second run timed out the same way, and has ended
+        log = self.host_log()
+        self.assertEqual(log.count("boxstep waiting"), 1, "host.log ends:\n" + log[-400:])
+        self.assertIn(" ? waiting", w.screen()[-1])
 
     def test_a_count_that_cannot_be_read_from_a_broken_log_line_is_shown_and_logged(self):
         self.store()
