@@ -21,6 +21,7 @@ Usage:
   boxstep list --json            the calling instance's open threads and its next number
   boxstep show N                 everything about thread N
   boxstep threads --json         every instance's threads
+  boxstep waiting                how many threads wait on the operator, over every instance
 
 A session writes to its own instance and never names it. Only the instance's one writer may write.
 
@@ -1086,6 +1087,14 @@ def cmd_threads():
     return 0
 
 
+def cmd_waiting():
+    """The `waiting` group of the threads view, over every instance. A query: it reads the store
+    and never writes, so it is safe to ask as often as anyone likes."""
+    idx = index.read()
+    print(sum(waiting(handle)[0] for handle in idx["instances"]))
+    return 0
+
+
 def main(argv):
     if argv[:1] == ["hook"] and len(argv) == 2:
         # A hook must never fail the session it runs in: errors go to a log.
@@ -1121,6 +1130,8 @@ def main(argv):
         return cmd_thread(["propose", argv[2]] if argv[:2] == ["propose", "--thread"] else argv)
     if argv == ["threads", "--json"]:
         return cmd_threads()
+    if argv == ["waiting"]:
+        return cmd_waiting()
     print(__doc__.strip(), file=sys.stderr)
     return 2
 

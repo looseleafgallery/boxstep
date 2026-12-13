@@ -89,6 +89,9 @@ const Term = struct {
     /// True when `status` is the host's own guess, made from a key it carried, and not what
     /// a hook said. See `guess`.
     guessed: bool = false,
+    /// It runs the threads view, or did and is ending. It has no number on the status line and
+    /// is never where a workspace opens.
+    is_threads: bool = false,
 
     /// What a key the operator pressed does to an agent's status, when no hook will say.
     ///
@@ -126,6 +129,30 @@ const Status = enum {
         return std.meta.stringToEnum(Status, name);
     }
 };
+
+/// One run of `boxstep waiting`, whose answer the host is collecting from a pipe.
+const Count = struct {
+    pid: c.pid_t,
+    fd: c_int,
+    started: i64,
+    /// The end of what it printed: enough for a count, or for the last line of an error.
+    said: [2048]u8 = undefined,
+    len: usize = 0,
+    /// It printed more than `said` holds, so what is kept is the end of it.
+    over: bool = false,
+};
+
+/// How long after one answer from `boxstep waiting` the host asks again, in ms.
+const count_every = 2000;
+/// A run that takes longer than this is ended, and asked again later.
+const count_limit = 10_000;
+
+/// Milliseconds on a clock that only goes forward.
+fn now() i64 {
+    var ts: c.timespec = undefined;
+    _ = c.clock_gettime(.MONOTONIC, &ts);
+    return @as(i64, ts.sec) * 1000 + @divTrunc(@as(i64, ts.nsec), std.time.ns_per_ms);
+}
 
 fn sockaddr(path: *const sys.Path) error{TooLong}!c.sockaddr.un {
     var addr: c.sockaddr.un = undefined;
@@ -217,6 +244,28 @@ const Host = struct {
     /// hear how that went. Acted on at the end of the round (`serve`), not inside the call.
     becoming: ?sys.Path = null,
     becoming_for: c_int = -1,
+    /// The threads view (`boxstep ui --kind threads`), while it is open.
+    /// INVARIANT: open only while in view (`view` hangs up on it on the way out), so there is
+    /// never more than one.
+    threads: ?*Term = null,
+    /// The terminal that was in view when the threads view opened, to go back to.
+    back: ?*Term = null,
+    /// How many threads wait on the operator, as `boxstep waiting` last said; null when it
+    /// has not said, or could not. A stand-in for a `WaitingChanged` event from the store, which
+    /// boxstep does not send yet: the host asks every `count_every` ms while a window is attached.
+    waiting: ?u32 = null,
+    /// The last time it was asked, it could not say: the status line shows `? waiting`, which
+    /// must never look like nothing waiting.
+    count_failed: bool = false,
+    counting: ?Count = null,
+    /// When to ask next, on `now`'s clock.
+    count_due: i64 = 0,
+    /// Why the count could not be read, as last written to host.log.
+    count_why: [200]u8 = undefined,
+    count_why_len: usize = 0,
+    /// A sentence for the operator on the status line, until the next key.
+    notice: [120]u8 = undefined,
+    notice_len: usize = 0,
 
     // ---- the client and callers
 
@@ -288,6 +337,7 @@ const Host = struct {
             // wins: a window left attached somewhere else must not lock you out.
             self.dismiss("another window attached");
             self.client = .{ .fd = caller.fd, .decoder = caller.decoder };
+            self.count_due = 0; // what waits may have changed while nobody looked
             self.onMessage(msg); // while the caller, whose bytes the message points into, is still here
             self.forget(index);
             return self.onClient(rest);
@@ -354,11 +404,12 @@ const Host = struct {
         return self.addWorkspace(if (validName(base)) base else "home", here);
     }
 
-    /// The places in `terms` of a workspace's terminals, in order. `buf` bounds how many.
+    /// The places in `terms` of a workspace's terminals, in order, but the threads view.
+    /// `buf` bounds how many.
     fn termsOf(self: *const Host, ws: *const Workspace, buf: []usize) []usize {
         var n: usize = 0;
         for (self.terms, 0..) |term, i| {
-            if (term.workspace == ws and n < buf.len) {
+            if (term.workspace == ws and !term.is_threads and n < buf.len) {
                 buf[n] = i;
                 n += 1;
             }
@@ -421,6 +472,15 @@ const Host = struct {
         const ws = term.workspace;
         const was_active = index == self.active;
         const code = term.pty.reap();
+        // The threads view, quit or ended: back to where the operator was when it opened. One
+        // the host hung up on is no longer the view by now.
+        const back = if (self.threads == term) self.back else null;
+        if (self.threads == term) {
+            self.threads = null;
+            self.back = null;
+            if (code != 0) self.say("the threads view ended with an error: boxstep ui --kind threads shows it");
+        }
+        if (self.back == term) self.back = null;
         term.screen.deinit();
         if (ws.last == term) ws.last = null;
         alloc.destroy(term);
@@ -430,24 +490,36 @@ const Host = struct {
 
         var buf: [1]usize = undefined;
         if (self.termsOf(ws, &buf).len == 0) {
-            const at = std.mem.indexOfScalar(*Workspace, self.workspaces, ws).?;
-            std.mem.copyForwards(*Workspace, self.workspaces[at .. self.workspaces.len - 1], self.workspaces[at + 1 ..]);
-            self.workspaces = self.workspaces[0 .. self.workspaces.len - 1];
-            alloc.destroy(ws);
+            // A threads view left in a workspace with nothing else in it goes too. The
+            // workspace goes with the last terminal of any kind.
+            var any = false;
+            for (self.terms) |other| {
+                if (other.workspace != ws) continue;
+                any = true;
+                if (other == self.threads) self.closeThreads();
+            }
+            if (!any) {
+                const at = std.mem.indexOfScalar(*Workspace, self.workspaces, ws).?;
+                std.mem.copyForwards(*Workspace, self.workspaces[at .. self.workspaces.len - 1], self.workspaces[at + 1 ..]);
+                self.workspaces = self.workspaces[0 .. self.workspaces.len - 1];
+                alloc.destroy(ws);
+            }
         }
         if (self.terms.len == 0) {
             self.dismiss("the last terminal closed");
             self.done = code orelse 1;
             return;
         }
-        if (was_active) {
+        if (was_active and back != null) {
+            self.view(std.mem.indexOfScalar(*Term, self.terms, back.?).?);
+        } else if (was_active) {
             // The next terminal of its workspace, or else the one before it there; with none
             // left in that workspace, whatever is nearest in the list. Workspaces' terminals
             // are mixed in the list, so its neighbours there may belong elsewhere.
             var next = @min(index, self.terms.len - 1);
             var found = false;
             for (self.terms[index..], index..) |other, i| {
-                if (other.workspace == ws) {
+                if (other.workspace == ws and !other.is_threads) {
                     next = i;
                     found = true;
                     break;
@@ -456,7 +528,7 @@ const Host = struct {
             var i = index;
             while (!found and i > 0) {
                 i -= 1;
-                if (self.terms[i].workspace == ws) {
+                if (self.terms[i].workspace == ws and !self.terms[i].is_threads) {
                     next = i;
                     found = true;
                 }
@@ -507,6 +579,10 @@ const Host = struct {
     /// key after it.
     fn onInput(self: *Host, bytes: []const u8) void {
         if (self.terms.len == 0) return;
+        if (self.notice_len > 0) {
+            self.notice_len = 0;
+            self.dirty = true;
+        }
         if (self.scroll != null) return self.scrollKeys(bytes);
         var plain: usize = 0; // where the bytes not yet passed on begin
         for (bytes, 0..) |byte, i| {
@@ -549,6 +625,7 @@ const Host = struct {
             'w' => self.stepWorkspace(1),
             'W' => self.stepWorkspace(-1),
             '[' => self.startScroll(),
+            't' => self.toggleThreads(),
             leader_key => self.toTerminal(&.{leader_key}),
             else => {},
         }
@@ -556,17 +633,26 @@ const Host = struct {
 
     fn view(self: *Host, index: usize) void {
         if (index >= self.terms.len) return;
+        const to = self.terms[index];
+        if (self.threads) |shown| {
+            if (shown != to) self.closeThreads();
+        }
         self.active = index;
-        self.terms[index].workspace.last = self.terms[index];
+        if (!to.is_threads) to.workspace.last = to;
         self.scroll = null;
         self.dirty = true;
     }
 
     /// To the next terminal of the workspace in view, or the one before, going round at the ends.
+    /// From the threads view, counted from the terminal it opened over.
     fn step(self: *Host, by: isize) void {
         var buf: [256]usize = undefined;
         const mine = self.termsOf(self.terms[self.active].workspace, &buf);
-        const at: isize = @intCast(std.mem.indexOfScalar(usize, mine, self.active) orelse return);
+        const here = if (self.terms[self.active].is_threads and self.back != null)
+            std.mem.indexOfScalar(*Term, self.terms, self.back.?) orelse return
+        else
+            self.active;
+        const at: isize = @intCast(std.mem.indexOfScalar(usize, mine, here) orelse return);
         const count: isize = @intCast(mine.len);
         self.view(mine[@intCast(@mod(at + by, count))]);
     }
@@ -580,8 +666,175 @@ const Host = struct {
 
     fn viewWorkspace(self: *Host, ws: *Workspace) void {
         for (self.terms, 0..) |term, i| {
-            if (term.workspace == ws and (ws.last == null or ws.last == term)) return self.view(i);
+            if (term.workspace == ws and !term.is_threads and (ws.last == null or ws.last == term)) return self.view(i);
         }
+    }
+
+    // ---- the threads view
+
+    /// ctrl-b t: the threads view, over whatever is in view; or, from the view, back.
+    fn toggleThreads(self: *Host) void {
+        const from = self.terms[self.active];
+        if (from.is_threads) return self.leaveThreads();
+        if (!sys.onPath("boxstep")) return self.say("the threads view needs boxstep on the host's PATH");
+        const argv = [_:null]?[*:0]const u8{ "boxstep", "ui", "--kind", "threads" };
+        const term = self.open(from.workspace, &argv, false) orelse return self.say("the host could not start the threads view");
+        term.is_threads = true;
+        if (from.workspace.last == term) from.workspace.last = from;
+        self.threads = term;
+        self.back = from;
+        self.view(self.terms.len - 1);
+    }
+
+    /// Back to the terminal the threads view opened over, which closes the view.
+    fn leaveThreads(self: *Host) void {
+        const to = self.back orelse {
+            self.closeThreads();
+            return self.viewWorkspace(self.terms[self.active].workspace);
+        };
+        self.view(std.mem.indexOfScalar(*Term, self.terms, to) orelse return);
+    }
+
+    /// Hangs up on the threads view. Its terminal goes once the view has ended, by the usual
+    /// way (`onTerminal`); until then it is no longer the view.
+    fn closeThreads(self: *Host) void {
+        const term = self.threads orelse return;
+        self.threads = null;
+        self.back = null;
+        _ = c.kill(-term.pty.pid, .HUP);
+        _ = c.kill(-term.pty.pid, .CONT);
+        self.dirty = true;
+    }
+
+    /// Puts a sentence on the status line until the next key.
+    fn say(self: *Host, text: []const u8) void {
+        self.notice_len = @min(text.len, self.notice.len);
+        @memcpy(self.notice[0..self.notice_len], text[0..self.notice_len]);
+        self.dirty = true;
+    }
+
+    // ---- what waits on the operator
+
+    /// Starts `boxstep waiting`, with what it prints going into a pipe the loop watches.
+    fn startCount(self: *Host) void {
+        self.count_due = now() + count_every;
+        var ends: [2]c_int = undefined;
+        if (c.pipe(&ends) != 0) return;
+        sys.closeOnExec(ends[0]);
+        sys.closeOnExec(ends[1]);
+        const argv = [_:null]?[*:0]const u8{ "boxstep", "waiting" };
+        const pid = c.fork();
+        if (pid == 0) {
+            _ = c.dup2(ends[1], 1);
+            _ = c.dup2(ends[1], 2); // a failure's last line is the reason host.log gets
+            _ = sys.execvp("boxstep", &argv);
+            c._exit(127);
+        }
+        _ = c.close(ends[1]);
+        if (pid < 0) {
+            _ = c.close(ends[0]);
+            return;
+        }
+        self.counting = .{ .pid = pid, .fd = ends[0], .started = now() };
+    }
+
+    /// `boxstep waiting` printed something, or finished. The count it prints is the only way
+    /// the host learns it.
+    fn onCount(self: *Host) void {
+        const run = &(self.counting orelse return);
+        var buf: [64]u8 = undefined;
+        if (sys.readSome(run.fd, &buf)) |got| {
+            if (got.len > 0) {
+                // Keep the end: an error's last line says what went wrong.
+                if (run.len + got.len > run.said.len) {
+                    run.over = true;
+                    const keep = run.said.len - @min(got.len, run.said.len);
+                    std.mem.copyForwards(u8, run.said[0..@min(run.len, keep)], run.said[run.len - @min(run.len, keep) .. run.len]);
+                    run.len = @min(run.len, keep);
+                }
+                const take = got[got.len - @min(got.len, run.said.len - run.len) ..];
+                @memcpy(run.said[run.len..][0..take.len], take);
+                run.len += take.len;
+                return;
+            }
+        }
+        self.endCount();
+    }
+
+    /// Ends the run of `boxstep waiting` and takes its count, or, when it gives none, shows
+    /// `? waiting` and writes why to host.log, once for each new reason.
+    fn endCount(self: *Host) void {
+        const said = self.counting.?;
+        const exited = self.stopCount();
+        const text = std.mem.trim(u8, said.said[0..said.len], " \n");
+        const count: ?u32 = if (exited.ok and !said.over) std.fmt.parseInt(u32, text, 10) catch null else null;
+        if (count) |n| return self.setWaiting(n, false);
+        var why_buf: [200]u8 = undefined;
+        const last = if (std.mem.lastIndexOfScalar(u8, text, '\n')) |at| text[at + 1 ..] else text;
+        const why = std.fmt.bufPrint(&why_buf, "boxstep waiting {s}: {s}", .{ exited.how, if (last.len > 0) last else "it printed nothing" }) catch "boxstep waiting failed";
+        if (!self.count_failed or !std.mem.eql(u8, why, self.count_why[0..self.count_why_len])) {
+            sys.writeAll(2, why) catch {};
+            sys.writeAll(2, "\n") catch {};
+            self.count_why_len = @min(why.len, self.count_why.len);
+            @memcpy(self.count_why[0..self.count_why_len], why[0..self.count_why_len]);
+        }
+        self.setWaiting(null, true);
+    }
+
+    fn setWaiting(self: *Host, count: ?u32, failed: bool) void {
+        const same = if (count) |n| (self.waiting != null and self.waiting.? == n) else self.waiting == null;
+        if (same and failed == self.count_failed) return;
+        self.waiting = count;
+        self.count_failed = failed;
+        self.dirty = true;
+    }
+
+    const Ended = struct { ok: bool, how: []const u8 };
+
+    /// Ends the run of `boxstep waiting`, if there is one, and reaps it. `ok` when it exited
+    /// by itself with nothing wrong; else `how` says what happened. One still going is killed.
+    fn stopCount(self: *Host) Ended {
+        const run = self.counting orelse return .{ .ok = false, .how = "was not running" };
+        self.counting = null;
+        self.count_due = now() + count_every;
+        _ = c.close(run.fd);
+        var status: c_int = 0;
+        // Its output ends as it exits, a moment before it can be reaped.
+        var tries: usize = 0;
+        while (tries < 100) : (tries += 1) {
+            const got = c.waitpid(run.pid, &status, c.W.NOHANG);
+            if (got == run.pid) {
+                const bits: u32 = @bitCast(status);
+                if (bits == 0) return .{ .ok = true, .how = "exited 0" };
+                if (bits & 0x7f != 0) return .{ .ok = false, .how = "was ended by a signal" };
+                return .{ .ok = false, .how = switch ((bits >> 8) & 0xff) {
+                    127 => "could not be run (exit 127)",
+                    1 => "exited 1",
+                    2 => "exited 2",
+                    else => "exited with an error",
+                } };
+            }
+            if (got < 0 and c.errno(-1) != .INTR) return .{ .ok = false, .how = "could not be waited for" };
+            const nap: c.timespec = .{ .sec = 0, .nsec = 2 * std.time.ns_per_ms };
+            _ = c.nanosleep(&nap, null);
+        }
+        _ = c.kill(run.pid, .KILL);
+        while (c.waitpid(run.pid, &status, 0) < 0 and c.errno(-1) == .INTR) {}
+        return .{ .ok = false, .how = "did not finish, and was killed" };
+    }
+
+    /// Asks `boxstep waiting` when it is time to, while a window is attached, and ends a run
+    /// that has gone on too long.
+    fn tick(self: *Host) void {
+        if (self.counting) |run| {
+            if (now() - run.started > count_limit) self.endCount();
+        } else if (self.client != null and now() >= self.count_due) self.startCount();
+    }
+
+    /// How long the loop may wait before `tick` has something to do, in ms; -1 for ever.
+    fn untilTick(self: *const Host) c_int {
+        const at = if (self.counting) |run| run.started + count_limit else if (self.client != null) self.count_due else return -1;
+        return @intCast(std.math.clamp(at - now(), 0, 60_000));
     }
 
     // ---- looking back
@@ -589,6 +842,8 @@ const Host = struct {
     /// Starts looking back through the terminal in view. A program on the alternate screen (an
     /// editor, a pager) has no scrollback to look through, and does its own scrolling.
     fn startScroll(self: *Host) void {
+        // The threads view's status line has no room for look-back, and `q` there quits the view.
+        if (self.terms[self.active].is_threads) return;
         const seen = &self.terms[self.active].screen;
         if (seen.alt) return;
         self.scroll = seen.history.count; // the top of the live screen: nothing moved yet
@@ -803,6 +1058,9 @@ const Host = struct {
     /// the descriptors it needs outlive this program; `exec`.
     fn handOver(self: *Host, listener: c_int, to: *const sys.Path) []const u8 {
         const file = self.resumePath() catch return "the state folder's path is too long";
+        // A run of `boxstep waiting` is this process's child, and the new host would not know
+        // to reap it. The new one asks again.
+        _ = self.stopCount();
         var out: render.Out = .{ .alloc = alloc };
         defer out.deinit();
         handover.put(&out, handover.format);
@@ -838,6 +1096,12 @@ const Host = struct {
             if (drawn.failed) out.failed = true;
             handover.put(&out, drawn.slice());
         }
+        // Added after the terminals, so a host of the version before can still be taken over
+        // from: what waits on the operator (-1 for not known yet, -2 for could not be read), the threads view and the terminal
+        // it opened over (0 for none).
+        handover.putNumber(&out, if (self.waiting) |n| n else if (self.count_failed) -2 else -1);
+        handover.putNumber(&out, if (self.threads) |term| @intCast(term.pty.id) else 0);
+        handover.putNumber(&out, if (self.back) |term| @intCast(term.pty.id) else 0);
         if (out.failed) return "the host is out of memory";
         if (!sys.writeFile(&file, out.slice())) return "the host could not write its state down";
 
@@ -933,6 +1197,21 @@ const Host = struct {
             if (id == active) self.active = self.terms.len - 1;
             if (id == lasts[at]) term.workspace.last = term;
         }
+        // Fields a host of the version before did not write: the file may stop here.
+        if (r.number(i64)) |waiting| {
+            self.waiting = if (waiting >= 0) std.math.cast(u32, waiting) else null;
+            self.count_failed = waiting == -2;
+            const threads = r.number(u64) orelse return bad;
+            const back = r.number(u64) orelse return bad;
+            for (self.terms) |term| {
+                if (threads != 0 and term.pty.id == threads) {
+                    term.is_threads = true;
+                    self.threads = term;
+                }
+                if (back != 0 and term.pty.id == back) self.back = term;
+            }
+            if (self.threads == null) self.back = null;
+        }
         if (client_fd >= 0) {
             self.client = .{ .fd = client_fd };
             // Nothing is known of what its window shows, so the next render draws it all.
@@ -961,6 +1240,9 @@ const Host = struct {
     }
 
     fn firstOf(self: *const Host, ws: *const Workspace) *Term {
+        for (self.terms) |term| {
+            if (term.workspace == ws and !term.is_threads) return term;
+        }
         for (self.terms) |term| {
             if (term.workspace == ws) return term;
         }
@@ -1009,8 +1291,9 @@ const Host = struct {
 
     fn list(self: *const Host, out: *render.Out) void {
         if (self.terms.len > 0) {
-            out.fmt("{{\"view\": {d}, \"workspaces\": [", .{self.terms[self.active].pty.id});
-        } else out.add("{\"view\": null, \"workspaces\": [");
+            out.fmt("{{\"view\": {d}, ", .{self.terms[self.active].pty.id});
+        } else out.add("{\"view\": null, ");
+        if (self.threads) |term| out.fmt("\"threads\": {d}, \"workspaces\": [", .{term.pty.id}) else out.add("\"threads\": null, \"workspaces\": [");
         for (self.workspaces, 0..) |ws, i| {
             if (i > 0) out.add(", ");
             out.add("{\"name\": ");
@@ -1046,21 +1329,31 @@ const Host = struct {
     }
 
     /// Fills the status line: the workspace in view, its terminals by number and name with the
-    /// one in view marked, how many other workspaces there are, and the keys on the right when
-    /// there is room for them.
+    /// one in view marked, how many other workspaces there are, how many threads wait on the
+    /// operator, and the keys on the right when there is room for them. Over the threads view,
+    /// only the count and the key back.
     fn statusLine(self: *const Host, row: []Cell) void {
         const plain: screen_zig.Attr = .{ .style = .{ .inverse = true } };
         const marked: screen_zig.Attr = .{ .style = .{ .bold = true } };
         const quiet: screen_zig.Attr = .{ .style = .{ .inverse = true, .dim = true } };
+        const strong: screen_zig.Attr = .{ .style = .{ .inverse = true, .bold = true } };
         @memset(row, Cell{ .attr = plain });
+        var buf: [64]u8 = undefined;
+        if (self.terms[self.active].is_threads) {
+            var col = put(row, 0, " threads ", strong);
+            col = self.putWaiting(row, col, &buf);
+            col = self.putNotice(row, col);
+            const back = "^B t back ";
+            if (self.notice_len == 0 and col + 2 + back.len <= row.len) _ = put(row, row.len - back.len, back, quiet);
+            return;
+        }
         const ws = self.terms[self.active].workspace;
         var col = put(row, 0, " ", plain);
-        col = putUpTo(row, col, ws.name.slice(), .{ .style = .{ .inverse = true, .bold = true } }, 24);
+        col = putUpTo(row, col, ws.name.slice(), strong, 24);
         col = put(row, col, " ", plain);
-        var buf: [64]u8 = undefined;
         var place: usize = 0;
         for (self.terms, 0..) |term, i| {
-            if (term.workspace != ws) continue;
+            if (term.workspace != ws or term.is_threads) continue;
             place += 1;
             const attr = if (i == self.active) marked else plain;
             col = put(row, col, " ", attr);
@@ -1084,11 +1377,30 @@ const Host = struct {
             }
             if (waiting > 0) col = put(row, col, std.fmt.bufPrint(&buf, "({d} blocked) ", .{waiting}) catch "", plain);
         }
+        col = self.putWaiting(row, col, &buf);
+        col = self.putNotice(row, col);
+        if (self.notice_len > 0) return; // the sentence matters more than the keys
         const keys = if (self.scroll) |top|
             std.fmt.bufPrint(&buf, "looking back {d} lines  q leaves ", .{self.terms[self.active].screen.history.count -| top}) catch ""
         else
             "^B  c new  n next  w workspace  [ look back  d detach ";
         if (col + 2 + keys.len <= row.len) _ = put(row, row.len - keys.len, keys, if (self.scroll != null) marked else quiet);
+    }
+
+    /// `<n> waiting` when anything waits on the operator, `? waiting` when the count could
+    /// not be read, and nothing when nothing waits or no count has come yet.
+    fn putWaiting(self: *const Host, row: []Cell, col: usize, buf: []u8) usize {
+        // A count that could not be read must not look like nothing waiting; host.log says why.
+        if (self.count_failed) return put(row, col, " ? waiting ", .{ .style = .{ .inverse = true, .bold = true } });
+        const n = self.waiting orelse return col;
+        if (n == 0) return col;
+        return put(row, col, std.fmt.bufPrint(buf, " {d} waiting ", .{n}) catch "", .{ .style = .{ .inverse = true, .bold = true } });
+    }
+
+    fn putNotice(self: *const Host, row: []Cell, col: usize) usize {
+        if (self.notice_len == 0) return col;
+        const at = put(row, col, " ", .{ .style = .{ .inverse = true } });
+        return put(row, at, self.notice[0..self.notice_len], .{ .style = .{ .bold = true } });
     }
 
     fn put(row: []Cell, col: usize, text: []const u8, attr: screen_zig.Attr) usize {
@@ -1247,19 +1559,21 @@ pub fn serve(taking_over: bool) ServeError!u8 {
     // last terminal closes, so it must not end before it has had one.
     var had_terminal = taking_over;
     while (host.done == null) {
-        // Two fixed slots, then one for each caller, then one for each terminal. A slot of -1
+        host.tick();
+        // Three fixed slots, then one for each caller, then one for each terminal. A slot of -1
         // has nothing to watch, and poll skips a negative descriptor.
-        const fixed = 2;
+        const fixed = 3;
         const callers = host.callers.len;
         const count = fixed + callers + host.terms.len;
         if (fds.len < count) fds = alloc.realloc(fds, count) catch return error.SocketFailed;
         fds[0] = .{ .fd = listener, .events = c.POLL.IN, .revents = 0 };
         fds[1] = .{ .fd = if (host.client) |cl| cl.fd else -1, .events = c.POLL.IN, .revents = 0 };
+        fds[2] = .{ .fd = if (host.counting) |run| run.fd else -1, .events = c.POLL.IN, .revents = 0 };
         for (host.callers, 0..) |caller, i| fds[fixed + i] = .{ .fd = caller.fd, .events = c.POLL.IN, .revents = 0 };
         for (host.terms, 0..) |term, i| fds[fixed + callers + i] = .{ .fd = term.pty.master, .events = c.POLL.IN, .revents = 0 };
         // With nothing in it and no one asking, a host has no reason to stay.
         const idle = host.terms.len == 0 and host.client == null and callers == 0;
-        const woke = sys.wait(fds[0..count], if (idle) 5000 else -1);
+        const woke = sys.wait(fds[0..count], if (idle) 5000 else host.untilTick());
         if (woke < 0) continue; // cut short by a signal: ask again
         if (woke == 0 and idle) {
             if (!had_terminal) host.done = 0;
@@ -1273,6 +1587,8 @@ pub fn serve(taking_over: bool) ServeError!u8 {
             if (fds[i].revents != 0) host.onTerminal(i - fixed - callers, &buf);
         }
         if (host.done != null) break;
+
+        if (fds[2].revents != 0 and host.counting != null and host.counting.?.fd == fds[2].fd) host.onCount();
 
         if (fds[1].revents != 0 and host.client != null and host.client.?.fd == fds[1].fd) {
             const got = sys.readSome(fds[1].fd, &buf);

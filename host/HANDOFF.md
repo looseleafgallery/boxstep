@@ -1,6 +1,6 @@
 # Terminal host handoff
 
-Updated 2026-12-12T16:24Z.
+Updated 2026-12-12T17:47Z.
 
 ## State
 
@@ -84,6 +84,28 @@ Stages 1 to 5 and 7 of [`docs/terminal-host.md`](../docs/terminal-host.md).
   the child's end of the PTY, since macOS can refuse it on a master whose slave is not open.
 - Fixed with it: when a terminal closed and its neighbours in the host's list were another
   workspace's, the view jumped to that workspace though its own had terminals left.
+- The threads view and the waiting count (2026-12-12T17:05Z), ahead of the cut-over by the operator's
+  order of work. ctrl-b `t` runs `boxstep ui --kind threads` in a new terminal of the
+  workspace in view, flagged `is_threads` (`toggleThreads` in `src/loop.zig`): it has no
+  number on the status line, is never where a workspace opens, and its status line is
+  ` threads `, the count and `^B t back`. It is open only while in view: its `q` ends it and
+  the host goes back to the terminal it opened over (`back`); ctrl-b `t` again, or going
+  anywhere else, hangs up on it (`closeThreads`). `ctl list` names it as `threads`. When
+  `boxstep` is not on the host's PATH, or the view exits with an error, the status line
+  says so until the next key (`say`). The count: while a window is attached the host runs
+  `boxstep waiting` every two seconds (`startCount`, `onCount`, `tick`), its output in a pipe
+  that is a third fixed slot in the poll list, and shows `<n> waiting` after the terminals
+  when it is above 0. That is the stand-in for a `WaitingChanged` event; the host reads no
+  store file. The count, the view and the terminal it opened over are written at the end of
+  `host.resume`, so they survive an upgrade, and a host of 0.2.0 can still be taken over
+  from. `boxstep-host version` is now 0.3.0.
+  Round 2 (2026-12-12T17:22Z): a count that can't be read (`boxstep waiting` exits non-zero, can't be
+  run, prints something else, or takes over 10 s) shows `? waiting`, never the same as
+  nothing waiting, and its reason goes to stderr, which is `host.log`, once for each new
+  reason (`count_failed`, `count_why`; `-2` in `host.resume`). ctrl-b `[` does nothing over
+  the threads view, so its `q` always reaches the view.
+  Round 3 (2026-12-12T17:47Z): a run that times out goes the same way as any other failure (`endCount`):
+  `boxstep waiting did not finish, and was killed: <last line>`, once for each new reason.
 
 How it works, the order to read it in, and how to add to it: [`README.md`](README.md).
 
@@ -133,6 +155,12 @@ presentation phase is where they get looked at properly.
   characters made `-`.
 - The keys for workspaces (`w`, `W`), and that the status line shows only the workspace in
   view, with `+N` for how many others there are.
+- ctrl-b `t` and `<n> waiting` (ledger decision host-threads/D2), and where the count sits:
+  after the terminals and `+N`, before the keys. At 80 columns with two terminals and a
+  count, the keys no longer fit and are left off, as they are on any crowded line.
+- That leaving the threads view closes it, so it starts afresh each time rather than staying
+  open out of view.
+- Two seconds between counts, and only while a window is attached.
 - A workspace is not kept when its last terminal closes, and nothing reopens one from the
   store's record yet.
 - An instance is in the workspace its session last started in. A session started outside any
@@ -188,6 +216,13 @@ presentation phase is where they get looked at properly.
   versions has never happened. The rule that keeps it possible is in `src/handover.zig`.
 - A crash or a reboot still loses every terminal.
 - A crashed host leaves `host.sock` behind; the next host sees that nobody answers and replaces it.
+- The count runs a Python process every two seconds while a window is attached (about 40 ms
+  each on an empty store; not measured on a large one). It is a stand-in until the store
+  says when a thread changes.
+- The count and the view need `boxstep` on the PATH the host started with. A host started
+  from a shell without it shows `? waiting`, and ctrl-b `t` says so.
+- A threads view quit by ctrl-c exits with an error, and the status line says the view
+  ended with one.
 
 ## Tested
 
@@ -212,6 +247,12 @@ presentation phase is where they get looked at properly.
   the real host (open, open beside, go to, read, close, a terminal that will not close,
   deliver and its refusal, start an agent, join a workspace, a name taken elsewhere, a
   program that can't be run).
+  2026-12-12T17:05Z, macOS arm64, Zig 0.17.1: `zig build test`, and `python3 -m unittest host/test_host.py`
+  (63 tests, three runs in a row), adding the threads view (from two workspaces, back with
+  `q` and with ctrl-b `t`, one at most, closed by going elsewhere, its own keys, no `boxstep`,
+  a `boxstep` that fails, across an upgrade) and the count (in two workspaces at 80 columns,
+  following the store with no key pressed, nothing shown for an empty store or one that is
+  all ruled or blocked). The tests put this checkout's `core/boxstep.py` first on the PATH.
   `adapters/boxstep/test_adapter.py` (14 tests) runs the adapter against a stand-in host, and
   `core/test_index.py` covers the record in the index and a hook run with the host's
   environment against a stand-in host.

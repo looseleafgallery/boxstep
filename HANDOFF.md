@@ -1,6 +1,6 @@
 # boxstep handoff
 
-Updated 2026-12-12T16:15Z.
+Updated 2026-12-12T17:47Z.
 
 ## State
 
@@ -49,6 +49,11 @@ Updated 2026-12-12T16:15Z.
   host uses the host and everywhere else uses herdr. Next is the cut-over, stage 6, which
   removes herdr; it should follow real use of the host, which nothing here has had.
   Detail: `host/HANDOFF.md`.
+- **The threads view and the waiting count in the host** (2026-12-12T17:05Z), ahead of the cut-over:
+  ctrl-b `t` shows `boxstep ui --kind threads` over the whole window and `q` or ctrl-b `t`
+  goes back; the status line says `<n> waiting` from the new `boxstep waiting`, which the host
+  runs every two seconds while a window is attached; `? waiting` when it can't be read, with
+  the reason in `host.log`. Detail: `host/HANDOFF.md`.
 - **Stage 7, upgrade in place** (2026-12-12T16:15Z), built ahead of stage 6: `boxstep-host ctl upgrade` makes
   the running host become the new program without closing a terminal. Screens cross as the
   bytes that redraw them; everything else as a small file. Detail: `host/HANDOFF.md`.

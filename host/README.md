@@ -30,7 +30,9 @@ that shell, ctrl-c included, as in any terminal. Then:
 4. With boxstep's hook registered (`adapters/claude-code/HANDOFF.md`), start `claude` in a
    terminal: the status line says what it is doing after its name. ctrl-b `c`, then
    `boxstep ui`, lists it.
-5. `exit` in the last terminal ends the host.
+5. When a thread waits on you, the status line says `1 waiting`. ctrl-b `t` shows the threads
+   view; `q` brings you back. `? waiting` means the count could not be read: `host.log` says why.
+6. `exit` in the last terminal ends the host.
 
 If the screen stays empty above the status line, the host is not hearing from the shell:
 `boxstep-host ctl read 1` prints what the host has from it, and `host.log` in
@@ -46,6 +48,7 @@ In `attach`, ctrl-b is the leader key: the key after it is a command to the host
 | ctrl-b `1` to `9` | the terminal with that number on the status line |
 | ctrl-b `w`, ctrl-b `W` | the next workspace, the one before: each comes back at the terminal you left it on |
 | ctrl-b `[` | look back through what has scrolled away: `k` `j` or the arrows a line, `u` `d` or page up and down half a window, `g` the oldest line, `G` the newest, `q` or escape to leave |
+| ctrl-b `t` | the threads view (`boxstep ui --kind threads`) over the whole window; its `q`, or ctrl-b `t` again, closes it and brings back the terminal you were in. ctrl-b `[` does nothing there |
 | ctrl-b ctrl-b | types a ctrl-b |
 
 Run `attach` again, from any terminal, and you are back where you were.
@@ -220,6 +223,12 @@ and its tests in `test_host.py` ("what an agent is doing").
 
 **Something on the status line.** `statusLine` in `loop.zig` fills one row of cells with `put`.
 It is drawn like any other row, so there is nothing else to do.
+
+**What waits on the operator.** The host learns it from `boxstep waiting`, run as a child with
+its output in a pipe that is one more slot in the poll list (`startCount`, `onCount`,
+`tick`). That is a stand-in for a `WaitingChanged` event the store does not send yet; the host
+never reads the store's files itself. Something else from the Python core belongs on the
+command line the same way, not in a file the host reads.
 
 **A sequence the host does not know.** A program draws wrong, and the cause is a sequence
 `screen.zig` ignores.
