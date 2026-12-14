@@ -75,7 +75,10 @@ pub fn draw(row: []Cell, workspace: []const u8, terms: []const Term, right: Righ
     @memset(row, Cell{ .attr = strip });
     const w = row.len;
     const ws_cols = @min(cols(workspace), longest);
-    const fixed = cols(right.said) + cols(right.place);
+    // A sentence longer than the window is cut where it shows, never run off the edge.
+    const said_most = w -| 2 -| cols(right.place);
+    const said_cols = @min(cols(right.said), said_most);
+    const fixed = said_cols + cols(right.place);
     const room = w -| (ws_cols + 2) -| (if (fixed > 0) fixed + 2 else 0);
     var cut: usize = longest;
     while (cut > 1 and leftCols(terms, cut) > room) cut -= 1;
@@ -101,7 +104,12 @@ pub fn draw(row: []Cell, workspace: []const u8, terms: []const Term, right: Righ
     }
     if (fixed == 0) return col;
 
-    var at = put(row, right_at, right.said, if (right.count) strong else strip, w);
+    const said_attr: Attr = if (right.count) strong else strip;
+    var at = right_at;
+    if (cols(right.said) > said_cols) {
+        at = put(row, at, right.said, said_attr, said_cols -| 1);
+        at = put(row, at, cut_mark, said_attr, 1);
+    } else at = put(row, at, right.said, said_attr, w);
     if (about_cols > 0) {
         at += 2;
         if (cols(right.about) > about_cols) {
@@ -207,6 +215,10 @@ test "a terminal that would touch the right edge is left off" {
     try std.testing.expectEqualStrings(" work  ○ d [● r] dev #1 is done.", try shown(33, "work", &looseleaf, .{ .said = "dev #1 is done.", .count = false }));
     try std.testing.expectEqualStrings(" work  ○ d" ++ sp(6) ++ "dev #1 is done.", try shown(32, "work", &looseleaf, .{ .said = "dev #1 is done.", .count = false }));
     try std.testing.expectEqualStrings(" work dev #1 is done.", try shown(22, "work", &looseleaf, .{ .said = "dev #1 is done.", .count = false }));
+}
+
+test "a sentence longer than the window is cut with a mark, inside the window" {
+    try std.testing.expectEqualStrings(" dev #1 is done. You…", try shown(22, "work", &looseleaf, .{ .said = "dev #1 is done. You have seen it.", .count = false }));
 }
 
 test "a title with under eight columns of room is left out, and the left gives no more for it" {
