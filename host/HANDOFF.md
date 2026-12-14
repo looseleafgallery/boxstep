@@ -1,6 +1,6 @@
 # Terminal host handoff
 
-Updated 2026-12-12T17:47Z.
+Updated 2026-12-14T19:36Z.
 
 ## State
 
@@ -107,6 +107,22 @@ Stages 1 to 5 and 7 of [`docs/terminal-host.md`](../docs/terminal-host.md).
   Round 3 (2026-12-12T17:47Z): a run that times out goes the same way as any other failure (`endCount`):
   `boxstep waiting did not finish, and was killed: <last line>`, once for each new reason.
 
+- The status row of BOX-12 (2026-12-14T19:36Z), the first of the presentation tickets. The row is the
+  workspace, its terminals by name with the one in view in brackets, a mark before an agent's
+  name (`●` ready for you, `○` working, `?` for a guess) and no word, and at the right edge a
+  count of what is ready, with `◆` for what is pinned (`src/row.zig`, `statusLine`). Gone:
+  terminal numbers, `+N`, `(N blocked)`, `<n> waiting` and the key hint. Keys with alt held, or
+  after alt+`/` (`src/keys.zig`, `held`): `n` steps the right edge through what is ready, right
+  goes to it, `k` pins the agent in view, `q` and `e` step the terminals. ctrl-b still does
+  all it did. The host asks `boxstep ready --json` where it asked `boxstep waiting`, as a job
+  that is never waited for inside the loop (`start`, `hear`, `ended`, `tick`), and asks
+  `boxstep pin|unpin|seen` for the operator's changes, one at a time; an upgrade waits for a
+  change in flight. Per terminal it keeps `looked` (ready against idle) and `since`, and
+  `host.resume` now ends in pairs of a name and a value (`term.<id>.since`, `term.<id>.looked`,
+  `ready`, the store's last answer), so later versions add names. `boxstep-host version` is
+  0.4.0. Not built: the colours of BOX-19 (the row is in the weights it had); a thread on
+  show opens the threads view as built, since there is no card yet (BOX-15).
+
 How it works, the order to read it in, and how to add to it: [`README.md`](README.md).
 
 `install.sh` does not build or link the host, and herdr is still the surface for everything
@@ -136,6 +152,9 @@ scrollback and the workspaces themselves are in memory only: what outlasts a hos
 The operator has not ruled on these; they were picked to have something to try, and the
 presentation phase is where they get looked at properly.
 
+- Ruled since by the designer's tickets (BOX-12, BOX-18) and no longer open: what the status
+  row says, the words for an agent, the alt keys. The items below that they replace stay
+  only until the ticket that removes them.
 - The leader key is ctrl-b and the commands are the letters above. They are constants in
   `src/loop.zig` (`leader_key`, `command`).
 - What the status line says and how it looks (`statusLine`).
@@ -167,6 +186,20 @@ presentation phase is where they get looked at properly.
   workspace leaves its instance's workspace as it was.
 
 ## Known limits
+
+- A key with alt held is the host's only when escape and the key arrive in one read. Typed
+  fast enough to arrive together, escape and then `n`, `k`, `q`, `e`, `f` or `/` is taken as
+  that key; split across two reads, alt and a key goes to the program as escape and the key.
+  No timer is used, so a bare escape is never late.
+- An agent's terminal is named for its agent only once the store knows its session; until the
+  next answer from the store it shows its program's name, and the row can change width then.
+- A just-stopped agent is not counted as `ready` until the store has answered once more, so
+  the count does not go up and back when it turns out to have asked.
+- While a thing is on show the row's list is frozen: what became ready meanwhile shows when
+  the row folds.
+- alt+`k` does nothing while an earlier change is still being made.
+- The row follows the store by asking every two seconds, a Python process each time, as the
+  count did; `boxstep ready --json` replays every instance's log.
 
 - The `workspaces` record in `index.json` is never trimmed, and no command lists or reopens
   them: `boxstep agents --json` shows a workspace only through its rows.

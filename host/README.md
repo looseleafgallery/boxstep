@@ -21,31 +21,48 @@ You should see your shell's prompt, with one line in reverse video at the bottom
 workspace's name (the folder's), then ` 1 ` and your shell's name. Everything you type goes to
 that shell, ctrl-c included, as in any terminal. Then:
 
-1. ctrl-b `c` opens a second terminal. The status line shows ` 1 zsh  2 zsh`, the one in view
-   in bold. ctrl-b `n` and ctrl-b `1` move between them.
+1. ctrl-b `c` opens a second terminal. The status row shows `  zsh [zsh]`, the one in view
+   in brackets. alt+`q` and alt+`e` move between them, as do ctrl-b `n` and ctrl-b `1`.
 2. Run something long (`top`), press ctrl-b `d`. You are back in your own terminal and it
    says `[boxstep: detached]`. Run `attach` again: `top` is still running.
 3. `boxstep-host ctl workspace notes ~/notes` from any shell makes a second workspace and
    goes to it. ctrl-b `w` moves between workspaces.
 4. With boxstep's hook registered (`adapters/claude-code/HANDOFF.md`), start `claude` in a
-   terminal: the status line says what it is doing after its name. ctrl-b `c`, then
+   terminal: the status row names it for the agent, with `○` before the name while it works
+   and `●` when it is ready for you. ctrl-b `c`, then
    `boxstep ui`, lists it.
-5. When a thread waits on you, the status line says `1 waiting`. ctrl-b `t` shows the threads
-   view; `q` brings you back. `? waiting` means the count could not be read: `host.log` says why.
+5. When a thread asks, the right edge of the row says `1`. alt+`n` shows it there
+   (`dev #3 asked  <its title>  1/1`), alt+right opens the threads view, and `q` brings you
+   back. alt+`k` pins the agent in view: `◆` at the right edge, with a number after it when
+   something of that agent's is ready. `?` there means the store could not be read:
+   `host.log` says why.
 6. `exit` in the last terminal ends the host.
 
 If the screen stays empty above the status line, the host is not hearing from the shell:
 `boxstep-host ctl read 1` prints what the host has from it, and `host.log` in
 `~/.local/state/boxstep` has anything the host complained of.
 
-In `attach`, ctrl-b is the leader key: the key after it is a command to the host.
+In `attach`, a key pressed with alt (option) held is the host's. alt+`/` is a prefix for a
+keyboard where alt is awkward: press it, then the key. Your terminal emulator must send
+option as escape and the key (in iTerm2, "Left Option key: Esc+"; in Terminal, "Use Option as
+Meta key").
+
+| Keys | What they do |
+|---|---|
+| alt+`n` | the next thing that is ready, on the status row; after the last, the count again |
+| alt+right | go to the thing the row shows. With nothing on show the key is the program's |
+| alt+`k` | pin, or unpin, the agent whose terminal is in view |
+| alt+`q`, alt+`e` | the terminal before, the next one, in this workspace |
+
+These four are the first of the keys in `BOX-18`; until the rest are built, ctrl-b is still
+the leader key for everything else: the key after it is a command to the host.
 
 | Keys | What they do |
 |---|---|
 | ctrl-b `d` | detach: the window gets its own screen back, everything keeps running |
 | ctrl-b `c` | a new terminal in this workspace, brought into view |
 | ctrl-b `n`, ctrl-b `p` | this workspace's next terminal, the one before |
-| ctrl-b `1` to `9` | the terminal with that number on the status line |
+| ctrl-b `1` to `9` | the terminal at that place on the status row |
 | ctrl-b `w`, ctrl-b `W` | the next workspace, the one before: each comes back at the terminal you left it on |
 | ctrl-b `[` | look back through what has scrolled away: `k` `j` or the arrows a line, `u` `d` or page up and down half a window, `g` the oldest line, `G` the newest, `q` or escape to leave |
 | ctrl-b `t` | the threads view (`boxstep ui --kind threads`) over the whole window; its `q`, or ctrl-b `t` again, closes it and brings back the terminal you were in. ctrl-b `[` does nothing there |
@@ -221,14 +238,19 @@ run `boxstep hook`, which calls `ctl status`. The host adds one thing, in `Term.
 a key it carries says when no hook will. To change a guess or add one, change that function
 and its tests in `test_host.py` ("what an agent is doing").
 
-**Something on the status line.** `statusLine` in `loop.zig` fills one row of cells with `put`.
+**Something on the status row.** `statusLine` in `loop.zig` says what is on it and `row.zig`
+lays it out: `draw` fills one row of cells, the right edge first and the terminals in the room
+that leaves. A key of boxstep's own is added in `keys.zig` and acted on in `held`.
 It is drawn like any other row, so there is nothing else to do.
 
-**What waits on the operator.** The host learns it from `boxstep waiting`, run as a child with
-its output in a pipe that is one more slot in the poll list (`startCount`, `onCount`,
-`tick`). That is a stand-in for a `WaitingChanged` event the store does not send yet; the host
-never reads the store's files itself. Something else from the Python core belongs on the
-command line the same way, not in a file the host reads.
+**What is ready for the operator.** The host learns what the store holds from
+`boxstep ready --json`, run as a child with its output in a pipe the loop watches (`start`,
+`hear`, `tick`, `endAsk`), every two seconds and at once after a change: a stand-in for a
+`ReadyChanged` event the store does not send yet. It never reads a store file. What an agent's
+session is doing is the host's own (`wordOf`), and `things` puts the two together in the
+order the row steps through them. A change the operator makes with a key (`pin`, `seen`) is a
+run of `boxstep` too (`change`), one at a time, never ended early, and an answer asked for
+before a change is not used (`gen`).
 
 **A sequence the host does not know.** A program draws wrong, and the cause is a sequence
 `screen.zig` ignores.

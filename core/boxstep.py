@@ -22,6 +22,10 @@ Usage:
   boxstep show N                 everything about thread N
   boxstep threads --json         every instance's threads
   boxstep waiting                how many threads wait on the operator, over every instance
+  boxstep ready --json           what is ready for the operator, and what is pinned
+  boxstep pin HANDLE [N]         pins an agent, or its thread N; from a terminal only
+  boxstep unpin HANDLE [N]       ends that pin
+  boxstep seen HANDLE N          the operator saw how pinned thread N came out: its pin ends
 
 A session writes to its own instance and never names it. Only the instance's one writer may write.
 
@@ -1095,6 +1099,69 @@ def cmd_waiting():
     return 0
 
 
+READY_VERSION = 1
+
+
+def cmd_ready():
+    """What is ready for the operator, as the store knows it, and what is pinned. A query: it
+    reads the store and never writes. What an agent's session is doing is not in the store, so
+    whoever shows this adds the agents that are paused or have finished."""
+    idx = index.read()
+    pins = idx.get("pins") or {}
+    out = {"version": READY_VERSION, "pins": len(pins), "threads": [], "agents": []}
+    for handle in sorted(idx["instances"]):
+        held = index.writer(idx, handle)
+        pinned = threads._seconds(index.pin_at(idx, handle))
+        asked = 0
+        for thread in sorted(state_of(handle)["threads"].values(), key=lambda t: int(t["number"])):
+            own = threads._seconds(index.pin_at(idx, "%s#%s" % (handle, thread["number"])))
+            waits = thread["state"] == "proposed" and not threads.is_blocked(thread)
+            asked += waits
+            if not waits and (threads.is_open(thread) or own is None):
+                continue
+            card = threads.current(thread)["card"]
+            head = card.get("action") if card.get("kind") == "go" and card.get("action") else card.get("question") or card.get("action")
+            out["threads"].append({
+                "agent": handle, "number": thread["number"], "state": "asked" if waits else thread["state"],
+                "title": " ".join(str(head or "").split()),
+                # A thread that asks is pinned when it is, or when its agent is. An outcome is
+                # ready only for a thread pinned itself: an agent's pin is not for every thread
+                # it ever closed.
+                "pinned_at": own if own is not None else pinned if waits else None,
+                "since": threads._seconds(thread["versions"][0].get("created_at")) or 0, "session": held})
+        if held or pinned is not None:
+            out["agents"].append({"handle": handle, "session": held, "pinned_at": pinned, "asked": asked})
+    print(json.dumps(out))
+    return 0
+
+
+def cmd_pin(verb, handle, number=None):
+    """The operator's, from a terminal: nothing pins itself."""
+    if not threads.HANDLE.fullmatch(handle) or (number is not None and not ingest.NUMBER.fullmatch(number)):
+        print("boxstep: %s takes an agent's handle, and a thread's number after it for a thread" % verb, file=sys.stderr)
+        return 2
+    sid, _ = first(adapters(), "caller_session", os.environ)
+    if sid:
+        return refused("a pin is the operator's, made from a terminal, not from a session")
+    name = handle if number is None else "%s #%s" % (handle, number)
+    with index.changing() as idx:
+        if handle not in idx["instances"]:
+            print("boxstep: there is no agent called %s" % handle, file=sys.stderr)
+            return 1
+        key = handle if number is None else "%s#%s" % (handle, number)
+        thread = None if number is None else state_of(handle)["threads"].get(number)
+        if number is not None and not thread:
+            return refused("%s has no #%s" % (handle, number))
+        if verb == "pin" and thread and not threads.is_open(thread):
+            return refused("%s is closed (%s): there is nothing left for a pin to tell" % (name, thread["state"]))
+        if verb == "seen" and (threads.is_open(thread) or not index.pin_at(idx, key)):
+            return refused("%s has no outcome that is pinned and not yet seen" % name)
+        if not index.pinned(idx, key, verb == "pin"):
+            return refused("%s is %s pinned" % (name, "already" if verb == "pin" else "not"))
+    print("%s %s" % (name, {"pin": "pinned", "unpin": "unpinned", "seen": "seen"}[verb]))
+    return 0
+
+
 def main(argv):
     if argv[:1] == ["hook"] and len(argv) == 2:
         # A hook must never fail the session it runs in: errors go to a log.
@@ -1132,6 +1199,10 @@ def main(argv):
         return cmd_threads()
     if argv == ["waiting"]:
         return cmd_waiting()
+    if argv == ["ready", "--json"]:
+        return cmd_ready()
+    if (argv[:1] in (["pin"], ["unpin"]) and len(argv) in (2, 3)) or (argv[:1] == ["seen"] and len(argv) == 3):
+        return cmd_pin(*argv)
     print(__doc__.strip(), file=sys.stderr)
     return 2
 

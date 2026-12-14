@@ -1,0 +1,218 @@
+//! The status row: where the operator is, on the left, and what is ready for him, on the right.
+//!
+//! This only lays the row out. What the terminals are and what is ready is `loop.zig`'s to say.
+const std = @import("std");
+const screen_zig = @import("screen.zig");
+const Cell = screen_zig.Cell;
+const Attr = screen_zig.Attr;
+const width = @import("width.zig");
+
+pub const ready_mark = "\u{25cf}"; // ●
+pub const moving_mark = "\u{25cb}"; // ○
+pub const pin_mark = "\u{25c6}"; // ◆
+const cut_mark = "\u{2026}"; // …
+
+pub const Mark = enum { none, ready, moving };
+
+/// One terminal of the workspace in view.
+pub const Term = struct {
+    name: []const u8,
+    mark: Mark = .none,
+    /// The mark is the host's guess, so it keeps a `?`.
+    guessed: bool = false,
+    /// It is the terminal in view.
+    here: bool = false,
+};
+
+/// The right edge: the counts, or one thing on show with its place.
+pub const Right = struct {
+    said: []const u8 = "",
+    /// A thing's title or task. It takes only the room left over.
+    about: []const u8 = "",
+    place: []const u8 = "",
+    /// `said` is a count of what is ready for the operator, and has that look.
+    count: bool = true,
+};
+
+const strip: Attr = .{ .style = .{ .inverse = true } };
+const strong: Attr = .{ .style = .{ .inverse = true, .bold = true } };
+const here: Attr = .{ .style = .{ .bold = true } };
+
+/// The longest a name is shown at, and the shortest an `about` is worth showing at.
+const longest = 24;
+const least_about = 8;
+
+pub fn cols(text: []const u8) usize {
+    var n: usize = 0;
+    var it = (std.unicode.Utf8View.init(text) catch return 0).iterator();
+    while (it.nextCodepoint()) |char| n += width.of(char);
+    return n;
+}
+
+fn sign(term: Term) []const u8 {
+    return switch (term.mark) {
+        .ready => if (term.guessed) ready_mark ++ "? " else ready_mark ++ " ",
+        .moving => if (term.guessed) moving_mark ++ "? " else moving_mark ++ " ",
+        .none => if (term.guessed) "? " else "",
+    };
+}
+
+fn cellCols(term: Term, cut: usize) usize {
+    return 2 + cols(sign(term)) + @min(cols(term.name), cut);
+}
+
+fn leftCols(terms: []const Term, cut: usize) usize {
+    var n: usize = 0;
+    for (terms) |term| n += cellCols(term, cut);
+    return n;
+}
+
+/// Fills the row. Returns the column after the last terminal drawn.
+///
+/// INVARIANT: BOX-12 AC24. The right edge is laid out first and the left gets what is left:
+/// names are cut to one length, as far as one letter, and then terminals are left off.
+pub fn draw(row: []Cell, workspace: []const u8, terms: []const Term, right: Right) usize {
+    @memset(row, Cell{ .attr = strip });
+    const w = row.len;
+    const ws_cols = @min(cols(workspace), longest);
+    const fixed = cols(right.said) + cols(right.place);
+    const room = w -| (ws_cols + 2) -| (if (fixed > 0) fixed + 2 else 0);
+    var cut: usize = longest;
+    while (cut > 1 and leftCols(terms, cut) > room) cut -= 1;
+
+    const spare = room -| leftCols(terms, cut) -| 2;
+    const about_cols = if (right.about.len > 0 and spare >= least_about) @min(cols(right.about), spare) else 0;
+    const right_cols = if (fixed > 0) fixed + (if (about_cols > 0) about_cols + 2 else 0) + 1 else 0;
+    const right_at = w -| right_cols;
+
+    // At a width with no room for both, the workspace's name gives way too.
+    var col = put(row, 1, workspace, strong, @min(ws_cols, right_at -| 2));
+    col += 1;
+    for (terms) |term| {
+        const n = cellCols(term, cut);
+        // A blank stays between a bracket and the right edge.
+        if (col + n + @intFromBool(term.here and fixed > 0) > right_at) break;
+        const attr = if (term.here) here else strip;
+        col = put(row, col, if (term.here) "[" else " ", attr, 1);
+        const marked: Attr = if (term.mark == .ready) .{ .style = .{ .bold = true, .inverse = !term.here } } else attr;
+        col = put(row, col, sign(term), marked, w);
+        col = put(row, col, term.name, attr, cut);
+        col = put(row, col, if (term.here) "]" else " ", attr, 1);
+    }
+    if (fixed == 0) return col;
+
+    var at = put(row, right_at, right.said, if (right.count) strong else strip, w);
+    if (about_cols > 0) {
+        at += 2;
+        if (cols(right.about) > about_cols) {
+            at = put(row, at, right.about, strip, about_cols - 1);
+            at = put(row, at, cut_mark, strip, 1);
+        } else at = put(row, at, right.about, strip, about_cols);
+    }
+    _ = put(row, at, right.place, strip, w);
+    return col;
+}
+
+/// Writes text into a row from `col`, stopping at the row's end or after `most` columns.
+/// Returns the column after it.
+pub fn put(row: []Cell, col: usize, text: []const u8, attr: Attr, most: usize) usize {
+    var at = col;
+    var it = (std.unicode.Utf8View.init(text) catch return at).iterator();
+    while (it.nextCodepoint()) |char| {
+        const n: usize = width.of(char);
+        if (n == 0) continue;
+        if (at + n > row.len or at + n - col > most) break;
+        row[at] = .{ .char = char, .part = if (n == 2) .head else .single, .attr = attr };
+        if (n == 2) row[at + 1] = .{ .part = .tail, .attr = attr };
+        at += n;
+    }
+    return at;
+}
+
+fn shown(comptime n: usize, workspace: []const u8, terms: []const Term, right: Right) ![]const u8 {
+    const S = struct {
+        var buf: [n * 4]u8 = undefined;
+    };
+    var row: [n]Cell = undefined;
+    _ = draw(&row, workspace, terms, right);
+    try std.testing.expect(row[0].attr.style.inverse);
+    return screen_zig.cellsText(&row, &S.buf);
+}
+
+fn sp(comptime n: usize) *const [n]u8 {
+    return &@as([n]u8, @splat(' '));
+}
+
+const errands = [_]Term{ .{ .name = "shop", .mark = .moving, .here = true }, .{ .name = "zsh" } };
+const looseleaf = [_]Term{
+    .{ .name = "dev", .mark = .moving },
+    .{ .name = "reviewer", .mark = .ready, .here = true },
+    .{ .name = "qa", .mark = .ready },
+    .{ .name = "zsh" },
+};
+
+test "the row at 80 columns: where he is, and the counts at the right edge" {
+    const t = std.testing;
+    try t.expectEqualStrings(" errands [○ shop] zsh", try shown(80, "errands", &errands, .{}));
+    try t.expectEqualStrings(" errands [○ shop] zsh" ++ sp(57) ++ "6", try shown(80, "errands", &errands, .{ .said = "6" }));
+    try t.expectEqualStrings(" errands [○ shop] zsh" ++ sp(53) ++ "◆2  4", try shown(80, "errands", &errands, .{ .said = "◆2  4" }));
+}
+
+test "a thing on show takes the right edge, its title in the room left over" {
+    const t = std.testing;
+    try t.expectEqualStrings(
+        " errands [○ shop] zsh" ++ sp(8) ++ "◆ qa #4 asked  Delete the stale test fixtures  1/6",
+        try shown(80, "errands", &errands, .{ .said = "◆ qa #4 asked", .about = "Delete the stale test fixtures", .place = "  1/6", .count = false }),
+    );
+    try t.expectEqualStrings(
+        " errands [○ shop] zsh  docs #2 asked  Keep the old install page or redire…  3/6",
+        try shown(80, "errands", &errands, .{ .said = "docs #2 asked", .about = "Keep the old install page or redirect it to the new one", .place = "  3/6", .count = false }),
+    );
+}
+
+test "the terminal in view is in brackets and the others keep its room" {
+    const t = std.testing;
+    try t.expectEqualStrings(" looseleaf  ○ dev [● reviewer] ● qa  zsh" ++ sp(14) ++ "◆2  4", try shown(60, "looseleaf", &looseleaf, .{ .said = "◆2  4" }));
+    var moved = looseleaf;
+    moved[1].here = false;
+    moved[3].here = true;
+    try t.expectEqualStrings(" looseleaf  ○ dev  ● reviewer  ● qa [zsh]" ++ sp(13) ++ "◆2  4", try shown(60, "looseleaf", &moved, .{ .said = "◆2  4" }));
+}
+
+test "a guess keeps its ?, with a mark or alone" {
+    const guessed = [_]Term{
+        .{ .name = "qa", .mark = .moving, .guessed = true, .here = true },
+        .{ .name = "dev", .mark = .ready, .guessed = true },
+        .{ .name = "shop", .guessed = true },
+    };
+    try std.testing.expectEqualStrings(" w [○? qa] ●? dev  ? shop", try shown(40, "w", &guessed, .{}));
+}
+
+test "the left gives way: names cut to one length, the marks kept, the right edge whole" {
+    const t = std.testing;
+    try t.expectEqualStrings(" looseleaf  ○ dev [● revi] ● qa  zsh  ◆2  4", try shown(44, "looseleaf", &looseleaf, .{ .said = "◆2  4" }));
+    try t.expectEqualStrings(" looseleaf  ○ d [● r] ● q  z   ◆2  4", try shown(37, "looseleaf", &looseleaf, .{ .said = "◆2  4" }));
+    // Narrower still: terminals are left off before the right edge is touched.
+    const narrow = try shown(30, "looseleaf", &looseleaf, .{ .said = "◆2  4" });
+    try t.expect(std.mem.endsWith(u8, narrow, "◆2  4"));
+    try t.expect(std.mem.startsWith(u8, narrow, " looseleaf  ○ d [● r]"));
+}
+
+test "at a width too small for both, the right edge is whole and the name gives way" {
+    try std.testing.expectEqualStrings(" loos dev #1 asked  1/4", try shown(24, "looseleaf", &looseleaf, .{ .said = "dev #1 asked", .place = "  1/4", .count = false }));
+}
+
+test "a terminal that would touch the right edge is left off" {
+    try std.testing.expectEqualStrings(" work  ○ d dev #1 is done.", try shown(27, "work", &looseleaf, .{ .said = "dev #1 is done.", .count = false }));
+    try std.testing.expectEqualStrings(" work  ○ d [● r] dev #1 is done.", try shown(33, "work", &looseleaf, .{ .said = "dev #1 is done.", .count = false }));
+    try std.testing.expectEqualStrings(" work  ○ d" ++ sp(6) ++ "dev #1 is done.", try shown(32, "work", &looseleaf, .{ .said = "dev #1 is done.", .count = false }));
+    try std.testing.expectEqualStrings(" work dev #1 is done.", try shown(22, "work", &looseleaf, .{ .said = "dev #1 is done.", .count = false }));
+}
+
+test "a title with under eight columns of room is left out, and the left gives no more for it" {
+    const t = std.testing;
+    try t.expectEqualStrings(
+        " looseleaf  ○ dev [● reviewer] ● qa  zsh    ◆ qa #4 asked  1/6",
+        try shown(63, "looseleaf", &looseleaf, .{ .said = "◆ qa #4 asked", .about = "Delete the stale test fixtures", .place = "  1/6", .count = false }),
+    );
+}

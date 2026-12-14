@@ -353,6 +353,26 @@ def instance_hidden(idx, handle, now=None):
     idx["instances"][handle]["hidden_at"] = now or now_iso()
 
 
+def pinned(idx, key, on, now=None):
+    """Pinned, Unpinned: the operator's pin on an agent (`key` its handle) or on a thread
+    (`<handle>#<n>`), meaning "tell me when this is ready for me". Returns whether anything
+    changed. Ending a thread's pin because its outcome was seen is OutcomeSeen, the same change."""
+    pins = idx.setdefault("pins", {})
+    if (key in pins) == on:
+        return False
+    if on:
+        pins[key] = {"at": now or now_iso()}
+    else:
+        del pins[key]
+        if not pins:
+            del idx["pins"]
+    return True
+
+
+def pin_at(idx, key):
+    return (idx.get("pins") or {}).get(key, {}).get("at")
+
+
 def hidden(idx, handle):
     return bool(idx["instances"][handle].get("hidden_at"))
 

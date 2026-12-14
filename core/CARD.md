@@ -116,7 +116,7 @@ Every field is optional except where noted. Unknown fields are shown on the card
 | `agent` | string | the session that asked, by its `--name` |
 | `session` | string | a go card's acting session, when it differs from `agent` |
 | `blocks_count` | integer | how many items wait on this card; ranks it |
-| `pinned` | boolean | the operator pinned it to the top |
+| `pinned` | boolean | a source's own mark on a card: the pane ranks it first. It is not the operator's pin on an agent or a thread, which is kept in `index.json` (`boxstep pin`, below) |
 | `gated` | string | a go card's gate, shown as `GATED <value>` |
 | `coordinator` | `{read}` | a go card's coordinator read |
 | `answer_with` | string | the exact text the operator types in the agent's session, such as `go 3` |
@@ -166,21 +166,29 @@ runs; a host's first workspace is the folder it was started in, named for it. Th
 makes the next key a command to the host: `d` leaves it with everything
 still running, `c` opens a terminal in the workspace in view, `n` and `p` go to that
 workspace's next terminal and the one before, `1` to `9`
-to the one with that number on the status line, `w` and `W` to the next workspace and the one
+to the one at that place on the status row, counted from 1, `w` and `W` to the next workspace and the one
 before, `[` looks back through what has scrolled
-away (`q` leaves that), `t` shows the threads view, and ctrl-b again types one. The threads
+away (`q` leaves that), `t` shows the threads view, and ctrl-b again types one. A key pressed
+with alt held is the host's too, when escape and the key arrive in one read: `n` shows the
+next thing that is ready on the status row, right-arrow (as `ESC [1;3C`, `ESC ESC [C` or
+`ESC f`) goes to the thing on show and is the program's when none is, `k` pins or unpins the
+agent whose terminal is in view, `q` and `e` show the terminal before and the next one in the
+workspace, going round at the ends. alt+`/` is a prefix: the key after it acts as if alt were
+held, and a key that is none of these is dropped. Every other key, escape by itself and any
+other alt key included, goes to the program. The threads
 view is `boxstep ui --kind threads`, run by the host in a terminal of the workspace in view and
 found on the PATH the host started with: it covers the whole window, its status line says
 `threads`, and it is open only while in view. Its own `q`, or ctrl-b `t` again, closes it and
 brings back the terminal that was in view when it opened; going anywhere else closes it too.
 When `boxstep` is not on that PATH, or the view exits with an error, the status line says so
 in a sentence until the next key, and the terminal in view stays. While a window is
-attached the host runs `boxstep waiting` every two seconds, and its status line shows
-`<n> waiting` when that count is above 0 and nothing about waiting when it is 0. When
-`boxstep waiting` can't give a count (it exits non-zero, can't be run, prints something
-else, or has not finished after 10 seconds, when the host kills it) the status line shows `? waiting` until it can, and the host writes
-`boxstep waiting <how it ended>: <the last line it printed>` to `host.log`, once for each new
-reason. That output is the only way the host learns the count. ctrl-b `[` does nothing over
+attached the host runs `boxstep ready --json` every two seconds, at once after a change it
+asked for, and when an agent's status changes: that output is the only way the host learns
+what the store holds. When it can't be read (it exits non-zero, can't be run, prints
+something else or another `version`, or has not finished after 10 seconds, when the host ends
+it) the right edge of the status row shows `?` until it can, and the host writes
+`boxstep ready --json <how it ended>: <the last line it printed>` to `host.log`, once for each
+new reason. ctrl-b `[` does nothing over
 the threads view. `boxstep-host serve`
 runs a host in the foreground. Both exit 1 with a line on stderr when they can't, 2 on a
 malformed call. `boxstep-host screen <rows> <cols>` reads a program's output on stdin and
@@ -208,11 +216,30 @@ end of its scrollback and then its screen, a line each, without the empty rows u
 last one written; `send <id> <text>` types the text into a terminal, adding nothing; `agent <id> [<session>]` notes the
 agent session a terminal holds, or with no session that it holds none;
 `status <id> <session> <status>` notes what that agent is doing, and is refused for a terminal
-that holds another session. The status line names it after an agent's terminal, with `?`
-after a guess, and counts the agents blocked in workspaces out of view. `upgrade`
+that holds another session. The status row is the window's last row: the workspace in view, then each of its terminals by
+name with no number, the one in view in brackets and every other with a space in their place.
+An agent's terminal is named for its instance's handle once the store knows its session, and
+before that, like a shell, for its program. Before an agent's name is `●` when it is ready for
+the operator (it has a thread that asks, is `blocked`, or finished a turn the operator has not
+looked at), `○` when it is `working`, and nothing otherwise; `?` follows the mark, or stands
+alone, when the status is the host's guess. A turn that ends while the terminal is in view of
+an attached window is looked at already; one that ends otherwise is not, until the terminal
+is next in view of a window. The right edge counts what is ready, the same in every
+workspace: a thread that asks, a pinned thread that is `done` or `dropped` and not yet seen,
+an agent that is `blocked` (shown as `paused`) or has finished unlooked at (`ready`). `◆`
+stands there when anything is pinned, with the number of pinned things that are ready
+directly after it, then the number of the rest; a number that is 0 is left out, so an empty
+edge means nothing is pinned and nothing is ready, and `?` means the store could not be
+read. alt+`n` puts one thing there with its place, `◆ qa #4 asked  <title>  1/6`, pinned
+things first in the order pinned and then the one ready longest; again shows the next, and
+after the last the count returns. Any other key brings the count back and still does what
+it does. A pinned outcome that was on show when the operator stepped on or away is seen: the
+host runs `boxstep seen` and the row says `qa #4 is done. You have seen it, so its pin has
+ended.` until the next key. When the row is too narrow the terminals' names are cut to one
+length, as far as one letter, and then terminals are left off; the right edge is kept whole. `upgrade`
 makes the running host become the `boxstep-host` that was asked, in the same process: every
 terminal keeps running with its screen and scrollback, the workspaces, sessions and statuses
-stay, the threads view and the waiting count stay, a window that is attached stays attached, and the answer, from the new host, is
+stay, the threads view, what the store last said is ready and which agents were looked at stay, a window that is attached stays attached, and the answer, from the new host, is
 `{"upgraded": true, "version"}`. It is refused, and nothing changes, when the new program
 can't read what the running host wrote down for it. A workspace goes when
 its last terminal does. `BOXSTEP_HOST_BIN` names the `boxstep-host` that `boxstep` calls,
@@ -221,6 +248,10 @@ else the one on `PATH`, else the one built in `host/zig-out/bin`.
 `{<name>: {"folder": <path or null>, "created_at": <time>}}`. A session started in one has
 `workspace`, its name, and so does that session's instance: an instance is in the workspace
 its session last started in. Any number of instances can be in one workspace.
+`index.json` holds, under `pins`, what the operator pinned, meaning "tell me when this is
+ready for me": `{<handle>: {"at": <time>}}` for an agent, whose pin stands until the operator
+ends it, and `{<handle>#<n>: {"at": <time>}}` for a thread, whose pin ends when the operator
+ends it or has seen how the thread came out. Nothing pins itself.
 `index.json` also holds, under `terminals`, which instance each linked terminal is work for:
 `{<surface>: {<the surface's id for the terminal>: {"instance": <handle>, "at": <time>}}}`.
 
@@ -239,7 +270,10 @@ its session last started in. Any number of instances can be in one workspace.
 | `boxstep show <n>` | Everything about thread `n`: its versions, state, context, ruling, outcome. |
 | `boxstep ui [--kind agents\|threads\|terminals] [--filter]` | The full-screen view. With `--filter` it opens on its filter line: what is typed narrows the list at once, up and down move the selection, enter goes straight to what enter does on the selected row and keeps the filter, right-arrow does what it does on that row, and esc clears the filter and gives the usual keys. A filter begun later with `/` works the same, except that its enter only keeps the filter. With `--here`, which goes with `--kind agents`, it opens on the view of one agent: the instance whose session is shown in the pane the operator is in, or else the one that pane's terminal is linked to. The pane is the one named in the environment variable `BOXSTEP_HERE` by whoever opened the view, or else the one the surface adapter says is focused (`here`). When that pane is neither, the list opens and its bottom line says so until a key is pressed. `:agents` lists the `agents` rows of `agents --json` and `:terminals` its `terminals` rows; in both, enter goes to the selected row's pane and closes the view. In `:terminals`, `l` or right-arrow shows what that pane last showed; a linked terminal carries its agent's handle under `AGENT`, `L` lists the agents and links the terminal to the one picked (moving it from any other), and `u` unlinks it. In `:agents`, `l` or right-arrow on a row with a handle opens that agent's own view, and on any other row shows what its pane last showed. The agent's view says the agent on its first line (handle, role when it differs, state, task, place) and its parts on the second, each with its count and the one shown in brackets: `threads` (how many wait on the operator), `terminals` (how many are linked to it), `screen` when a session of it is in a pane, and `panes` when it is in more than one. One part is shown at a time, starting with `threads`; tab and shift-tab go to the next and the previous, a digit to the part at that place. `threads`, `terminals` and `panes` are the `:threads`, `:terminals` and `:agents` lists narrowed to this agent, with every key and the `/` filter those lists have, except that `f` does nothing, `l` on a pane shows what it last showed, and each part keeps its own selected row; `screen` is what the agent's pane last showed, read again with each reload, where j and k scroll and enter goes to the pane. In every part `n` opens a terminal through the surface adapter (`open_terminal_beside`), as a tab in the workspace of the agent's pane and in its folder, or in a place of its own when the agent has no pane, links it to the agent, and only then goes to it and closes the view; left-arrow or `h` goes back to the list, as esc does once the part's filter is clear, and the list's own filter and selected row are as they were. In `:agents`, `n` starts an agent: it lists the roles the harness adapters give (`roles`), enter on one asks for a folder on a line that begins as `~` (enter takes it, or another is typed; `~` is expanded, nothing else), and the session is started there by the surface adapter (`start_agent`) with the harness adapter's command (`launch`), in a place of its own, named for its role at home and `<role>-<folder>` elsewhere; the view then closes. A session that stops at a question of its own before its first prompt counts as started. Esc, or an empty folder, starts nothing; a folder that doesn't exist, or a start that fails, is said on the bottom line and leaves no place behind. In `:terminals`, `n` opens a new terminal through the surface adapter (`open_terminal`), in a place of its own, and closes the view. In both, `d` asks for a `y`, then closes the selected row's pane through the surface adapter (`close`), which ends the session or shell in it. On an instance with no session and nothing waiting, `d` and `y` take it off the list instead (`hidden_at` on the instance in `index.json`): it keeps its handle, sessions and threads, its threads are still listed, and it is back when a session runs in it. Any other row with no pane is left as it is. `:threads` lists every open thread: first those that wait on the operator, ranked by how many open threads each holds up and then oldest first; then, dimmed, those ruled with no outcome yet, those that wait on something else, and those closed in the last 24 hours, newest first. Enter opens a thread (its card, how to answer, ruling, what it waits on and holds up, context newest first, earlier versions folded until `v`); enter again goes to the pane of the session that holds its instance. `g` on a go item in the list sends go at once, for the version on screen, with no second key; it sends nothing to a decision, and when a reload has just moved the selection to another row the first `g` only says so. `a` answers a waiting thread from the view: `g` or `n` on a go item, or a typed line on a decision, sent to that session as `go 3@2`, `no 3@2` or `3@2: <the line>` for the version on screen and recorded there by its prompt hook; nothing is sent when the thread has been revised, ruled or closed since, when the answer is one it can't take, or when it would read as more than one answer. `y` copies the answer to type there: `go 3@2` for a go item, `3@2: ` for a decision, built from the thread's number, version and kind and nothing the card says. In an open thread, `Y` copies a piece of its text whole, where the screen wraps it: its one backtick span at once (a second `Y` straight after lists the rest), or one picked from its backtick spans and lines; a piece that reads as an answer (`go 3`) or holds a control or format character is not copied, since a line pasted into a session counts as typed there. `p`, `c` and `d` send one line to the session that holds the thread's instance, through the surface adapter, as if typed there (see "What the view sends"); `d` asks for a `y` first. In `:threads`, `f` lists only the threads of the selected thread's agent, and `f` again or esc lists every agent's. `/` filters, `:` switches kind, `?` shows the keys, esc goes back, `q` quits. `--paint-once` draws once and exits, for timing. |
 | `boxstep threads --json` | `{"instances": [{"handle", "role", "next", "threads"}]}`: every thread of every instance. |
-| `boxstep waiting` | Prints how many threads wait on the operator over every instance, a decimal number and a newline: the `waiting` group of `:threads` (proposed and not blocked), the count `boxstep-host`'s status line shows. Reads the store and writes nothing. |
+| `boxstep waiting` | Prints how many threads wait on the operator over every instance, a decimal number and a newline: the `waiting` group of `:threads` (proposed and not blocked). Reads the store and writes nothing. |
+| `boxstep ready --json` | What is ready for the operator as the store knows it, on one line: `{"version": 1, "pins", "threads", "agents"}`. `pins` is how many things are pinned. `threads` has one `{"agent", "number", "state", "title", "pinned_at", "since", "session"}` for each thread that asks (`state` `asked`: proposed and not blocked) and each thread pinned itself that is `done` or `dropped`: `title` is its headline on one line, `pinned_at` when it was pinned, or for one that asks when its agent was, else null, `since` when it was first proposed, both in seconds since 1970, and `session` its instance's writer or null. `agents` has one `{"handle", "session", "pinned_at", "asked"}` for each instance with a writer or a pin, `asked` being how many of its threads ask. What a session is doing is not in the store: whoever shows this adds the agents that are paused or have finished. Reads the store and writes nothing. `boxstep-host` reads version 1. |
+| `boxstep pin <handle> [<n>]`, `boxstep unpin <handle> [<n>]` | Pins the agent, or its thread `n`, and ends that pin. Prints `<handle> pinned` or `<handle> #<n> unpinned`. For the operator, from a terminal or through `boxstep-host`'s key: run from inside a session it exits 3 and changes nothing. Exits 3 as well when it is already so, when there is no such thread, and for a pin on a thread that is closed; 1 when there is no such agent; 2 on a malformed call. A pin changes no thread: it is not in any instance's log. |
+| `boxstep seen <handle> <n>` | The operator has seen how pinned thread `n` came out: its pin ends. Prints `<handle> #<n> seen`. Exits 3 when the thread is open or not pinned, and from inside a session. |
 | `boxstep hook <adapter>` | A harness adapter's hook entry, with the hook's input on stdin. Always exits 0; errors go to `hook-errors.log` in the store. Prints one line when it makes a new instance while earlier ones of the role have no live session. |
 
 The thread commands act for the calling session's instance; a session never names itself. A write

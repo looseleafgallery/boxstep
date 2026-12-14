@@ -23,6 +23,8 @@ pub const client = @import("client.zig");
 pub const ctl = @import("ctl.zig");
 pub const carry = @import("carry.zig");
 pub const handover = @import("handover.zig");
+pub const keys = @import("keys.zig");
+pub const status_row = @import("row.zig");
 
 pub const version = proto.version;
 
@@ -146,4 +148,6 @@ test {
     _ = loop;
     _ = client;
     _ = ctl;
+    _ = keys;
+    _ = status_row;
 }

@@ -944,6 +944,110 @@ def panes(env):
         self.assertEqual(self.boxstep("propose", stdin='{"question": "next?"}', session="s1").stdout, "dev #7\n")
         self.assertEqual(sorted(self.all_threads()), ["dev"])
 
+    # ── pins, and what is ready for the operator ──
+
+    def ready(self):
+        res = self.boxstep("ready", "--json")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        return json.loads(res.stdout)
+
+    def test_ready_is_empty_in_an_empty_store_and_writes_nothing(self):
+        self.assertEqual(self.ready(), {"version": 1, "pins": 0, "threads": [], "agents": []})
+        self.assertFalse(os.path.exists(os.path.join(self.env["XDG_STATE_HOME"], "boxstep")))
+
+    def test_nothing_is_pinned_until_the_operator_pins_it(self):
+        self.three_threads()
+        doc = self.ready()
+        self.assertEqual(doc["pins"], 0)
+        self.assertEqual([(t["agent"], t["number"], t["state"], t["title"], t["pinned_at"], t["session"]) for t in doc["threads"]],
+                         [("dev", "1", "asked", "Ship it?", None, "s1"), ("dev", "2", "asked", "push", None, "s1"),
+                          ("dev", "3", "asked", "Which?", None, "s1")])
+        self.assertEqual(doc["agents"], [{"handle": "dev", "session": "s1", "pinned_at": None, "asked": 3}])
+
+    def test_a_thread_that_is_ruled_or_blocked_is_not_ready(self):
+        self.three_threads()
+        self.say("s1", "go 2")
+        self.boxstep("blocked", "3", "--by", "1", session="s1")
+        doc = self.ready()
+        self.assertEqual([t["number"] for t in doc["threads"]], ["1"])
+        self.assertEqual(doc["agents"][0]["asked"], 1)
+
+    def test_a_pin_is_the_operators_and_a_session_can_not_make_one(self):
+        self.three_threads()
+        for args in (("pin", "dev"), ("pin", "dev", "1"), ("unpin", "dev"), ("seen", "dev", "1")):
+            res = self.boxstep(*args, session="s1")
+            self.assertEqual((res.returncode, res.stdout), (3, ""), args)
+            self.assertIn("from a terminal, not from a session", res.stderr)
+        self.assertEqual(self.ready()["pins"], 0)
+        self.assertEqual([e["event"] for e in self.events("dev")], ["ThreadProposed"] * 3)
+
+    def test_an_agents_pin_stands_and_pins_its_threads_that_ask(self):
+        self.three_threads()
+        res = self.boxstep("pin", "dev")
+        self.assertEqual((res.returncode, res.stdout), (0, "dev pinned\n"), res.stderr)
+        doc = self.ready()
+        self.assertEqual(doc["pins"], 1)
+        at = doc["agents"][0]["pinned_at"]
+        self.assertIsInstance(at, float)
+        self.assertEqual([t["pinned_at"] for t in doc["threads"]], [at, at, at])
+        self.assertEqual(self.boxstep("pin", "dev").returncode, 3)  # already pinned: nothing written
+        self.start("s2")  # a new session of it: the pin is the agent's, and stays
+        self.assertEqual(self.ready()["pins"], 1)
+        self.assertEqual(self.boxstep("unpin", "dev").stdout, "dev unpinned\n")
+        self.assertEqual((self.ready()["pins"], self.ready()["agents"][0]["pinned_at"]), (0, None))
+        self.assertEqual(self.boxstep("unpin", "dev").returncode, 3)
+
+    def test_a_pinned_agent_with_no_session_is_still_listed(self):
+        self.three_threads()
+        self.boxstep("pin", "dev")
+        self.boxstep("hook", "claude-code", stdin=json.dumps({"hook_event_name": "SessionEnd", "session_id": "s1", "agent_type": "dev"}))
+        doc = self.ready()
+        self.assertEqual([(a["handle"], a["session"], a["pinned_at"] is not None) for a in doc["agents"]], [("dev", None, True)])
+
+    def test_a_pinned_thread_is_ready_again_when_it_closes_until_its_outcome_is_seen(self):
+        self.three_threads()
+        self.assertEqual(self.boxstep("pin", "dev", "2").stdout, "dev #2 pinned\n")
+        doc = self.ready()
+        self.assertEqual((doc["pins"], [t["pinned_at"] is not None for t in doc["threads"]]), (1, [False, True, False]))
+        self.say("s1", "go 2")  # ruled: pinned still, and nothing for the operator to do
+        doc = self.ready()
+        self.assertEqual((doc["pins"], [t["number"] for t in doc["threads"]]), (1, ["1", "3"]))
+        self.assertEqual(self.boxstep("seen", "dev", "2").returncode, 3)  # no outcome yet
+        self.boxstep("outcome", "2", stdin="pushed", session="s1")
+        doc = self.ready()
+        self.assertEqual([(t["number"], t["state"], t["pinned_at"] is not None) for t in doc["threads"]],
+                         [("1", "asked", False), ("2", "done", True), ("3", "asked", False)])
+        self.assertEqual(self.boxstep("seen", "dev", "2").stdout, "dev #2 seen\n")
+        doc = self.ready()
+        self.assertEqual((doc["pins"], [t["number"] for t in doc["threads"]]), (0, ["1", "3"]))
+        self.assertEqual(self.boxstep("seen", "dev", "2").returncode, 3)
+
+    def test_i4_a_pin_changes_no_thread_and_is_not_in_its_log(self):
+        self.three_threads()
+        before = [self.thread(n) for n in (1, 2, 3)]
+        self.boxstep("pin", "dev", "1")
+        self.boxstep("unpin", "dev", "1")
+        self.boxstep("pin", "dev", "3")
+        self.assertEqual([self.thread(n) for n in (1, 2, 3)], before)
+        self.assertEqual([e["event"] for e in self.events("dev")], ["ThreadProposed"] * 3)
+        with open(os.path.join(self.env["XDG_STATE_HOME"], "boxstep", "index.json")) as f:
+            self.assertEqual(list(json.load(f)["pins"]), ["dev#3"])
+
+    def test_a_closed_thread_is_not_pinned_and_an_unknown_one_is_refused(self):
+        self.three_threads()
+        self.boxstep("drop", "1", stdin="no need", session="s1")
+        for args, code in ((("pin", "dev", "1"), 3), (("pin", "dev", "9"), 3), (("unpin", "dev", "2"), 3),
+                           (("pin", "nobody"), 1), (("pin", "dev", "x"), 2), (("pin",), 2)):
+            self.assertEqual(self.boxstep(*args).returncode, code, args)
+        self.assertEqual(self.ready()["pins"], 0)
+
+    def test_a_dropped_pinned_thread_is_ready_too(self):
+        self.three_threads()
+        self.boxstep("pin", "dev", "3")
+        self.say("s1", "drop #3: not now")
+        self.assertEqual([(t["number"], t["state"]) for t in self.ready()["threads"]],
+                         [("1", "asked"), ("2", "asked"), ("3", "dropped")])
+
 
 if __name__ == "__main__":
     unittest.main()
