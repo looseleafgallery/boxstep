@@ -1,9 +1,14 @@
 # boxstep handoff
 
-Updated 2026-12-12T17:47Z.
+Updated 2026-12-14T19:36Z.
 
 ## State
 
+- **Presentation has begun** (2026-12-14T19:36Z): the TUI is designed as nine tickets, BOX-12 to BOX-20,
+  and the operator ruled that the host draws every screen; `core/ui.py` stays as it is until
+  the host's screens replace it. BOX-12, the status row, is built: where you are on the
+  left, a count of what is ready for you on the right, pins (`boxstep pin`, alt+`k`), and
+  the first alt keys. Detail: `host/HANDOFF.md`, `core/HANDOFF.md`.
 - **The move off herdr has begun** (2026-12-12T00:38Z). The operator decided boxstep will host
   its own terminals: a long-running host process that owns the pseudo-terminals and draws them,
   a thin client, and the store as it is, with workspaces (a folder, its agents and the operator's

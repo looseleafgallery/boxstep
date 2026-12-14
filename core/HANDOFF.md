@@ -1,9 +1,20 @@
 # Inbox handoff
 
-Updated 2026-12-12T17:22Z.
+Updated 2026-12-14T19:36Z.
 
 ## State
 
+- Pins, and what is ready (2026-12-14T19:36Z), for the host's status row (BOX-12). `index.json` holds
+  `pins`: the operator's pin on an agent (its handle) or on a thread (`<handle>#<n>`), through
+  `index.pinned` and `index.pin_at`. `boxstep pin`, `unpin` and `seen` change it, and are
+  refused from inside a session: nothing pins itself. A pin is not an event in a thread's log
+  and changes no thread (I4). `boxstep ready --json` (`cmd_ready`) is a query like `waiting`,
+  with `index.read()` and no adapters: threads that ask, pinned outcomes not yet seen, each
+  agent's session, pin and how many of its threads ask, with a `version`. The terminal host
+  runs it where it ran `boxstep waiting`, which stays as a command. An agent's pin does not
+  make its closed threads ready, only a thread's own pin does. A card's own `pinned` field,
+  which the old pane ranks by, is untouched and is a different thing; one meaning for the
+  word is still owed.
 - `boxstep waiting` (2026-12-12T17:05Z): how many threads wait on the operator over every instance, a
   number and a newline. It is `waiting()` summed over the index's instances, the same group
   `thread_rows` calls `waiting`, and reads with `index.read()`, never `imported()`: it is a
