@@ -1370,6 +1370,16 @@ class HostTest(unittest.TestCase):
         self.assertEqual(self.ready()["pins"], 0)
         self.assertFalse(rings(w))
 
+    def test_a_change_the_store_refuses_is_said_in_words_that_fit_and_the_reason_is_logged(self):
+        self.env["CLAUDE_CODE_SESSION_ID"] = "s1"  # a host started from inside a session: no pin
+        w = self.dev(rows=10, cols=60)
+        w.type(ALT + b"k")
+        w.until(edge(" work [dev]", "boxstep refused that change: host.log says why"), wait=5)
+        self.logged("boxstep pin exited 3: refused, nothing written: a pin is the operator's")
+        self.assertEqual(self.ready()["pins"], 0)
+        w.type(b" ")  # the next key takes the sentence away
+        w.until(edge(" work [dev]", ""))
+
     def test_pins_are_the_stores_so_a_new_host_shows_them(self):
         w = self.dev()
         w.type(ALT + b"k")

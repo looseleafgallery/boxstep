@@ -235,7 +235,10 @@ things first in the order pinned and then the one ready longest; again shows the
 after the last the count returns. Any other key brings the count back and still does what
 it does. A pinned outcome that was on show when the operator stepped on or away is seen: the
 host runs `boxstep seen` and the row says `qa #4 is done. You have seen it, so its pin has
-ended.` until the next key. When the row is too narrow the terminals' names are cut to one
+ended.` until the next key. A change the store refuses reads `boxstep refused that change:
+host.log says why`, and `host.log` gets `boxstep <pin, unpin or seen> <how it ended>: <the
+last line it printed>`. Whatever the row says is at its right edge, where the count was, the
+terminals' names giving way for it; one longer than the window ends in `…`. When the row is too narrow the terminals' names are cut to one
 length, as far as one letter, and then terminals are left off; the right edge is kept whole. `upgrade`
 makes the running host become the `boxstep-host` that was asked, in the same process: every
 terminal keeps running with its screen and scrollback, the workspaces, sessions and statuses

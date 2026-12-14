@@ -209,6 +209,8 @@ const Job = struct {
     gen: u32,
     said: render.Out = .{ .alloc = alloc },
     over: bool = false,
+    /// The change it makes, for the log.
+    what: []const u8 = "",
 };
 
 /// A change to the store the operator made with a key: the host asks `boxstep` to make it.
@@ -1159,8 +1161,8 @@ const Host = struct {
         self.dirty = true;
     }
 
-    /// A change has been made, or refused: the reason, when there is one, is the operator's
-    /// to read, and what is ready is asked again at once.
+    /// A change has been made, or refused: the row says so in words that fit it, the reason
+    /// goes to host.log, and what is ready is asked again at once.
     fn endChange(self: *Host, how: Ended) void {
         var job = self.changing.?;
         self.changing = null;
@@ -1168,7 +1170,10 @@ const Host = struct {
         self.ask_due = 0;
         if (how.ok) return;
         const last = lastLine(job.said.slice());
-        self.say(if (last.len > 0) last else "boxstep could not make that change");
+        var buf: [240]u8 = undefined;
+        const why = std.fmt.bufPrint(&buf, "boxstep {s} {s}: {s}\n", .{ job.what, how.how, if (last.len > 0) last[0..@min(last.len, 160)] else "it printed nothing" }) catch "a change boxstep was asked for failed\n";
+        sys.writeAll(2, why) catch {};
+        self.say("boxstep refused that change: host.log says why");
     }
 
     /// Makes the next change, asks `boxstep ready` when it is time to while a window is
@@ -1212,6 +1217,7 @@ const Host = struct {
             // INVARIANT: an answer asked for before this change must not undo what the row shows after it.
             self.gen += 1;
             self.changing = self.start(&argv);
+            if (self.changing) |*job| job.what = @tagName(next.verb);
             if (self.changing == null) self.say("the host could not run boxstep");
         } else if (self.asking == null and self.changing == null and self.client != null and self.on_show == null and now() >= self.ask_due) {
             self.ask_due = now() + ask_every;
