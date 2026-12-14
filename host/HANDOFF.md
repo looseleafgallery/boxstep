@@ -1,6 +1,6 @@
 # Terminal host handoff
 
-Updated 2026-12-14T19:36Z.
+Updated 2026-12-14T20:09Z.
 
 ## State
 
@@ -198,6 +198,8 @@ presentation phase is where they get looked at properly.
 - While a thing is on show the row's list is frozen: what became ready meanwhile shows when
   the row folds.
 - alt+`k` does nothing while an earlier change is still being made.
+- The sentences the threads view's failures put on the row are longer than 60 columns and end
+  in `…` there; their words are BOX-17's to set.
 - The row follows the store by asking every two seconds, a Python process each time, as the
   count did; `boxstep ready --json` replays every instance's log.
 
