@@ -35,7 +35,7 @@ pub const header_len = 5;
 pub const max_payload = 64 * 1024;
 
 /// The program's version, as `boxstep-host version` prints it.
-pub const version = "0.4.0";
+pub const version = "0.5.0";
 
 pub const Message = struct { kind: Kind, payload: []const u8 };
 

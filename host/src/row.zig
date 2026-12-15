@@ -121,6 +121,18 @@ pub fn draw(row: []Cell, workspace: []const u8, terms: []const Term, right: Righ
     return col;
 }
 
+/// A line that takes the row's place: its parts, three blanks apart.
+/// INVARIANT: BOX-17 AC59. A part is never cut: what does not fit is left off whole, from the end.
+pub fn line(row: []Cell, parts: []const []const u8) void {
+    @memset(row, Cell{ .attr = strip });
+    var col: usize = 1;
+    for (parts, 0..) |part, i| {
+        const gap: usize = if (i == 0) 0 else 3;
+        if (i > 0 and col + gap + cols(part) + 1 > row.len) break;
+        col = put(row, col + gap, part, strip, row.len);
+    }
+}
+
 /// Writes text into a row from `col`, stopping at the row's end or after `most` columns.
 /// Returns the column after it.
 pub fn put(row: []Cell, col: usize, text: []const u8, attr: Attr, most: usize) usize {
@@ -158,6 +170,27 @@ const looseleaf = [_]Term{
     .{ .name = "qa", .mark = .ready },
     .{ .name = "zsh" },
 };
+
+fn lined(comptime n: usize, parts: []const []const u8) ![]const u8 {
+    const S = struct {
+        var buf: [n * 4]u8 = undefined;
+    };
+    var row: [n]Cell = undefined;
+    line(&row, parts);
+    try std.testing.expect(row[0].attr.style.inverse and row[n - 1].attr.style.inverse);
+    return screen_zig.cellsText(&row, &S.buf);
+}
+
+test "a line in the row's place is whole at 60 columns, and loses whole parts from the end" {
+    const t = std.testing;
+    const after_prefix = [_][]const u8{ "? keys", "i threads", "1 agents", "n next", "b back" };
+    try t.expectEqualStrings(" ? keys   i threads   1 agents   n next   b back", try lined(60, &after_prefix));
+    try t.expectEqualStrings(" ? keys   i threads   1 agents   n next", try lined(47, &after_prefix));
+    try t.expectEqualStrings(" ? keys   i threads", try lined(30, &after_prefix));
+    try t.expectEqualStrings(" ? keys", try lined(8, &after_prefix));
+    const looking = [_][]const u8{ "looking back", "\u{2191}\u{2193} line", "PgUp PgDn page", "\u{2190} back" };
+    try t.expectEqualStrings(" looking back   ↑↓ line   PgUp PgDn page   ← back", try lined(60, &looking));
+}
 
 test "the row at 80 columns: where he is, and the counts at the right edge" {
     const t = std.testing;

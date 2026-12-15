@@ -12,8 +12,8 @@
 //! (`render.zig`) sends the client whatever its terminal needs to match.
 //!
 //! What the client types goes to the terminal in view, except a key pressed with alt held or
-//! after the prefix (`keys.zig`, `held`), and, until those cover all it does, after the leader
-//! key (ctrl-b), when the next key is a command to the host: see `command`.
+//! after the prefix (`keys.zig`), which is boxstep's: see `held`. While boxstep draws a screen of
+//! its own over the terminal, the bare keys are boxstep's too: see `bare`.
 //!
 //! Programs that are not clients can ask the host things and tell it things over the same
 //! socket: see `call`. That is how the rest of boxstep learns what the host holds.
@@ -32,9 +32,7 @@ const carry = @import("carry.zig");
 const handover = @import("handover.zig");
 const keys_zig = @import("keys.zig");
 const row_zig = @import("row.zig");
-
-/// ctrl-b. The key after it is the host's, not the program's. Twice sends one to the program.
-pub const leader_key = 0x02;
+const page_zig = @import("page.zig");
 
 pub const ServeError = error{ TooLong, NoHome, AlreadyRunning, SocketFailed, BadResume };
 
@@ -92,9 +90,9 @@ const Term = struct {
     /// True when `status` is the host's own guess, made from a key it carried, and not what
     /// a hook said. See `guess`.
     guessed: bool = false,
-    /// It runs the threads view, or did and is ending. It has no number on the status line and
-    /// is never where a workspace opens.
-    is_threads: bool = false,
+    /// It runs a list, or did and is ending. It is not on the status row, and is never where a
+    /// workspace opens or where back lands.
+    list: ?List = null,
     /// False from when its agent finishes a turn out of the operator's sight until the
     /// terminal is next in view: the difference between `ready` and `idle`.
     looked: bool = true,
@@ -129,6 +127,13 @@ const Term = struct {
         self.guessed = true;
     }
 };
+
+/// What a terminal emulator puts round a paste, for a program that asked it to.
+const paste_start = "\x1b[200~";
+const paste_stop = "\x1b[201~";
+
+/// The lists: `boxstep ui --kind <name>`, run in a terminal until the host draws them itself.
+const List = enum { threads, agents };
 
 /// What an agent is doing.
 const Status = enum {
@@ -316,8 +321,6 @@ const Host = struct {
     /// The client's window, as last told. Terminals get every row but the status line's.
     rows: u16 = 24,
     cols: u16 = 80,
-    /// The leader key was typed: the next key is a command.
-    leader: bool = false,
     /// Set while looking back through the scrollback of the terminal in view: the line, counted
     /// from the oldest one kept, that is at the top of the window. Typing then moves the view
     /// and does not reach the program.
@@ -330,12 +333,20 @@ const Host = struct {
     /// hear how that went. Acted on at the end of the round (`serve`), not inside the call.
     becoming: ?sys.Path = null,
     becoming_for: c_int = -1,
-    /// The threads view (`boxstep ui --kind threads`), while it is open.
+    /// The terminal running the list that is open.
     /// INVARIANT: open only while in view (`view` hangs up on it on the way out), so there is
     /// never more than one.
-    threads: ?*Term = null,
-    /// The terminal that was in view when the threads view opened, to go back to.
-    back: ?*Term = null,
+    listing: ?*Term = null,
+    /// The terminal the operator is on: the one in view, or the one a list opened over.
+    on: ?*Term = null,
+    /// The terminal he was on before that one: where back goes.
+    /// INVARIANT: BOX-17 AC14, AC17. Never a list, and never a terminal that has closed.
+    before: ?*Term = null,
+    /// The keys page is drawn over the terminal in view.
+    keys_page: bool = false,
+    /// Inside a bracketed paste, and how much of the mark that ends it has come.
+    pasting: bool = false,
+    paste_end: usize = 0,
     /// alt+/ was typed: the next key is boxstep's.
     prefix: bool = false,
     /// What `boxstep ready --json` last said; null when it has not said. A stand-in for a
@@ -382,8 +393,9 @@ const Host = struct {
             cl.shown.deinit();
         }
         self.client = null;
-        self.leader = false;
         self.prefix = false;
+        self.keys_page = false;
+        self.pasting = false;
         self.scroll = null;
         self.fold();
     }
@@ -507,12 +519,12 @@ const Host = struct {
         return self.addWorkspace(if (validName(base)) base else "home", here);
     }
 
-    /// The places in `terms` of a workspace's terminals, in order, but the threads view.
+    /// The places in `terms` of a workspace's terminals, in order, but a list's.
     /// `buf` bounds how many.
     fn termsOf(self: *const Host, ws: *const Workspace, buf: []usize) []usize {
         var n: usize = 0;
         for (self.terms, 0..) |term, i| {
-            if (term.workspace == ws and !term.is_threads and n < buf.len) {
+            if (term.workspace == ws and term.list == null and n < buf.len) {
                 buf[n] = i;
                 n += 1;
             }
@@ -575,15 +587,19 @@ const Host = struct {
         const ws = term.workspace;
         const was_active = index == self.active;
         const code = term.pty.reap();
-        // The threads view, quit or ended: back to where the operator was when it opened. One
-        // the host hung up on is no longer the view by now.
-        const back = if (self.threads == term) self.back else null;
-        if (self.threads == term) {
-            self.threads = null;
-            self.back = null;
-            if (code != 0) self.say("the threads view ended with an error: boxstep ui --kind threads shows it");
+        // A list, quit or ended: back to the terminal it opened over. One the host hung up on
+        // is no longer the list by now.
+        const under = if (self.listing == term) self.on else null;
+        if (self.listing == term) {
+            self.listing = null;
+            if (code != 0) {
+                var said: [120]u8 = undefined;
+                const kind = @tagName(term.list orelse .threads);
+                self.say(std.fmt.bufPrint(&said, "the {s} view ended with an error: boxstep ui --kind {s} shows it", .{ kind, kind }) catch "");
+            }
         }
-        if (self.back == term) self.back = null;
+        if (self.on == term) self.on = null;
+        if (self.before == term) self.before = null;
         term.screen.deinit();
         if (ws.last == term) ws.last = null;
         alloc.destroy(term);
@@ -593,13 +609,13 @@ const Host = struct {
 
         var buf: [1]usize = undefined;
         if (self.termsOf(ws, &buf).len == 0) {
-            // A threads view left in a workspace with nothing else in it goes too. The
-            // workspace goes with the last terminal of any kind.
+            // A list left in a workspace with nothing else in it goes too. The workspace goes
+            // with the last terminal of any kind.
             var any = false;
             for (self.terms) |other| {
                 if (other.workspace != ws) continue;
                 any = true;
-                if (other == self.threads) self.closeThreads();
+                if (other == self.listing) self.closeList();
             }
             if (!any) {
                 const at = std.mem.indexOfScalar(*Workspace, self.workspaces, ws).?;
@@ -613,8 +629,8 @@ const Host = struct {
             self.done = code orelse 1;
             return;
         }
-        if (was_active and back != null) {
-            self.view(std.mem.indexOfScalar(*Term, self.terms, back.?).?);
+        if (was_active and under != null) {
+            self.view(std.mem.indexOfScalar(*Term, self.terms, under.?).?);
         } else if (was_active) {
             // The next terminal of its workspace, or else the one before it there; with none
             // left in that workspace, whatever is nearest in the list. Workspaces' terminals
@@ -622,7 +638,7 @@ const Host = struct {
             var next = @min(index, self.terms.len - 1);
             var found = false;
             for (self.terms[index..], index..) |other, i| {
-                if (other.workspace == ws and !other.is_threads) {
+                if (other.workspace == ws and other.list == null) {
                     next = i;
                     found = true;
                     break;
@@ -631,7 +647,7 @@ const Host = struct {
             var i = index;
             while (!found and i > 0) {
                 i -= 1;
-                if (self.terms[i].workspace == ws and !self.terms[i].is_threads) {
+                if (self.terms[i].workspace == ws and self.terms[i].list == null) {
                     next = i;
                     found = true;
                 }
@@ -679,60 +695,79 @@ const Host = struct {
     // ---- input
 
     /// What the client typed. It goes to the terminal in view, but for boxstep's own keys: one
-    /// with alt held, the prefix and the key after it, the leader key and the key after it.
+    /// with alt held, the prefix and the key after it, and every key while boxstep draws over
+    /// the terminal.
     fn onInput(self: *Host, bytes: []const u8) void {
         if (self.terms.len == 0) return;
         if (self.notice_len > 0) {
             self.notice_len = 0;
             self.dirty = true;
         }
-        if (self.scroll != null) return self.scrollKeys(bytes);
         var plain: usize = 0; // where the bytes not yet passed on begin
         var i: usize = 0;
         while (i < bytes.len) {
-            if (self.leader) {
-                self.leader = false;
-                self.fold();
-                self.command(bytes[i]);
-                i += 1;
-                plain = i;
-                if (self.client == null or self.done != null or self.terms.len == 0) return;
-                if (self.scroll != null) return self.scrollKeys(bytes[plain..]);
-                continue;
-            }
-            if (bytes[i] == leader_key) {
-                self.toTerminal(bytes[plain..i]);
-                self.leader = true;
-                i += 1;
-                plain = i;
+            if (self.pasting) {
+                i = self.pasted(bytes, i);
                 continue;
             }
             const prefixed = self.prefix;
+            const drawn = self.keys_page or self.scroll != null;
+            if (!prefixed and !drawn and std.mem.startsWith(u8, bytes[i..], paste_start)) {
+                self.pasting = true;
+                self.paste_end = 0;
+                i += paste_start.len;
+                continue;
+            }
             if (keys_zig.held(bytes[i..], prefixed)) |found| {
                 // INVARIANT: BOX-18 AC8. alt+right is the program's unless the row shows a thing.
-                if (found.key == .go and self.on_show == null and !prefixed) {
+                const programs = found.key == .go and self.on_show == null and !prefixed;
+                if (programs and !drawn) {
                     i += found.len;
                     continue;
                 }
-                self.prefix = false;
-                self.toTerminal(bytes[plain..i]);
-                i += found.len;
-                plain = i;
-                self.held(found.key);
-                if (self.client == null or self.done != null or self.terms.len == 0) return;
-                continue;
+                if (!programs) {
+                    self.toTerminal(bytes[plain..i]);
+                    i += found.len;
+                    plain = i;
+                    self.spend();
+                    self.held(found.key);
+                    if (self.client == null or self.done != null or self.terms.len == 0) return;
+                    continue;
+                }
             }
-            if (prefixed) {
-                // Not a key of boxstep's: the prefix is spent, and the key goes nowhere.
-                self.prefix = false;
+            if (prefixed or drawn) {
+                // INVARIANT: BOX-18 AC5. Only in a terminal is a bare key the program's. After
+                // the prefix a key that is not boxstep's is dropped, and the prefix is spent.
                 self.toTerminal(bytes[plain..i]);
-                i += keys_zig.length(bytes[i..]);
+                const typed = keys_zig.bare(bytes[i..]);
+                i += typed.len;
                 plain = i;
+                if (prefixed) self.spend() else self.bare(typed.key);
                 continue;
             }
             i += 1;
         }
         self.toTerminal(bytes[plain..]);
+    }
+
+    /// INVARIANT: what is pasted into a terminal is the program's, whatever bytes it holds: an
+    /// escape and a letter of the map in it is no key. Returns where in `bytes` the paste ends.
+    fn pasted(self: *Host, bytes: []const u8, from: usize) usize {
+        for (bytes[from..], from..) |byte, at| {
+            self.paste_end = if (byte == paste_stop[self.paste_end]) self.paste_end + 1 else @intFromBool(byte == paste_stop[0]);
+            if (self.paste_end < paste_stop.len) continue;
+            self.pasting = false;
+            self.paste_end = 0;
+            return at + 1;
+        }
+        return bytes.len;
+    }
+
+    /// The key after the prefix has come: its line leaves the row.
+    fn spend(self: *Host) void {
+        if (!self.prefix) return;
+        self.prefix = false;
+        self.dirty = true;
     }
 
     fn toTerminal(self: *Host, bytes: []const u8) void {
@@ -751,67 +786,108 @@ const Host = struct {
 
     /// A key pressed with alt held, or after the prefix.
     fn held(self: *Host, key: keys_zig.Key) void {
+        // The prefix does nothing by itself: the key after it folds the row, or steps it.
+        if (key == .prefix) {
+            self.prefix = true;
+            self.dirty = true;
+            return;
+        }
+        if (self.keys_page) {
+            self.keys_page = false;
+            self.dirty = true;
+            if (key == .page) return; // any key leaves the page, its own too
+        }
+        // INVARIANT: BOX-17 AC56. Going anywhere ends looking back; its own key goes on with it.
+        if (key != .look and self.scroll != null) {
+            self.scroll = null;
+            self.dirty = true;
+        }
         switch (key) {
             .next => return self.showNext(),
             .go => return self.go(),
-            // The prefix does nothing by itself: the key after it folds the row, or steps it.
-            .prefix => {
-                self.prefix = true;
-                return;
-            },
             else => {},
         }
         self.fold();
         switch (key) {
-            .prefix => unreachable,
-            .pin => self.pin(),
+            .prefix, .next, .go => unreachable,
+            .threads => self.toggleList(.threads),
+            .agents => self.toggleList(.agents),
+            .back => self.goBack(),
             .before => self.step(-1),
             .after => self.step(1),
-            .next, .go => unreachable,
+            .pin => self.pin(),
+            .shell => _ = self.open(self.terms[self.active].workspace, null, true),
+            .look => self.lookBack(),
+            .page => {
+                self.keys_page = true;
+                self.dirty = true;
+            },
+            // Taken, so the map is boxstep's whole; what each does is not built yet: the new
+            // agent list, the close and the rename of BOX-17, the agent's view of BOX-13.
+            .agent, .close, .rename, .up => {},
         }
     }
 
-    /// The key after the leader. A key that is no command does nothing.
-    fn command(self: *Host, key: u8) void {
+    /// A bare key while boxstep draws over the terminal. None reaches the program.
+    fn bare(self: *Host, key: keys_zig.Bare) void {
+        if (self.keys_page) {
+            self.keys_page = false; // any key leaves it
+            self.dirty = true;
+            return;
+        }
+        const page: isize = @intCast(self.pageRows());
         switch (key) {
-            'd' => self.dismiss("detached"),
-            'c' => _ = self.open(self.terms[self.active].workspace, null, true),
-            'n' => self.step(1),
-            'p' => self.step(-1),
-            '1'...'9' => {
-                var buf: [9]usize = undefined;
-                const mine = self.termsOf(self.terms[self.active].workspace, &buf);
-                if (key - '1' < mine.len) self.view(mine[key - '1']);
+            .up => self.scrollBy(-1),
+            .down => self.scrollBy(1),
+            .page_up => self.scrollBy(-page),
+            .page_down => self.scrollBy(page),
+            .out => {
+                self.scroll = null;
+                self.dirty = true;
             },
-            'w' => self.stepWorkspace(1),
-            'W' => self.stepWorkspace(-1),
-            '[' => self.startScroll(),
-            't' => self.toggleThreads(),
-            leader_key => self.toTerminal(&.{leader_key}),
-            else => {},
+            .in, .other => {},
         }
     }
 
     fn view(self: *Host, index: usize) void {
         if (index >= self.terms.len) return;
         const to = self.terms[index];
-        if (self.threads) |shown| {
-            if (shown != to) self.closeThreads();
+        if (self.listing) |shown| {
+            if (shown != to) self.closeList();
         }
         self.active = index;
         if (self.client != null) to.looked = true;
-        if (!to.is_threads) to.workspace.last = to;
+        if (to.list == null) {
+            to.workspace.last = to;
+            if (self.on != to) {
+                if (self.on) |from| {
+                    self.before = from;
+                } else if (self.before == to) self.before = null;
+                self.on = to;
+            }
+        }
         self.scroll = null;
+        self.keys_page = false;
         self.dirty = true;
     }
 
+    /// Where back goes: from a list, the terminal he left; else the terminal he was on before.
+    fn backTo(self: *const Host) ?*Term {
+        return if (self.terms[self.active].list != null) self.on else self.before;
+    }
+
+    /// alt+b. Pressed again it returns: two terminals flip, however he reached them.
+    fn goBack(self: *Host) void {
+        self.view(std.mem.indexOfScalar(*Term, self.terms, self.backTo() orelse return) orelse return);
+    }
+
     /// To the next terminal of the workspace in view, or the one before, going round at the ends.
-    /// From the threads view, counted from the terminal it opened over.
+    /// From a list, counted from the terminal it opened over.
     fn step(self: *Host, by: isize) void {
         var buf: [256]usize = undefined;
         const mine = self.termsOf(self.terms[self.active].workspace, &buf);
-        const here = if (self.terms[self.active].is_threads and self.back != null)
-            std.mem.indexOfScalar(*Term, self.terms, self.back.?) orelse return
+        const here = if (self.terms[self.active].list != null and self.on != null)
+            std.mem.indexOfScalar(*Term, self.terms, self.on.?) orelse return
         else
             self.active;
         const at: isize = @intCast(std.mem.indexOfScalar(usize, mine, here) orelse return);
@@ -819,50 +895,47 @@ const Host = struct {
         self.view(mine[@intCast(@mod(at + by, count))]);
     }
 
-    /// To the next workspace, or the one before: to its terminal that was last in view.
-    fn stepWorkspace(self: *Host, by: isize) void {
-        const at: isize = @intCast(std.mem.indexOfScalar(*Workspace, self.workspaces, self.terms[self.active].workspace).?);
-        const count: isize = @intCast(self.workspaces.len);
-        self.viewWorkspace(self.workspaces[@intCast(@mod(at + by, count))]);
-    }
-
+    /// To a workspace: to its terminal that was last in view.
     fn viewWorkspace(self: *Host, ws: *Workspace) void {
         for (self.terms, 0..) |term, i| {
-            if (term.workspace == ws and !term.is_threads and (ws.last == null or ws.last == term)) return self.view(i);
+            if (term.workspace == ws and term.list == null and (ws.last == null or ws.last == term)) return self.view(i);
         }
     }
 
-    // ---- the threads view
+    // ---- the lists
 
-    /// ctrl-b t: the threads view, over whatever is in view; or, from the view, back.
-    fn toggleThreads(self: *Host) void {
+    /// alt+i, alt+1: that list, over whatever is in view; or, from that list, back.
+    fn toggleList(self: *Host, kind: List) void {
         const from = self.terms[self.active];
-        if (from.is_threads) return self.leaveThreads();
-        if (!sys.onPath("boxstep")) return self.say("the threads view needs boxstep on the host's PATH");
-        const argv = [_:null]?[*:0]const u8{ "boxstep", "ui", "--kind", "threads" };
-        const term = self.open(from.workspace, &argv, false) orelse return self.say("the host could not start the threads view");
-        term.is_threads = true;
-        if (from.workspace.last == term) from.workspace.last = from;
-        self.threads = term;
-        self.back = from;
+        if (from.list == kind) return self.leaveList();
+        var said: [120]u8 = undefined;
+        if (!sys.onPath("boxstep"))
+            return self.say(std.fmt.bufPrint(&said, "the {s} view needs boxstep on the host's PATH", .{@tagName(kind)}) catch "");
+        const ws = from.workspace;
+        if (from.list != null) self.closeList(); // the other list: this one opens over the same terminal
+        const argv = [_:null]?[*:0]const u8{ "boxstep", "ui", "--kind", @tagName(kind).ptr };
+        const term = self.open(ws, &argv, false) orelse
+            return self.say(std.fmt.bufPrint(&said, "the host could not start the {s} view", .{@tagName(kind)}) catch "");
+        term.list = kind;
+        if (ws.last == term) ws.last = self.on;
+        self.listing = term;
         self.view(self.terms.len - 1);
     }
 
-    /// Back to the terminal the threads view opened over, which closes the view.
-    fn leaveThreads(self: *Host) void {
-        const to = self.back orelse {
-            self.closeThreads();
+    /// Back to the terminal the list opened over, which closes the list.
+    fn leaveList(self: *Host) void {
+        const to = self.on orelse {
+            self.closeList();
             return self.viewWorkspace(self.terms[self.active].workspace);
         };
         self.view(std.mem.indexOfScalar(*Term, self.terms, to) orelse return);
     }
 
-    /// Hangs up on the threads view. Its terminal goes once the view has ended, by the usual
-    /// way (`onTerminal`); until then it is no longer the view.
-    fn closeThreads(self: *Host) void {
-        const term = self.threads orelse return;
-        self.threads = null;
-        self.back = null;
+    /// Hangs up on the list. Its terminal goes once it has ended, by the usual way
+    /// (`onTerminal`); until then it is no longer the list.
+    fn closeList(self: *Host) void {
+        const term = self.listing orelse return;
+        self.listing = null;
         _ = c.kill(-term.pty.pid, .HUP);
         _ = c.kill(-term.pty.pid, .CONT);
         self.dirty = true;
@@ -1004,8 +1077,8 @@ const Host = struct {
         const id = shown.things[shown.at].terminal;
         self.fold();
         if (id == 0) {
-            // Until the card is the host's own, a thread opens in the threads view as built.
-            if (!self.terms[self.active].is_threads) self.toggleThreads();
+            // Until the card is the host's own, a thread opens in the threads list as built.
+            if (self.terms[self.active].list != .threads) self.toggleList(.threads);
             return;
         }
         for (self.terms, 0..) |term, i| {
@@ -1244,57 +1317,28 @@ const Host = struct {
 
     // ---- looking back
 
-    /// Starts looking back through the terminal in view. A program on the alternate screen (an
-    /// editor, a pager) has no scrollback to look through, and does its own scrolling.
-    fn startScroll(self: *Host) void {
-        // The threads view's status line has no room for look-back, and `q` there quits the view.
-        if (self.terms[self.active].is_threads) return;
-        const seen = &self.terms[self.active].screen;
-        if (seen.alt) return;
-        self.scroll = seen.history.count; // the top of the live screen: nothing moved yet
-        self.dirty = true;
+    /// alt+up: starts looking back through the terminal in view, a page up; again, another
+    /// page. A program on the alternate screen (an editor, a pager) has no scrollback to look
+    /// through and does its own scrolling, and a list has none either.
+    fn lookBack(self: *Host) void {
+        const term = self.terms[self.active];
+        if (term.list != null or term.screen.alt) return;
+        if (self.scroll == null) self.scroll = term.screen.history.count; // the top of the live screen
+        self.scrollBy(-@as(isize, @intCast(self.pageRows())));
     }
 
-    /// Keys while looking back. k and j, or the arrows, move a line; u and d, or page up and
-    /// page down, half a window; g and G go to the oldest line and the newest; q or escape
-    /// leaves. Nothing reaches the program.
-    fn scrollKeys(self: *Host, bytes: []const u8) void {
-        const count = self.terms[self.active].screen.history.count;
-        const half: usize = @max(self.termRows() / 2, 1);
-        var top = @min(self.scroll.?, count);
-        var rest = bytes;
-        while (rest.len > 0) {
-            // An arrow or a paging key arrives as escape and a few more bytes, together.
-            const keys = [_]struct { []const u8, u8 }{
-                .{ "\x1b[A", 'k' },  .{ "\x1bOA", 'k' },  .{ "\x1b[B", 'j' }, .{ "\x1bOB", 'j' },
-                .{ "\x1b[5~", 'u' }, .{ "\x1b[6~", 'd' },
-            };
-            var key = rest[0];
-            var used: usize = 1;
-            for (keys) |known| {
-                if (std.mem.startsWith(u8, rest, known[0])) {
-                    key = known[1];
-                    used = known[0].len;
-                }
-            }
-            rest = rest[used..];
-            switch (key) {
-                'k' => top -|= 1,
-                'j' => top += 1,
-                'u', 0x15 => top -|= half,
-                'd', 0x04 => top += half,
-                'g' => top = 0,
-                'G' => top = count,
-                'q', 0x1b, '\r' => {
-                    self.scroll = null;
-                    self.dirty = true;
-                    return;
-                },
-                else => {},
-            }
-            top = @min(top, count);
-        }
-        self.scroll = top;
+    fn pageRows(self: *const Host) usize {
+        return @max(self.termRows() / 2, 1);
+    }
+
+    /// Moves the view by lines while looking back; the oldest line stops it.
+    /// INVARIANT: BOX-17 AC54. Reaching the newest line leaves: the screen is never the live one
+    /// while its keys are not the program's.
+    fn scrollBy(self: *Host, by: isize) void {
+        const count: isize = @intCast(self.terms[self.active].screen.history.count);
+        const top: isize = @intCast(@min(self.scroll orelse return, self.terms[self.active].screen.history.count));
+        const to = std.math.clamp(top + by, 0, count);
+        self.scroll = if (to >= count) null else @intCast(to);
         self.dirty = true;
     }
 
@@ -1523,17 +1567,22 @@ const Host = struct {
             handover.put(&out, drawn.slice());
         }
         // Added after the terminals, so a host of the version before can still be taken over
-        // from: what waits on the operator (-1 for not known yet, -2 for could not be read), the threads view and the terminal
+        // from: what waits on the operator (-1 for not known yet, -2 for could not be read), the list's terminal and the terminal
         // it opened over (0 for none).
         handover.putNumber(&out, -1); // once the count of threads waiting: the new host asks for itself
-        handover.putNumber(&out, if (self.threads) |term| @intCast(term.pty.id) else 0);
-        handover.putNumber(&out, if (self.back) |term| @intCast(term.pty.id) else 0);
+        handover.putNumber(&out, if (self.listing) |term| @intCast(term.pty.id) else 0);
+        handover.putNumber(&out, if (self.listing != null and self.on != null) @intCast(self.on.?.pty.id) else 0);
         // From here on the file is pairs of a name and a value, so that a later version adds
         // names and no positions: `term.<id>.<what>`.
-        handover.putNumber(&out, @intCast(self.terms.len * 2 + 1));
+        handover.putNumber(&out, @intCast(self.terms.len * 2 + 3));
         // What the store last said, so the row does not go to `?` and back.
         handover.put(&out, "ready");
         handover.put(&out, if (self.facts_failed) "" else self.facts_text);
+        // Which list is open, for a host that knows more than one, and where back goes.
+        handover.put(&out, "list");
+        handover.put(&out, if (self.listing) |term| @tagName(term.list orelse .threads) else "");
+        handover.put(&out, "before");
+        handover.putNumber(&out, if (self.before) |term| @intCast(term.pty.id) else 0);
         for (self.terms) |term| {
             var key: [48]u8 = undefined;
             handover.put(&out, std.fmt.bufPrint(&key, "term.{d}.since", .{term.pty.id}) catch unreachable);
@@ -1638,16 +1687,16 @@ const Host = struct {
         }
         // Fields a host of the version before did not write: the file may stop here.
         if (r.number(i64)) |_| {
-            const threads = r.number(u64) orelse return bad;
-            const back = r.number(u64) orelse return bad;
+            const listing = r.number(u64) orelse return bad;
+            const under = r.number(u64) orelse return bad;
             for (self.terms) |term| {
-                if (threads != 0 and term.pty.id == threads) {
-                    term.is_threads = true;
-                    self.threads = term;
+                if (listing != 0 and term.pty.id == listing) {
+                    term.list = .threads; // all a host of the version before could open
+                    self.listing = term;
                 }
-                if (back != 0 and term.pty.id == back) self.back = term;
+                if (under != 0 and term.pty.id == under) self.on = term;
             }
-            if (self.threads == null) self.back = null;
+            if (self.listing == null) self.on = null;
             // Pairs of a name and a value. A name this version does not know is skipped.
             const pairs = r.number(usize) orelse 0;
             for (0..pairs) |_| {
@@ -1659,7 +1708,17 @@ const Host = struct {
                     } else |_| {}
                     continue;
                 }
+                if (std.mem.eql(u8, key, "list")) {
+                    if (self.listing) |term| term.list = std.meta.stringToEnum(List, text) orelse .threads;
+                    continue;
+                }
                 const value = std.fmt.parseInt(i64, text, 10) catch continue;
+                if (std.mem.eql(u8, key, "before")) {
+                    for (self.terms) |term| {
+                        if (term.pty.id == value and term.list == null) self.before = term;
+                    }
+                    continue;
+                }
                 var parts = std.mem.splitScalar(u8, key, '.');
                 if (!std.mem.eql(u8, parts.next() orelse continue, "term")) continue;
                 const id = std.fmt.parseInt(u64, parts.next() orelse continue, 10) catch continue;
@@ -1671,6 +1730,8 @@ const Host = struct {
                 }
             }
         }
+        if (self.listing == null and self.terms.len > 0) self.on = self.terms[self.active];
+        if (self.before == self.on) self.before = null;
         if (client_fd >= 0) {
             self.client = .{ .fd = client_fd };
             // Nothing is known of what its window shows, so the next render draws it all.
@@ -1700,7 +1761,7 @@ const Host = struct {
 
     fn firstOf(self: *const Host, ws: *const Workspace) *Term {
         for (self.terms) |term| {
-            if (term.workspace == ws and !term.is_threads) return term;
+            if (term.workspace == ws and term.list == null) return term;
         }
         for (self.terms) |term| {
             if (term.workspace == ws) return term;
@@ -1752,7 +1813,12 @@ const Host = struct {
         if (self.terms.len > 0) {
             out.fmt("{{\"view\": {d}, ", .{self.terms[self.active].pty.id});
         } else out.add("{\"view\": null, ");
-        if (self.threads) |term| out.fmt("\"threads\": {d}, \"workspaces\": [", .{term.pty.id}) else out.add("\"threads\": null, \"workspaces\": [");
+        for ([_]List{ .threads, .agents }) |kind| {
+            out.fmt("\"{s}\": ", .{@tagName(kind)});
+            const open_one = if (self.listing) |term| term.list == kind else false;
+            if (open_one) out.fmt("{d}, ", .{self.listing.?.pty.id}) else out.add("null, ");
+        }
+        out.add("\"workspaces\": [");
         for (self.workspaces, 0..) |ws, i| {
             if (i > 0) out.add(", ");
             out.add("{\"name\": ");
@@ -1795,9 +1861,24 @@ const Host = struct {
         var place: [24]u8 = undefined;
         var right: row_zig.Right = .{};
         const active = self.terms[self.active];
-        if (self.scroll) |top| {
-            right = .{ .count = false, .said = std.fmt.bufPrint(&said, "looking back {d} lines  q leaves", .{active.screen.history.count -| top}) catch "" };
-        } else if (self.notice_len > 0) {
+        if (self.prefix) {
+            // INVARIANT: BOX-17 AC20. The keys that move him, and none that would do nothing.
+            var parts: [5][]const u8 = .{ "? keys", "i threads", "1 agents", "", "" };
+            var named: usize = 3;
+            const ready = self.counts();
+            if (self.on_show != null or ready.pinned + ready.rest > 0) {
+                parts[named] = "n next";
+                named += 1;
+            }
+            if (self.backTo() != null) {
+                parts[named] = "b back";
+                named += 1;
+            }
+            return row_zig.line(row, parts[0..named]);
+        }
+        if (self.scroll != null)
+            return row_zig.line(row, &.{ "looking back", "\u{2191}\u{2193} line", "PgUp PgDn page", "\u{2190} back" });
+        if (self.notice_len > 0) {
             // The sentence takes the right edge until the next key, and the left gives way for it.
             right = .{ .count = false, .said = self.notice[0..self.notice_len] };
         } else if (self.on_show) |shown| {
@@ -1813,7 +1894,7 @@ const Host = struct {
         var cells: [64]row_zig.Term = undefined;
         var n: usize = 0;
         for (self.terms) |term| {
-            if (active.is_threads or term.workspace != active.workspace or term.is_threads or n == cells.len) continue;
+            if (active.list != null or term.workspace != active.workspace or term.list != null or n == cells.len) continue;
             cells[n] = .{
                 .name = self.nameOf(term),
                 .mark = switch (self.wordOf(term)) {
@@ -1826,7 +1907,7 @@ const Host = struct {
             };
             n += 1;
         }
-        _ = row_zig.draw(row, if (active.is_threads) "threads" else active.workspace.name.slice(), cells[0..n], right);
+        _ = row_zig.draw(row, if (active.list) |kind| @tagName(kind) else active.workspace.name.slice(), cells[0..n], right);
     }
 
     /// The right edge when nothing is on show: `◆` when anything is pinned, with how many
@@ -1867,7 +1948,9 @@ const Host = struct {
         const kept = seen.history.count;
         if (self.scroll != null and seen.alt) self.scroll = null;
         const top = if (self.scroll) |at| @min(at, kept) else kept;
-        for (0..@min(self.termRows(), seen.rows)) |row| {
+        if (self.keys_page) {
+            page_zig.draw(cells[0 .. @as(usize, self.termRows()) * cols], cols);
+        } else for (0..@min(self.termRows(), seen.rows)) |row| {
             const from = top + row;
             const source: []const Cell = if (from < kept) seen.history.line(from) else grid[(from - kept) * seen.cols ..][0..seen.cols];
             const n = @min(cols, source.len);
@@ -1878,7 +1961,7 @@ const Host = struct {
         if (self.termRows() < self.rows) self.statusLine(cells[@as(usize, self.rows - 1) * cols ..]);
 
         var modes = seen.modes;
-        if (self.scroll != null) modes.cursor_visible = false; // the cursor is not on these lines
+        if (self.scroll != null or self.keys_page) modes.cursor_visible = false; // the cursor is not on these lines
 
         var out: render.Out = .{ .alloc = alloc };
         defer out.deinit();

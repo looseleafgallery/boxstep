@@ -25,6 +25,7 @@ pub const carry = @import("carry.zig");
 pub const handover = @import("handover.zig");
 pub const keys = @import("keys.zig");
 pub const status_row = @import("row.zig");
+pub const keys_page = @import("page.zig");
 
 pub const version = proto.version;
 
@@ -32,17 +33,14 @@ const usage =
     \\usage: boxstep-host attach | serve | ctl WORDS... | screen ROWS COLS | version
     \\
     \\  attach   look through this terminal at the host, starting one if none is running.
-    \\           ctrl-b is the leader key: ctrl-b d detaches and leaves everything running,
-    \\           ctrl-b c opens a terminal, ctrl-b n and p go to the next and the one before,
-    \\           ctrl-b 1 to 9 go to one by number, ctrl-b w and W go to the next workspace
-    \\           and the one before, ctrl-b [ looks back through what has scrolled away
-    \\           (q leaves), ctrl-b t shows the threads view (q, or ctrl-b t, goes
-    \\           back), ctrl-b ctrl-b types a ctrl-b. The status line says how many
-    \\           threads wait on you.
+    \\           Its keys are pressed with alt (option) held, or after alt+/: ? shows
+    \\           them all. Every other key is the program's. Closing the window leaves,
+    \\           and everything keeps running.
     \\  serve    run the host in the foreground
     \\  ctl      one call to the host; its answer is printed as JSON:
     \\             ctl list                               the workspaces and their terminals,
-    \\                                                    and the threads view's terminal
+    \\                                                    and the terminal of the threads
+    \\                                                    list or the agents list
     \\             ctl workspace NAME FOLDER [-- CMD...]  go to that workspace, making it when
     \\                                                    there is none, with a terminal in
     \\                                                    FOLDER running CMD or the shell
@@ -150,4 +148,5 @@ test {
     _ = ctl;
     _ = keys;
     _ = status_row;
+    _ = keys_page;
 }

@@ -18,21 +18,22 @@ screen shows, and several of them behind one window with a status line.
     /path/to/boxstep/host/zig-out/bin/boxstep-host attach
 
 You should see your shell's prompt, with one line in reverse video at the bottom: the
-workspace's name (the folder's), then ` 1 ` and your shell's name. Everything you type goes to
-that shell, ctrl-c included, as in any terminal. Then:
+workspace's name (the folder's), then your shell's name in brackets. Everything you type goes
+to that shell, ctrl-c and ctrl-b included, as in any terminal. boxstep's own keys are pressed
+with alt (option) held. Then:
 
-1. ctrl-b `c` opens a second terminal. The status row shows `  zsh [zsh]`, the one in view
-   in brackets. alt+`q` and alt+`e` move between them, as do ctrl-b `n` and ctrl-b `1`.
-2. Run something long (`top`), press ctrl-b `d`. You are back in your own terminal and it
-   says `[boxstep: detached]`. Run `attach` again: `top` is still running.
+1. alt+`c` opens a second terminal. The status row shows `  zsh [zsh]`, the one in view
+   in brackets. alt+`q` and alt+`e` move between them, and alt+`b` goes back to the one you
+   were on before.
+2. Run something long (`top`) and close the window. Run `attach` again, from any terminal:
+   `top` is still running. No key leaves the host: closing the window does.
 3. `boxstep-host ctl workspace notes ~/notes` from any shell makes a second workspace and
-   goes to it. ctrl-b `w` moves between workspaces.
+   goes to it. alt+`1`, the agents list, is the way between workspaces.
 4. With boxstep's hook registered (`adapters/claude-code/HANDOFF.md`), start `claude` in a
    terminal: the status row names it for the agent, with `○` before the name while it works
-   and `●` when it is ready for you. ctrl-b `c`, then
-   `boxstep ui`, lists it.
+   and `●` when it is ready for you. alt+`1` lists it.
 5. When a thread asks, the right edge of the row says `1`. alt+`n` shows it there
-   (`dev #3 asked  <its title>  1/1`), alt+right opens the threads view, and `q` brings you
+   (`dev #3 asked  <its title>  1/1`), alt+right opens the threads list, and `q` brings you
    back. alt+`k` pins the agent in view: `◆` at the right edge, with a number after it when
    something of that agent's is ready. `?` there means the store could not be read:
    `host.log` says why.
@@ -42,32 +43,27 @@ If the screen stays empty above the status line, the host is not hearing from th
 `boxstep-host ctl read 1` prints what the host has from it, and `host.log` in
 `~/.local/state/boxstep` has anything the host complained of.
 
-In `attach`, a key pressed with alt (option) held is the host's. alt+`/` is a prefix for a
-keyboard where alt is awkward: press it, then the key. Your terminal emulator must send
-option as escape and the key (in iTerm2, "Left Option key: Esc+"; in Terminal, "Use Option as
-Meta key").
+In `attach`, a key pressed with alt (option) held is the host's, and in a terminal no other
+key is: ctrl-b goes to the program. alt+`/` is a prefix for a keyboard where alt is awkward:
+press it, then the key; until that key the status row names the keys that move you. Your
+terminal emulator must send option as escape and the key (in iTerm2, "Left Option key: Esc+";
+in Terminal, "Use Option as Meta key"). The map is `BOX-18`'s, and `src/keys.zig` holds it.
 
 | Keys | What they do |
 |---|---|
+| alt+`i` | the threads list (`boxstep ui --kind threads`) over the whole window; its `q`, or alt+`i` again, closes it and brings back the terminal you were in |
+| alt+`1` | the agents list (`boxstep ui --kind agents`), the same way. Enter on an agent goes to its terminal, in whatever workspace |
+| alt+`b` | back: the terminal you were on before. Again returns. From a list, the terminal you left |
+| alt+`q`, alt+`e` | the terminal before, the next one, in this workspace |
 | alt+`n` | the next thing that is ready, on the status row; after the last, the count again |
 | alt+right | go to the thing the row shows. With nothing on show the key is the program's |
 | alt+`k` | pin, or unpin, the agent whose terminal is in view |
-| alt+`q`, alt+`e` | the terminal before, the next one, in this workspace |
+| alt+`c` | a new shell in this workspace, brought into view |
+| alt+up | look back through what has scrolled away, half a window up; again, another. Then up and down a line, page up and page down half a window, left or escape to leave. Nothing reaches the program meanwhile. Not over a list |
+| alt+`?` or alt+`/` `?` | the keys page. Any key leaves it |
+| alt+`a`, alt+`x`, alt+`r`, alt+`v` | taken, and do nothing yet: a new agent, close, rename, up to the agent's view |
 
-These four are the first of the keys in `BOX-18`; until the rest are built, ctrl-b is still
-the leader key for everything else: the key after it is a command to the host.
-
-| Keys | What they do |
-|---|---|
-| ctrl-b `d` | detach: the window gets its own screen back, everything keeps running |
-| ctrl-b `c` | a new terminal in this workspace, brought into view |
-| ctrl-b `n`, ctrl-b `p` | this workspace's next terminal, the one before |
-| ctrl-b `1` to `9` | the terminal at that place on the status row |
-| ctrl-b `w`, ctrl-b `W` | the next workspace, the one before: each comes back at the terminal you left it on |
-| ctrl-b `[` | look back through what has scrolled away: `k` `j` or the arrows a line, `u` `d` or page up and down half a window, `g` the oldest line, `G` the newest, `q` or escape to leave |
-| ctrl-b `t` | the threads view (`boxstep ui --kind threads`) over the whole window; its `q`, or ctrl-b `t` again, closes it and brings back the terminal you were in. ctrl-b `[` does nothing there |
-| ctrl-b ctrl-b | types a ctrl-b |
-
+alt+`p`, alt+`t` and alt+left are never taken. There is no key to detach: close the window.
 Run `attach` again, from any terminal, and you are back where you were.
 
 Terminals are grouped into **workspaces**: a name and a folder. The status line shows one
@@ -156,15 +152,15 @@ What happens on `attach`, in order:
 3. The client goes raw, switches to the alternate screen, and both sides sit in `poll`: the
    client on your keys and the socket, the host on the socket and every PTY.
 4. Keys travel as `input` messages. The host writes them to the PTY of the terminal in view,
-   except the leader key and the key after it, which it acts on itself.
+   except a key with alt held, the prefix and the key after it, which it acts on itself.
 5. When anything in view may have changed the host renders: frame, difference, `output`
    messages. A client that has just attached knows nothing, so its first render is the whole
    screen.
 6. A few times a second the client compares its window's size to the last it sent, and sends
    a `resize` when it changed.
-7. Detaching makes the host say `bye` and hang up. The client switches off what the host
-   switched on in your terminal, leaves the alternate screen, and exits. A closed window just
-   looks like a hang-up from the client.
+7. When the host says `bye` (another window attached, or its last terminal closed) the
+   client switches off what the host switched on in your terminal, leaves the alternate
+   screen, and exits. A closed window just looks like a hang-up from the client.
 8. When a terminal's program exits the terminal goes, and the one beside it in its workspace
    comes into view, or another workspace when that was its last. When the last terminal of
    all goes the host says `bye`, removes its socket and exits.
@@ -202,7 +198,10 @@ can differ as much as they like inside.
 | `src/vt.zig` | The parser: bytes into "print this", "run this control code", "this sequence with these numbers" | The comment at the top lists the five kinds. `step` is the state machine; `inCsi` collects a sequence's numbers |
 | `src/screen.zig` | The screen model: two grids of cells, the cursor, the scrollback, the modes | `print` (the delayed wrap at the last column), `index` and `scrollUp` (how a line reaches the scrollback), `csiDispatch` (the table of what each sequence does) |
 | `src/render.zig` | Makes a real terminal match a frame, sending only what differs | `render`: the loop over rows, then the modes, then the cursor. The tests under it use a second screen model as a stand-in for the real terminal |
-| `src/loop.zig` | The host: one thread around `poll` | `serve`'s loop; `onCaller` (a client or a call); `onInput` and `command` (the leader key); `Workspace`, `open` and `close`; `call` (what `ctl` can ask); `draw` (how a frame is put together) and `statusLine`; `scrollKeys` |
+| `src/loop.zig` | The host: one thread around `poll` | `serve`'s loop; `onCaller` (a client or a call); `onInput`, `held` and `bare` (boxstep's keys); `Workspace`, `open` and `close`; `call` (what `ctl` can ask); `draw` (how a frame is put together) and `statusLine`; `lookBack` |
+| `src/keys.zig` | Every key boxstep takes | `held` (a key with alt, or after the prefix) and `bare` (a key inside a screen boxstep draws); the keys page's words |
+| `src/row.zig` | The status row, and a line that takes its place | `draw`, `line` |
+| `src/page.zig` | The keys page | `draw` |
 | `src/ctl.zig` | `boxstep-host ctl`: sends one call, prints the answer | |
 | `src/carry.zig` | A screen as the bytes that redraw it: the parser run backwards | `write`, and the order at the top. Its tests carry a screen into a fresh one and require them equal |
 | `src/handover.zig` | The file one host leaves for the next | The format's rule at the top; `handOver` and `takeOver` in `loop.zig` are the two ends |
@@ -213,9 +212,11 @@ can differ as much as they like inside.
 
 ## Adding to it
 
-**A command after the leader key.** Add a case to `command` in `loop.zig`. If it changes what
-is in view, set `self.dirty = true` and the next render does the rest. Add a row to the table
-at the top of this file, a line to the usage text in `main.zig`, and a test in `test_host.py`.
+**A key.** The map is the operator's (`BOX-18`): a key is added there first. Then add it to
+`Key` and `letter` in `keys.zig`, and a case to `held` in `loop.zig`. If it changes what is in
+view, set `self.dirty = true` and the next render does the rest. A key that works from
+anywhere also goes in `named` in `keys.zig`, which is the keys page. Add a row to the table
+at the top of this file, the key to `core/CARD.md`, and a test in `test_host.py`.
 
 **A call for `ctl`.** Add a case to `call` in `loop.zig`: check the words, do the thing through
 the same functions the keys use (`open`, `view`), write the JSON answer into `out`, and return
