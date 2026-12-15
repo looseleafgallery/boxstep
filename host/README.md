@@ -245,7 +245,7 @@ that leaves. A key of boxstep's own is added in `keys.zig` and acted on in `held
 It is drawn like any other row, so there is nothing else to do.
 
 **What is ready for the operator.** The host learns what the store holds from
-`boxstep ready --json`, run as a child with its output in a pipe the loop watches (`start`,
+`boxstep overview --json`, run as a child with its output in a pipe the loop watches (`start`,
 `hear`, `tick`, `endAsk`), every two seconds and at once after a change: a stand-in for a
 `ReadyChanged` event the store does not send yet. It never reads a store file. What an agent's
 session is doing is the host's own (`wordOf`), and `things` puts the two together in the

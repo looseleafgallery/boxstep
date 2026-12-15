@@ -191,12 +191,12 @@ at most. Its own `q`, or its key again, closes it and
 brings back the terminal that was in view when it opened; going anywhere else closes it too.
 When `boxstep` is not on that PATH, or the list exits with an error, the status row says so
 in a sentence until the next key, and the terminal in view stays. While a window is
-attached the host runs `boxstep ready --json` every two seconds, at once after a change it
+attached the host runs `boxstep overview --json` every two seconds, at once after a change it
 asked for, and when an agent's status changes: that output is the only way the host learns
 what the store holds. When it can't be read (it exits non-zero, can't be run, prints
 something else or another `version`, or has not finished after 10 seconds, when the host ends
 it) the right edge of the status row shows `?` until it can, and the host writes
-`boxstep ready --json <how it ended>: <the last line it printed>` to `host.log`, once for each
+`boxstep overview --json <how it ended>: <the last line it printed>` to `host.log`, once for each
 new reason. Looking back is not started over a list. `boxstep-host serve`
 runs a host in the foreground. Both exit 1 with a line on stderr when they can't, 2 on a
 malformed call. `boxstep-host screen <rows> <cols>` reads a program's output on stdin and

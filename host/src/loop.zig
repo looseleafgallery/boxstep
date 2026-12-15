@@ -151,8 +151,9 @@ const Status = enum {
 /// What an agent is doing, in the one word the operator is shown.
 const Word = enum { none, working, asked, paused, ready, idle };
 
-/// What `boxstep ready --json` says: what the store knows is ready for the operator, and what
-/// is pinned. What an agent's session is doing is the host's own to add.
+/// What `boxstep overview --json` says: every thread and agent the operator is shown, as the
+/// store knows them, and what is pinned. What an agent's session is doing, and where a screen
+/// puts a thing, are the host's own to add.
 const Facts = struct {
     version: u32 = 0,
     pins: u32 = 0,
@@ -162,11 +163,18 @@ const Facts = struct {
 const ThreadFact = struct {
     agent: []const u8,
     number: []const u8,
-    /// `asked`, or for a pinned thread whose outcome has not been seen, `done` or `dropped`.
+    /// `go` or `ask`.
+    kind: []const u8 = "ask",
+    /// `asked`, `blocked`, `ruled`, `done` or `dropped`. A row with another is not shown.
     state: []const u8,
     title: []const u8 = "",
     pinned_at: ?f64 = null,
+    /// Whose pin `pinned_at` is: `thread`, or `agent` for one that asks and whose agent is pinned.
+    pin: ?[]const u8 = null,
+    /// Since when it has been in its state.
     since: f64 = 0,
+    /// It asks, or it is a pinned outcome not yet seen: what the status row counts.
+    ready: bool = false,
     session: ?[]const u8 = null,
 };
 const AgentFact = struct {
@@ -174,8 +182,11 @@ const AgentFact = struct {
     session: ?[]const u8 = null,
     pinned_at: ?f64 = null,
     asked: u32 = 0,
+    /// Since when the oldest of its threads that ask has asked.
+    asked_since: ?f64 = null,
+    workspace: ?[]const u8 = null,
 };
-/// The `version` of `boxstep ready --json` this host reads. Another is shown as not known.
+/// The `version` of `boxstep overview --json` this host reads. Another is shown as not known.
 const facts_version = 1;
 
 /// One thing that is ready for the operator, as the status row shows it.
@@ -183,6 +194,9 @@ const Thing = struct {
     pinned: bool,
     /// When it was pinned, or else since when it has been ready.
     order: f64,
+    /// What settles two things of one time: whose it is, and its number.
+    whose: []const u8 = "",
+    number: u64 = 0,
     said: []const u8,
     about: []const u8,
     /// An agent's terminal, to go to. 0 for a thread.
@@ -190,9 +204,18 @@ const Thing = struct {
     /// A pinned thread that closed: showing it is seeing how it came out.
     outcome: ?struct { agent: []const u8, number: []const u8, state: []const u8 } = null,
 
+    /// INVARIANT: BOX-14 AC21. The one order: the status row steps in it and a list's rows are
+    /// in it. It is total, so two things of one time never change places.
     fn before(_: void, a: Thing, b: Thing) bool {
         if (a.pinned != b.pinned) return a.pinned;
-        return a.order < b.order;
+        if (a.order != b.order) return a.order < b.order;
+        // Of one time, a thread before an agent, as the row has always stepped.
+        if ((a.terminal == 0) != (b.terminal == 0)) return a.terminal == 0;
+        return switch (std.mem.order(u8, a.whose, b.whose)) {
+            .lt => true,
+            .gt => false,
+            .eq => a.number < b.number,
+        };
     }
 };
 
@@ -225,7 +248,7 @@ const Change = struct {
     number: [16:0]u8 = @splat(0),
 };
 
-/// How long after one answer from `boxstep ready` the host asks again, in ms.
+/// How long after one answer from `boxstep overview` the host asks again, in ms.
 const ask_every = 2000;
 /// A query that takes longer than this is ended, and asked again later. A change is never ended.
 const ask_limit = 10_000;
@@ -349,7 +372,7 @@ const Host = struct {
     paste_end: usize = 0,
     /// alt+/ was typed: the next key is boxstep's.
     prefix: bool = false,
-    /// What `boxstep ready --json` last said; null when it has not said. A stand-in for a
+    /// What `boxstep overview --json` last said; null when it has not said. A stand-in for a
     /// `ReadyChanged` event from the store, which boxstep does not send yet: the host asks every
     /// `ask_every` ms while a window is attached, and after every change it makes.
     facts: ?std.json.Parsed(Facts) = null,
@@ -983,6 +1006,14 @@ const Host = struct {
         return if (term.status == .idle) .idle else .none;
     }
 
+    /// The word of an agent that is ready for the operator, paused or finished out of his
+    /// sight, or null. One that asks is ready by its thread, which is counted for itself.
+    fn readyWord(self: *const Host, term: *const Term) ?Word {
+        const doing = self.wordOf(term);
+        if (doing == .paused or (doing == .ready and term.settled)) return doing;
+        return null;
+    }
+
     const Counts = struct { pinned: u32 = 0, rest: u32 = 0 };
 
     /// How many things are ready for the operator: those he pinned, and the rest.
@@ -992,12 +1023,12 @@ const Host = struct {
         var n: Counts = .{};
         if (self.facts) |facts| {
             for (facts.value.threads) |thread| {
+                if (!thread.ready) continue;
                 if (thread.pinned_at != null) n.pinned += 1 else n.rest += 1;
             }
         }
         for (self.terms) |term| {
-            const doing = self.wordOf(term);
-            if (doing != .paused and (doing != .ready or !term.settled)) continue;
+            if (self.readyWord(term) == null) continue;
             const agent = self.agentOf(term);
             if (agent != null and agent.?.pinned_at != null) n.pinned += 1 else n.rest += 1;
         }
@@ -1011,9 +1042,12 @@ const Host = struct {
         const found = arena.alloc(Thing, threads.len + self.terms.len) catch return &.{};
         var n: usize = 0;
         for (threads) |thread| {
+            if (!thread.ready) continue;
             found[n] = .{
                 .pinned = thread.pinned_at != null,
                 .order = thread.pinned_at orelse thread.since,
+                .whose = arena.dupe(u8, thread.agent) catch "",
+                .number = std.fmt.parseInt(u64, thread.number, 10) catch 0,
                 .said = std.fmt.allocPrint(arena, "{s} #{s} {s}", .{ thread.agent, thread.number, thread.state }) catch continue,
                 .about = arena.dupe(u8, thread.title) catch "",
             };
@@ -1025,12 +1059,13 @@ const Host = struct {
             n += 1;
         }
         for (self.terms) |term| {
-            const doing = self.wordOf(term);
-            if (doing != .paused and (doing != .ready or !term.settled)) continue;
+            const doing = self.readyWord(term) orelse continue;
             const at: ?f64 = if (self.agentOf(term)) |agent| agent.pinned_at else null;
             found[n] = .{
                 .pinned = at != null,
                 .order = at orelse @floatFromInt(term.since),
+                .whose = arena.dupe(u8, self.nameOf(term)) catch "",
+                .number = term.pty.id,
                 .said = std.fmt.allocPrint(arena, "{s} {s}", .{ self.nameOf(term), @tagName(doing) }) catch continue,
                 .about = arena.dupe(u8, term.screen.title[0..term.screen.title_len]) catch "",
                 .terminal = term.pty.id,
@@ -1186,7 +1221,7 @@ const Host = struct {
         return if (std.mem.lastIndexOfScalar(u8, trimmed, '\n')) |at| trimmed[at + 1 ..] else trimmed;
     }
 
-    /// `boxstep ready --json` has ended: takes what it said, or, when that can't be read, shows
+    /// `boxstep overview --json` has ended: takes what it said, or, when that can't be read, shows
     /// `?` and writes why to host.log, once for each new reason.
     fn endAsk(self: *Host, how: Ended) void {
         var job = self.asking.?;
@@ -1206,13 +1241,13 @@ const Host = struct {
                     self.takeFacts(parsed, job.said.slice());
                     return;
                 }
-                why = std.fmt.bufPrint(&why_buf, "boxstep ready --json gave version {d}, and this host reads version {d}", .{ parsed.value.version, facts_version }) catch "";
+                why = std.fmt.bufPrint(&why_buf, "boxstep overview --json gave version {d}, and this host reads version {d}", .{ parsed.value.version, facts_version }) catch "";
                 parsed.deinit();
             } else |_| {}
         }
         if (why.len == 0) {
             const last = lastLine(job.said.slice());
-            why = std.fmt.bufPrint(&why_buf, "boxstep ready --json {s}: {s}", .{ how.how, if (job.over) "it printed too much to read" else if (last.len > 0) last[0..@min(last.len, 120)] else "it printed nothing" }) catch "boxstep ready --json failed";
+            why = std.fmt.bufPrint(&why_buf, "boxstep overview --json {s}: {s}", .{ how.how, if (job.over) "it printed too much to read" else if (last.len > 0) last[0..@min(last.len, 120)] else "it printed nothing" }) catch "boxstep overview --json failed";
         }
         if (!self.facts_failed or !std.mem.eql(u8, why, self.ask_why[0..self.ask_why_len])) {
             sys.writeAll(2, why) catch {};
@@ -1249,7 +1284,7 @@ const Host = struct {
         self.say("boxstep refused that change: host.log says why");
     }
 
-    /// Makes the next change, asks `boxstep ready` when it is time to while a window is
+    /// Makes the next change, asks `boxstep overview` when it is time to while a window is
     /// attached, and ends a query that has gone on too long.
     fn tick(self: *Host) void {
         var i: usize = 0;
@@ -1294,7 +1329,7 @@ const Host = struct {
             if (self.changing == null) self.say("the host could not run boxstep");
         } else if (self.asking == null and self.changing == null and self.client != null and self.on_show == null and now() >= self.ask_due) {
             self.ask_due = now() + ask_every;
-            const argv = [_:null]?[*:0]const u8{ "boxstep", "ready", "--json" };
+            const argv = [_:null]?[*:0]const u8{ "boxstep", "overview", "--json" };
             self.asking = self.start(&argv);
         }
     }
@@ -1576,7 +1611,7 @@ const Host = struct {
         // names and no positions: `term.<id>.<what>`.
         handover.putNumber(&out, @intCast(self.terms.len * 2 + 3));
         // What the store last said, so the row does not go to `?` and back.
-        handover.put(&out, "ready");
+        handover.put(&out, "overview");
         handover.put(&out, if (self.facts_failed) "" else self.facts_text);
         // Which list is open, for a host that knows more than one, and where back goes.
         handover.put(&out, "list");
@@ -1702,7 +1737,8 @@ const Host = struct {
             for (0..pairs) |_| {
                 const key = r.next() orelse return bad;
                 const text = r.next() orelse return bad;
-                if (std.mem.eql(u8, key, "ready")) {
+                // A host of 0.5.0 hands over what `boxstep ready` said, under `ready`: not this.
+                if (std.mem.eql(u8, key, "overview")) {
                     if (std.json.parseFromSlice(Facts, alloc, text, .{ .ignore_unknown_fields = true, .allocate = .alloc_always })) |parsed| {
                         if (parsed.value.version == facts_version) self.takeFacts(parsed, text) else parsed.deinit();
                     } else |_| {}

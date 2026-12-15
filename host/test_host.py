@@ -1051,14 +1051,14 @@ class HostTest(unittest.TestCase):
         except FileNotFoundError:
             return ""
 
-    def counted(self, ready="exec %s ready --json" % CORE):
-        """Puts a `boxstep` first on the PATH that notes each `boxstep ready` the host starts,
+    def counted(self, ready="exec %s overview --json" % CORE):
+        """Puts a `boxstep` first on the PATH that notes each `boxstep overview` the host starts,
         then runs `ready` (by default this checkout's). Returns how many have started so far."""
         wrap = os.path.join(self.tmp, "counted")
         os.mkdir(wrap)
         runs = os.path.join(self.tmp, "runs")
         with open(os.path.join(wrap, "boxstep"), "w") as f:
-            f.write('#!/bin/sh\nif [ "$1" = ready ]; then echo x >> %s; %s; fi\nexec %s "$@"\n' % (runs, ready, CORE))
+            f.write('#!/bin/sh\nif [ "$1" = overview ]; then echo x >> %s; %s; fi\nexec %s "$@"\n' % (runs, ready, CORE))
         os.chmod(os.path.join(wrap, "boxstep"), 0o755)
         self.env["PATH"] = wrap + ":" + self.env["PATH"]
 
@@ -1079,13 +1079,13 @@ class HostTest(unittest.TestCase):
             time.sleep(0.05)
 
     def after_runs(self, started, more, wait):
-        """Waits until `more` further runs of `boxstep ready` have started: every run before the
+        """Waits until `more` further runs of `boxstep overview` have started: every run before the
         last of them has finished."""
         goal = started() + more
         end = time.time() + wait
         while started() < goal:
             if time.time() > end:
-                self.fail("only %d runs of boxstep ready started, not %d" % (started(), goal))
+                self.fail("only %d runs of boxstep overview started, not %d" % (started(), goal))
             time.sleep(0.05)
 
     def test_a_count_that_cannot_be_read_from_an_index_of_another_version_is_shown_and_logged(self):
@@ -1100,11 +1100,11 @@ class HostTest(unittest.TestCase):
         with open(path, "w") as f:
             json.dump(doc, f)
         w.until(edge(" work [sh]", "?"), wait=5)
-        why = "boxstep ready --json exited 1: ValueError: index.json is not a version 1 index"
+        why = "boxstep overview --json exited 1: ValueError: index.json is not a version 1 index"
         self.logged(why)
         self.after_runs(started, 2, wait=10)  # one more run failed the same way, and has ended
         log = self.host_log()
-        self.assertEqual(log.count("boxstep ready"), 1, "host.log ends:\n" + log[-400:])
+        self.assertEqual(log.count("boxstep overview"), 1, "host.log ends:\n" + log[-400:])
 
     def test_a_count_that_does_not_finish_is_killed_shown_and_logged_once(self):
         self.store()
@@ -1112,11 +1112,11 @@ class HostTest(unittest.TestCase):
         w = self.window()
         w.until("ready$")
         w.until(edge(" work [sh]", "?"))  # not known is never shown as nothing ready
-        why = "boxstep ready --json did not finish, and was killed: half a count"
+        why = "boxstep overview --json did not finish, and was killed: half a count"
         self.logged(why)
         self.after_runs(started, 2, wait=40)  # a second run timed out the same way, and has ended
         log = self.host_log()
-        self.assertEqual(log.count("boxstep ready"), 1, "host.log ends:\n" + log[-400:])
+        self.assertEqual(log.count("boxstep overview"), 1, "host.log ends:\n" + log[-400:])
         self.assertTrue(w.screen()[-1].endswith(" ?"), w.screen()[-1])
 
     def test_a_count_that_cannot_be_read_from_a_broken_log_line_is_shown_and_logged(self):
@@ -1131,9 +1131,9 @@ class HostTest(unittest.TestCase):
             f.writelines(lines)
         w.until(edge(" work [sh]", "?"), wait=5)
         end = time.time() + 5
-        while "boxstep ready" not in self.host_log() and time.time() < end:
+        while "boxstep overview" not in self.host_log() and time.time() < end:
             time.sleep(0.05)
-        self.assertIn("boxstep ready --json exited 1: ", self.host_log())
+        self.assertIn("boxstep overview --json exited 1: ", self.host_log())
 
     def test_when_the_threads_view_cannot_start_the_operator_is_told_and_stays_put(self):
         self.env["PATH"] = "/usr/bin:/bin"  # no boxstep there
@@ -1302,6 +1302,14 @@ class HostTest(unittest.TestCase):
         w.type(ALT + b"n")  # after the last, the count again
         w.until(edge(" work [● dev]", "◆1  3"))
         self.assertEqual(self.ready(), before)  # AC16: stepping changed nothing
+
+    def test_a_pinned_thread_that_is_ruled_is_in_the_overview_and_not_in_the_count(self):
+        self.store()
+        self.assertEqual(self.boxstep("pin", "dev", "3"), "dev #3 pinned\n")  # the ruled one
+        w = self.window()
+        w.until(edge(" work [sh]", "\u25c6  3"))  # something is pinned, and none of the three ready things is it
+        w.type(ALT + b"n")  # and it is not stepped to
+        w.until(edge(" work [sh]", "dev #1 asked  Ship the first thing?  1/3"))
 
     def test_any_other_key_folds_the_row_and_still_does_what_it_does(self):
         self.store()

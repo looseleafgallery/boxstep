@@ -1,6 +1,6 @@
 # Terminal host handoff
 
-Updated 2026-12-15T01:24Z.
+Updated 2026-12-15T16:16Z.
 
 ## State
 
@@ -123,6 +123,17 @@ Stages 1 to 5 and 7 of [`docs/terminal-host.md`](../docs/terminal-host.md).
   0.4.0. Not built: the colours of BOX-19 (the row is in the weights it had); a thread on
   show opens the threads view as built, since there is no card yet (BOX-15).
 
+- The lists of BOX-14, begun (2026-12-15T16:16Z). Two parts are in and neither is on screen yet.
+  `src/list.zig` is a list the host can draw: sections of rows, a cursor kept by what its row
+  is, find, a long list's `more below`, a narrow one's cut title; it does not know what it
+  lists. And the host now asks `boxstep overview --json` where it asked `boxstep ready --json`:
+  every thread and agent, as facts, of which the status row counts and steps the rows that are
+  `ready`. The row's order is now total (`Thing.before`): pinned, then the time, a thread before
+  an agent of the same time, then whose and which. A thread's time is since it came into its
+  state, no longer since it was first proposed, so a thread asked again or no longer held up is
+  stepped as new. `host.resume` carries the answer under `overview`; what a host of 0.5.0
+  hands over under `ready` is skipped, and the count is asked for afresh. The lists are still
+  `boxstep ui` in a terminal.
 - The keys of BOX-18 (2026-12-15T01:24Z). `src/keys.zig` is the whole map: `held` reads a key with alt
   held or after alt+`/`, `bare` a key inside a screen the host draws (enter is right, escape
   is left, for every such screen). ctrl-b is gone: `leader`, `command`, the detach key, `w`
@@ -224,7 +235,7 @@ presentation phase is where they get looked at properly.
 - The sentences the threads view's failures put on the row are longer than 60 columns and end
   in `…` there; their words are BOX-17's to set.
 - The row follows the store by asking every two seconds, a Python process each time, as the
-  count did; `boxstep ready --json` replays every instance's log.
+  count did; `boxstep overview --json` replays every instance's log.
 
 - The `workspaces` record in `index.json` is never trimmed, and no command lists or reopens
   them: `boxstep agents --json` shows a workspace only through its rows.
