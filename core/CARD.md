@@ -162,25 +162,34 @@ program the host runs starts in its workspace's folder and has in its environmen
 `BOXSTEP_TERMINAL`, its terminal's id, `BOXSTEP_WORKSPACE`, its workspace's name, and
 `BOXSTEP_WORKSPACE_FOLDER`. `boxstep-host attach` shows the host's terminals in the
 terminal it is run in, one at a time with a status line under it, starting a host when none
-runs; a host's first workspace is the folder it was started in, named for it. There ctrl-b
-makes the next key a command to the host: `d` leaves it with everything
-still running, `c` opens a terminal in the workspace in view, `n` and `p` go to that
-workspace's next terminal and the one before, `1` to `9`
-to the one at that place on the status row, counted from 1, `w` and `W` to the next workspace and the one
-before, `[` looks back through what has scrolled
-away (`q` leaves that), `t` shows the threads view, and ctrl-b again types one. A key pressed
-with alt held is the host's too, when escape and the key arrive in one read: `n` shows the
+runs; a host's first workspace is the folder it was started in, named for it. Closing the
+window leaves it with everything still running; no key does. In a terminal every bare key
+goes to the program, ctrl-b included. A key pressed
+with alt held is the host's, when escape and the key arrive in one read: `i` shows the threads
+list and `1` the agents list, and pressed again there each leaves; `b` goes back to the
+terminal the operator was on before, and pressed again returns (from a list it goes to the
+terminal he left; a list or a closed terminal is never where it lands); `q` and `e` show the
+terminal before and the next one in the workspace, going round at the ends; `n` shows the
 next thing that is ready on the status row, right-arrow (as `ESC [1;3C`, `ESC ESC [C` or
 `ESC f`) goes to the thing on show and is the program's when none is, `k` pins or unpins the
-agent whose terminal is in view, `q` and `e` show the terminal before and the next one in the
-workspace, going round at the ends. alt+`/` is a prefix: the key after it acts as if alt were
-held, and a key that is none of these is dropped. Every other key, escape by itself and any
-other alt key included, goes to the program. The threads
-view is `boxstep ui --kind threads`, run by the host in a terminal of the workspace in view and
-found on the PATH the host started with: it covers the whole window, its status line says
-`threads`, and it is open only while in view. Its own `q`, or ctrl-b `t` again, closes it and
+agent whose terminal is in view; `c` opens a shell in the workspace in view, last there, and
+shows it; up-arrow (as `ESC [1;3A` or `ESC ESC [A`) starts looking back through what has
+scrolled away, half a window up, and pressed again goes another; `?` shows the keys page,
+which any key leaves. `a`, `x`, `r` and `v` are taken and do nothing yet. alt+`/` is a
+prefix: the key after it acts as if alt were held, a key that is none of these is dropped,
+and until that key the status row reads `? keys   i threads   1 agents   n next   b back`,
+with `n next` only when something is ready and `b back` only when there is a terminal to go
+back to. Every other key, escape by itself, alt+left and any other alt key included, goes to
+the program. While looking back the status row reads
+`looking back   ↑↓ line   PgUp PgDn page   ← back` and no key reaches the program: up and
+down move a line, page up and page down half a window, left or escape leaves, and so does
+reaching the newest line. A list
+is `boxstep ui --kind threads` or `--kind agents`, run by the host in a terminal of the
+workspace in view and found on the PATH the host started with: it covers the whole window,
+its status row says `threads` or `agents`, it is open only while in view, and there is one
+at most. Its own `q`, or its key again, closes it and
 brings back the terminal that was in view when it opened; going anywhere else closes it too.
-When `boxstep` is not on that PATH, or the view exits with an error, the status line says so
+When `boxstep` is not on that PATH, or the list exits with an error, the status row says so
 in a sentence until the next key, and the terminal in view stays. While a window is
 attached the host runs `boxstep ready --json` every two seconds, at once after a change it
 asked for, and when an agent's status changes: that output is the only way the host learns
@@ -188,8 +197,7 @@ what the store holds. When it can't be read (it exits non-zero, can't be run, pr
 something else or another `version`, or has not finished after 10 seconds, when the host ends
 it) the right edge of the status row shows `?` until it can, and the host writes
 `boxstep ready --json <how it ended>: <the last line it printed>` to `host.log`, once for each
-new reason. ctrl-b `[` does nothing over
-the threads view. `boxstep-host serve`
+new reason. Looking back is not started over a list. `boxstep-host serve`
 runs a host in the foreground. Both exit 1 with a line on stderr when they can't, 2 on a
 malformed call. `boxstep-host screen <rows> <cols>` reads a program's output on stdin and
 prints the screen it leaves, a row to a line without the spaces at its end, then
@@ -197,7 +205,8 @@ prints the screen it leaves, a row to a line without the spaces at its end, then
 `boxstep-host ctl <words>` makes one call to a running host and prints its answer as one line
 of JSON; it exits 1 with a line on stderr when the host refuses or none runs. The calls:
 `list` gives `{"view": <the id of the terminal in view, or null>, "threads": <the id of the
-terminal running the threads view, or null>, "workspaces": [{"name",
+terminal running the threads list, or null>, "agents": <the same for the agents list>,
+"workspaces": [{"name",
 "folder", "terminals": [{"id", "pid", "name", "title", "session", "status", "guessed"}]}]}`,
 where `session` is the agent session the host was told the terminal holds, or null, `status`
 is what that agent was last said to be doing (`working`, `blocked` on a question of its own,

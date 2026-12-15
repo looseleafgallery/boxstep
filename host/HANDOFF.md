@@ -1,6 +1,6 @@
 # Terminal host handoff
 
-Updated 2026-12-14T20:09Z.
+Updated 2026-12-15T01:24Z.
 
 ## State
 
@@ -123,6 +123,23 @@ Stages 1 to 5 and 7 of [`docs/terminal-host.md`](../docs/terminal-host.md).
   0.4.0. Not built: the colours of BOX-19 (the row is in the weights it had); a thread on
   show opens the threads view as built, since there is no card yet (BOX-15).
 
+- The keys of BOX-18 (2026-12-15T01:24Z). `src/keys.zig` is the whole map: `held` reads a key with alt
+  held or after alt+`/`, `bare` a key inside a screen the host draws (enter is right, escape
+  is left, for every such screen). ctrl-b is gone: `leader`, `command`, the detach key, `w`
+  and `W`, `1` to `9`. In their place, with alt: `i` the threads list and `1` the agents list
+  (one `Term.list`, one at a time, `toggleList`; both are still `boxstep ui` in a terminal,
+  and the agents list is the way to another workspace), `b` back (`Host.on`, the terminal the
+  operator is on, and `Host.before`, the one before it; `view` keeps both, so a list is never
+  where back lands), `c` a shell, up to look back (`lookBack`, `scrollBy`: half a window a
+  page, the oldest line stops it, the newest leaves), `?` the keys page (`src/page.zig`,
+  drawn over the terminal in view; any key leaves). After the prefix the row is a line of the
+  keys that move him, and while looking back it is BOX-17 AC51's line (`row.zig`, `line`).
+  `a`, `x`, `r` and `v` are in the map and do nothing: their screens are BOX-17's and
+  BOX-13's. `ctl list` has `agents` beside `threads`. `host.resume` gains two names, `list`
+  (which list is open) and `before`; the old `threads` and `back` fields carry the list's
+  terminal and the one it opened over, so a host of 0.4.0 can be taken over from.
+  `boxstep-host version` is 0.5.0.
+
 How it works, the order to read it in, and how to add to it: [`README.md`](README.md).
 
 `install.sh` does not build or link the host, and herdr is still the surface for everything
@@ -153,10 +170,14 @@ The operator has not ruled on these; they were picked to have something to try, 
 presentation phase is where they get looked at properly.
 
 - Ruled since by the designer's tickets (BOX-12, BOX-18) and no longer open: what the status
-  row says, the words for an agent, the alt keys. The items below that they replace stay
+  row says, the words for an agent, the keys. The items below that they replace stay
   only until the ticket that removes them.
-- The leader key is ctrl-b and the commands are the letters above. They are constants in
-  `src/loop.zig` (`leader_key`, `command`).
+- Picked while building BOX-18, where the tickets leave it open: `a`, `x`, `r` and `v` are
+  taken and do nothing until built, not left to the program; back remembers one terminal, so
+  after that one closes back does nothing; a key of boxstep's pressed while looking back or
+  on the keys page leaves that and acts (the prefix and alt+up do not leave looking back);
+  alt+`?` opens the keys page as the prefix's `?` does; a page of looking back is half a
+  window; the row no longer says how many lines back.
 - What the status line says and how it looks (`statusLine`).
 - A terminal's number is its place in the order opened, so it changes when one before it
   closes. Its id (`BOXSTEP_TERMINAL`) never changes.
@@ -172,12 +193,8 @@ presentation phase is where they get looked at properly.
 - Where things open (stage 5, above): a new terminal in the caller's workspace, and an agent
   of a name already in use joining that workspace. A name the host can't take has its other
   characters made `-`.
-- The keys for workspaces (`w`, `W`), and that the status line shows only the workspace in
-  view, with `+N` for how many others there are.
-- ctrl-b `t` and `<n> waiting` (ledger decision host-threads/D2), and where the count sits:
-  after the terminals and `+N`, before the keys. At 80 columns with two terminals and a
-  count, the keys no longer fit and are left off, as they are on any crowded line.
-- That leaving the threads view closes it, so it starts afresh each time rather than staying
+- That the status row shows only the workspace in view.
+- That leaving a list closes it, so it starts afresh each time rather than staying
   open out of view.
 - Two seconds between counts, and only while a window is attached.
 - A workspace is not kept when its last terminal closes, and nothing reopens one from the
@@ -188,9 +205,15 @@ presentation phase is where they get looked at properly.
 ## Known limits
 
 - A key with alt held is the host's only when escape and the key arrive in one read. Typed
-  fast enough to arrive together, escape and then `n`, `k`, `q`, `e`, `f` or `/` is taken as
-  that key; split across two reads, alt and a key goes to the program as escape and the key.
-  No timer is used, so a bare escape is never late.
+  fast enough to arrive together, escape and then a letter of the map (`keys.zig`, `letter`)
+  or `/` is taken as that key; split across two reads, alt and a key goes to the program as
+  escape and the key. No timer is used, so a bare escape is never late.
+- No key moves between workspaces: the agents list does (alt+`1`, enter on an agent). A
+  workspace with no agent in it is reached through that list's `:terminals`, or `ctl`.
+- No key leaves the host: closing the window does.
+- alt+`b`, `c`, `i`, `1`, `a`, `x`, `r`, `v`, `?` and alt+up no longer reach the program in a
+  terminal (a shell's alt+`b`, word back, among them). Which of them Claude Code uses was not
+  checked.
 - An agent's terminal is named for its agent only once the store knows its session; until the
   next answer from the store it shows its program's name, and the row can change width then.
 - A just-stopped agent is not counted as `ready` until the store has answered once more, so
@@ -235,12 +258,14 @@ presentation phase is where they get looked at properly.
 - Looking back: a key that arrives split across two reads (an arrow's escape, then the rest)
   leaves the view. No search, no copying. The view holds its place by counting from the
   oldest line kept, so once the scrollback is full it drifts as new lines arrive.
-- The leader key inside a paste is still the leader key.
+- A paste is the program's whole, whatever it holds, when the program in view asked for
+  bracketed paste (`pasted` in `src/loop.zig`). Where it did not, or the paste's opening mark
+  arrives split across two reads, escape and a letter of the map inside it is still that key.
 - The host waits for a slow client: while a client is not reading, programs' output piles up
   in their PTYs.
 - The client learns of a size change by looking a few times a second, not by a signal.
 - An upgrade does not carry: a program's half-printed escape sequence (the new parser starts
-  clean), the view into the scrollback, a leader key waiting for its command, what the
+  clean), the view into the scrollback, the prefix waiting for its key, the keys page, what the
   alternate grid held when a program last left it, the saved cursor of the grid not in use,
   and calls in flight other than the upgrade itself (they are hung up on).
 - If the new program passes the trial and then fails as it takes over, the terminals are
@@ -254,10 +279,9 @@ presentation phase is where they get looked at properly.
 - The count runs a Python process every two seconds while a window is attached (about 40 ms
   each on an empty store; not measured on a large one). It is a stand-in until the store
   says when a thread changes.
-- The count and the view need `boxstep` on the PATH the host started with. A host started
-  from a shell without it shows `? waiting`, and ctrl-b `t` says so.
-- A threads view quit by ctrl-c exits with an error, and the status line says the view
-  ended with one.
+- The count and the lists need `boxstep` on the PATH the host started with. A host started
+  from a shell without it shows `?`, and alt+`i` and alt+`1` say so.
+- A list quit by ctrl-c exits with an error, and the status row says it ended with one.
 
 ## Tested
 
@@ -291,6 +315,14 @@ presentation phase is where they get looked at properly.
   `adapters/boxstep/test_adapter.py` (14 tests) runs the adapter against a stand-in host, and
   `core/test_index.py` covers the record in the index and a hook run with the host's
   environment against a stand-in host.
+- 2026-12-15T01:24Z, macOS arm64, Zig 0.17.1: `zig build test` (91 tests) and
+  `python3 -m unittest host/test_host.py` (92 tests), adding the keys of BOX-18: ctrl-b and
+  every bare key reaching the program, back (flipping, from a list, after a close), the
+  agents list and going to another workspace by it, one list at most, the line after the
+  prefix on a first run and with something ready, the keys page at 60 by 12 and each way out
+  of it, the four keys not built, a paste whole and in pieces, looking back by its new keys,
+  and the agents list and back across an upgrade. The tests that left by ctrl-b `d` now close
+  the window, or let a second window take over.
 - 2026-12-12, once, not in the suite: vim (syntax colours, splits, wide characters), nano,
   less and tmux with three panes run inside the host under `script`, and what the window was
   sent compared with what the program wrote, both read by a reference emulator (`pyte`):

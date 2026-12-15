@@ -22,11 +22,13 @@ import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 BIN = os.environ.get("BOXSTEP_HOST_BIN") or os.path.join(HERE, "zig-out", "bin", "boxstep-host")
-LEADER = b"\x02"  # ctrl-b: the next key is a command to the host
-DETACH = LEADER + b"d"
 ALT = b"\x1b"  # a key with alt held arrives as escape and the key, together
 PREFIX = ALT + b"/"  # after it the next key is boxstep's
 ALT_RIGHT = b"\x1b[1;3C"
+ALT_UP = b"\x1b[1;3A"
+ALT_LEFT = b"\x1b[1;3D"
+UP, DOWN, RIGHT, LEFT, PAGE_UP, PAGE_DOWN = b"\x1b[A", b"\x1b[B", b"\x1b[C", b"\x1b[D", b"\x1b[5~", b"\x1b[6~"
+LOOKING_BACK = " looking back   \u2191\u2193 line   PgUp PgDn page   \u2190 back"
 # this checkout's `boxstep`, which the host runs for the threads view and the waiting count
 CORE = os.path.join(os.path.dirname(HERE), "core", "boxstep.py")
 
@@ -169,10 +171,10 @@ class HostTest(unittest.TestCase):
         out = subprocess.run([BIN, "ctl", *words], env=self.env, capture_output=True, text=True, timeout=10)
         return json.loads(out.stdout) if out.returncode == 0 else out.stderr.strip()
 
-    def detach(self, window):
-        window.type(DETACH)
-        self.assertEqual(window.exit_code(), 0)
-        self.assertIn("[boxstep: detached]", "\n".join(window.screen()))
+    def shut(self, window):
+        """Closes the window, as closing a terminal emulator does. There is no key that leaves."""
+        window.close()
+        self.windows.remove(window)
 
     # ---- one terminal
 
@@ -188,30 +190,31 @@ class HostTest(unittest.TestCase):
         w.type(b"echo id-$BOXSTEP_TERMINAL-\n")
         w.until("id-1-")
 
-    def test_detaching_leaves_the_shell_running_and_attaching_finds_it_again(self):
-        first = self.window()
-        first.until("ready$")
-        first.type(b"kept=still-here; echo pid-$$-\n")
-        rows = first.until("\npid-")
-        pid = [r for r in rows if r.startswith("pid-")][0].split("-")[1]
-        self.detach(first)
-        self.assertTrue(os.path.exists(self.sock))
-
-        second = self.window()
-        second.type(b"echo $kept-$$-\n")
-        second.until("still-here-%s-" % pid)
+    def test_ctrl_b_and_every_bare_key_are_the_programs(self):
+        # BOX-18 AC3, AC5: ctrl-b is no key of boxstep's, and no bare key is. What ctrl-b once
+        # did (d to detach, c for a terminal, t, [, w) is typed into the program like the rest.
+        w = self.window()
+        w.until("ready$")
+        w.type(b"cat -v\n")
+        time.sleep(0.3)
+        w.type(b"\x02d" + b"\x02c" + b"\x02t" + b"\x02[" + b"\x02w" + b"a\x02\x02b ikq?/1\n")
+        rows = w.until("^Bd^Bc^Bt^B[^Bwa^B^Bb ikq?/1")
+        self.assertTrue(rows[-1].startswith(" work [sh]") and "sh] sh" not in rows[-1], rows[-1])  # still attached, one terminal
+        self.assertEqual(self.ids(), [1])
+        self.assertIsNone(self.threads_view())
 
     def test_closing_the_window_leaves_the_shell_running(self):
         first = self.window()
         first.until("ready$")
-        first.type(b"kept=survived\n")
-        first.until("kept=survived")
-        first.close()
-        self.windows.remove(first)
+        first.type(b"kept=survived; echo pid-$$-\n")
+        rows = first.until("\npid-")
+        pid = [r for r in rows if r.startswith("pid-")][0].split("-")[1]
+        self.shut(first)
+        self.assertTrue(os.path.exists(self.sock))
 
         second = self.window()
-        second.type(b"echo $kept-again\n")
-        second.until("survived-again")
+        second.type(b"echo $kept-$$-again\n")
+        second.until("survived-%s-again" % pid)
 
     def test_when_the_last_shell_exits_the_client_is_told_and_the_host_goes(self):
         w = self.window()
@@ -273,7 +276,7 @@ class HostTest(unittest.TestCase):
         first.until("ready$")
         first.type(b"printf '\\033[31mred-%s\\033[m\\n' $((20 + 3))\n")
         first.until("red-23")
-        self.detach(first)
+        self.shut(first)
 
         second = self.window()
         second.until("red-23")  # without typing anything
@@ -282,9 +285,10 @@ class HostTest(unittest.TestCase):
     def test_what_is_printed_while_no_window_is_attached_is_kept(self):
         first = self.window()
         first.until("ready$")
-        first.type(b"(sleep 0.4; echo late-$((6 * 7))) &\n")
-        self.detach(first)
-        time.sleep(0.8)
+        first.type(b"(sleep 1; echo late-$((6 * 7))) &\n")
+        first.until("echo late-$((6 * 7))) &")  # the shell has the line: a window closed sooner may never pass it on
+        self.shut(first)
+        time.sleep(1.4)
 
         second = self.window()
         second.until("late-42")
@@ -294,7 +298,8 @@ class HostTest(unittest.TestCase):
         w.until("ready$")
         w.type(b"echo in-the-host-$((1 + 1))\n")
         w.until("in-the-host-2")
-        self.detach(w)
+        self.window()  # another window takes over, so this one is told to leave
+        self.assertEqual(w.exit_code(), 0)
         # the host drew on the alternate screen, so none of it is left behind
         self.assertNotIn("in-the-host-2", "\n".join(w.screen()))
 
@@ -305,10 +310,10 @@ class HostTest(unittest.TestCase):
         first.type(b"printf '\\033[?1049h\\033[2J\\033[5;7Hfull-%s\\033[?25l\\033[?2004h' $((30 + 3)); sleep 30\n")
         first.until("full-33")
         self.assertIn(b"\x1b[?2004h", first.seen)  # what the program switched on, the window's terminal got
-        self.detach(first)
+        second = self.window()  # takes over, so the first is told to leave
+        self.assertEqual(first.exit_code(), 0)
         self.assertIn(b"\x1b[?2004l", first.seen.split(b"\x1b[?2004h")[-1])  # and it is off again on leaving
 
-        second = self.window()
         rows = second.until("full-33")
         self.assertEqual(rows[4], "      full-33")  # on row 5, from column 7
         self.assertNotIn("ready$", "\n".join(rows[:-1]))  # the shell's own screen is under it, not on it
@@ -323,7 +328,7 @@ class HostTest(unittest.TestCase):
         first.until("ready$")
         first.type(b"echo wide-$((1 + 1))-and-a-long-tail-of-text-past-the-thirtieth-column\n")
         first.until("wide-2-and")
-        self.detach(first)
+        self.shut(first)
 
         second = self.window(rows=12, cols=30)
         rows = second.until("wide-2-and-a-long-tail-of-te")
@@ -338,7 +343,7 @@ class HostTest(unittest.TestCase):
         rows = w.until(" work [sh]")
         self.assertNotIn("1 sh", rows[-1])  # terminals have no numbers
         self.assertNotIn("^B", rows[-1])  # and the row has no key hint
-        w.type(LEADER + b"c")
+        w.type(ALT + b"c")
         rows = w.until(" work  sh [sh]")
 
     def test_a_new_terminal_is_another_shell_and_the_first_is_still_there(self):
@@ -346,32 +351,31 @@ class HostTest(unittest.TestCase):
         w.until("ready$")
         w.type(b"echo one-$BOXSTEP_TERMINAL-$((1 + 1))\n")
         w.until("one-1-2")
-        w.type(LEADER + b"c")
+        w.type(ALT + b"c")
         rows = w.until(" sh [sh]")
         self.assertNotIn("one-1-2", "\n".join(rows))  # a screen of its own
         w.type(b"echo two-$BOXSTEP_TERMINAL-$((2 + 2))\n")
         w.until("two-2-4")
 
-        w.type(LEADER + b"p")
+        w.type(ALT + b"q")
         rows = w.until("one-1-2")
         self.assertNotIn("two-2-4", "\n".join(rows))
-        w.type(LEADER + b"n")
+        w.type(ALT + b"e")
         w.until("two-2-4")
-        w.type(LEADER + b"1")
-        w.until("one-1-2")
-        w.type(LEADER + b"9")  # there is no ninth: nothing happens
-        w.type(b"echo still-$BOXSTEP_TERMINAL-$((3 + 3))\n")
-        w.until("still-1-6")
+        w.type(PREFIX + b"c")  # BOX-18 AC16: after the prefix too, and it is last in the workspace
+        w.until(" work  sh  sh [sh]")
+        w.type(b"echo three-$BOXSTEP_TERMINAL-$((3 + 3))\n")
+        w.until("three-3-6")
 
     def test_a_terminal_out_of_view_keeps_running_and_its_output_is_there_on_return(self):
         w = self.window()
         w.until("ready$")
         w.type(b"(sleep 0.5; echo behind-$((5 + 5))) &\n")
-        w.type(LEADER + b"c")
+        w.type(ALT + b"c")
         w.until(" sh [sh]")
         time.sleep(0.9)
         self.assertNotIn("behind-10", "\n".join(w.screen()))
-        w.type(LEADER + b"1")
+        w.type(ALT + b"q")
         w.until("behind-10")
 
     def test_when_a_terminal_closes_the_one_beside_it_comes_into_view(self):
@@ -379,7 +383,7 @@ class HostTest(unittest.TestCase):
         w.until("ready$")
         w.type(b"echo first-$((7 + 1))\n")
         w.until("first-8")
-        w.type(LEADER + b"c")
+        w.type(ALT + b"c")
         w.until(" sh [sh]")
         w.type(b"exit\n")
         rows = w.until("first-8")
@@ -387,26 +391,14 @@ class HostTest(unittest.TestCase):
         w.type(b"echo alive-$((8 + 1))\n")
         w.until("alive-9")
 
-    def test_the_leader_twice_types_it_and_a_key_that_is_no_command_does_nothing(self):
-        w = self.window()
-        w.until("ready$")
-        w.type(b"cat -v\n")
-        time.sleep(0.3)
-        w.type(LEADER + b"z" + b"a" + LEADER + LEADER + b"b\n")
-        w.until("a^Bb")
-        self.assertNotIn("z", "\n".join(w.screen()[:-1]).replace("ready$ cat -v", ""))
-        w.type(b"\x04")  # the end of cat's input
-        w.type(b"echo after-$((6 + 6))\n")
-        w.until("after-12")
-
-    def test_terminals_survive_a_detach(self):
+    def test_terminals_survive_the_window_closing(self):
         first = self.window()
         first.until("ready$")
-        first.type(LEADER + b"c")
+        first.type(ALT + b"c")
         first.until(" sh [sh]")
         first.type(b"echo here-$BOXSTEP_TERMINAL-$((9 + 1))\n")
         first.until("here-2-10")
-        self.detach(first)
+        self.shut(first)
 
         second = self.window()
         rows = second.until("here-2-10")  # the terminal that was in view still is
@@ -437,32 +429,34 @@ class HostTest(unittest.TestCase):
         w.type(b"echo here-$BOXSTEP_WORKSPACE-$(basename $PWD)\n")
         w.until("here-api-api")
         # asking again goes to it and makes nothing
-        w.type(LEADER + b"w")
+        self.ctl("view", "1")
         w.until(" work [sh]")
         self.assertEqual(self.ctl("workspace", "api", other), {"workspace": "api", "terminal": 2, "created": False})
         w.until(" api [sh]")
 
-    def test_terminals_are_numbered_and_stepped_through_inside_their_workspace(self):
+    def test_terminals_are_stepped_through_inside_their_workspace(self):
         w = self.window()
         w.until("ready$")
         other = os.path.join(self.tmp, "api")
         os.mkdir(other)
-        w.type(LEADER + b"c")
+        w.type(ALT + b"c")
         w.until(" work  sh [sh]")
         self.ctl("workspace", "api", other)
         w.until(" api [sh]")
-        w.type(LEADER + b"c")
+        w.type(ALT + b"c")  # a new shell is in the workspace in view
         w.until(" api  sh [sh]")
         w.type(b"echo mark-$BOXSTEP_TERMINAL-$((1 + 1))\n")
         w.until("mark-4-2")
-        w.type(LEADER + b"n")  # round to api's first, not on to another workspace
+        w.type(ALT + b"e")  # round to api's first, not on to another workspace
         w.type(b"echo mark-$BOXSTEP_TERMINAL-$((2 + 1))\n")
         w.until("mark-3-3")
-        w.type(LEADER + b"W")  # the workspace before, at the terminal that was last in view there
+        self.ctl("workspace", "work", self.work)  # a workspace comes back at the terminal last in view there
         w.until(" work  sh [sh]")
         w.type(b"echo mark-$BOXSTEP_TERMINAL-$((3 + 1))\n")
         w.until("mark-2-4")
-        w.type(LEADER + b"w" + LEADER + b"2")
+        self.ctl("workspace", "api", other)
+        w.until(" api [sh] sh")
+        w.type(ALT + b"q")  # and round the other way
         w.type(b"echo mark-$BOXSTEP_TERMINAL-$((4 + 1))\n")
         w.until("mark-4-5")
 
@@ -625,7 +619,7 @@ class HostTest(unittest.TestCase):
         self.assertEqual((made["workspace"], made["created"]), ("other", True))
         w.until(" work [sh]")
         self.assertEqual(self.ctl("list")["view"], 1)
-        w.type(LEADER + b"w")
+        self.ctl("workspace", "other", other)
         w.until(" other [sh]")
         w.type(b"exit\n")
         w.until(" work [sh]")
@@ -633,7 +627,7 @@ class HostTest(unittest.TestCase):
     def test_closing_a_terminal_hangs_up_on_its_program_and_the_terminal_goes(self):
         w = self.window()
         w.until("ready$")
-        w.type(LEADER + b"c")
+        w.type(ALT + b"c")
         w.until(" sh [sh]")
         w.type(b"sleep 300\n")
         self.assertEqual(self.ctl("close", "2"), {})
@@ -766,7 +760,7 @@ class HostTest(unittest.TestCase):
         other = os.path.join(self.tmp, "other")
         os.mkdir(other)
         self.ctl("workspace", "other", other, "hidden", "--", "sh", "-c", "echo in-other; exec sh")
-        w.type(LEADER + b"c")
+        w.type(ALT + b"c")
         w.until(" sh [sh]")
         w.type(b"printf '\\033[?1049h\\033[2;3H\\033[1;32mfull-screen\\033[m'; cat\n")  # as an editor would be
         w.until("full-screen")
@@ -790,7 +784,7 @@ class HostTest(unittest.TestCase):
         text = self.ctl("read", "1")["text"]
         self.assertIn("old-1\nold-2\nold-3", text)  # its scrollback too
         self.assertIn("in-other", self.ctl("read", "2")["text"])  # the one opened out of view
-        w.type(LEADER + b"c")  # and the host goes on as a host
+        w.type(ALT + b"c")  # and the host goes on as a host
         w.until(" sh [sh]")
         w.type(b"exit\n")
         w.until("still-here-42")
@@ -800,7 +794,7 @@ class HostTest(unittest.TestCase):
         w.until("ready$")
         w.type(b"echo before-$((3 + 4))\n")
         w.until("before-7")
-        self.detach(w)
+        self.shut(w)
         self.assertEqual(self.ctl("upgrade")["upgraded"], True)
         self.assertEqual(self.ctl("upgrade")["upgraded"], True)  # and again, from the new one
         back = self.window()
@@ -888,12 +882,12 @@ class HostTest(unittest.TestCase):
         self.store()
         w = self.window(rows=24, cols=80)
         w.until("ready$")
-        w.type(LEADER + b"c")
+        w.type(ALT + b"c")
         rows = w.until(edge(" work  sh [sh]", "3"))
         other = os.path.join(self.tmp, "other")
         os.mkdir(other)
         self.ctl("workspace", "other", other)
-        w.type(LEADER + b"c")
+        w.type(ALT + b"c")
         rows = w.until(edge(" other  sh [sh]", "3"))
 
     def test_the_count_follows_the_store_with_no_key_pressed(self):
@@ -918,21 +912,21 @@ class HostTest(unittest.TestCase):
         self.boxstep("blocked", held, "--by", go, session="s1")
         w.until(edge(" work [sh]", ""))  # one ruled and one blocked: nothing is ready
 
-    def test_ctrl_b_t_shows_the_threads_view_from_any_workspace(self):
+    def test_alt_i_shows_the_threads_list_from_any_workspace(self):
         self.store()
         w = self.window()
         w.until("ready$")
-        w.type(LEADER + b"t")
+        w.type(ALT + b"i")
         rows = w.until("Ship the first thing?")
         self.assertIn("Scale the ops thing?", "\n".join(rows))
         w.until(edge(" threads", "3"))
-        w.type(LEADER + b"t")
+        w.type(ALT + b"i")
         w.until(" work [sh]")
         other = os.path.join(self.tmp, "other")
         os.mkdir(other)
         self.ctl("workspace", "other", other)
         w.until(" other [sh]")
-        w.type(LEADER + b"t")
+        w.type(ALT + b"i")
         w.until("Ship the first thing?")
 
     def test_leaving_the_threads_view_returns_to_the_terminal_it_opened_over(self):
@@ -942,13 +936,13 @@ class HostTest(unittest.TestCase):
         other = os.path.join(self.tmp, "other")
         os.mkdir(other)
         self.ctl("workspace", "other", other)
-        w.type(LEADER + b"c")
+        w.type(ALT + b"c")
         w.until(" other  sh [sh]")
         w.type(b"echo mark-$BOXSTEP_TERMINAL-$((3 + 4))\n")
         w.until("mark-3-7")
         before = w.until(edge(" other  sh [sh]", "3"))
-        for leave in (b"q", LEADER + b"t"):
-            w.type(LEADER + b"t")
+        for leave in (b"q", ALT + b"i", PREFIX + b"i", ALT + b"b"):  # BOX-18 AC9; BOX-17 AC15
+            w.type(ALT + b"i")
             w.until("Ship the first thing?")
             w.type(leave)
             rows = self.until_gone(w, "Ship the first thing?")
@@ -960,18 +954,18 @@ class HostTest(unittest.TestCase):
         self.store()
         w = self.window()
         w.until("ready$")
-        w.type(LEADER + b"c")
+        w.type(ALT + b"c")
         w.until(" sh [sh]")
-        for key in (b"1", b"2", b"1"):
-            w.type(LEADER + key)
-            w.type(LEADER + b"t")
+        for _ in range(3):
+            w.type(ALT + b"e")
+            w.type(ALT + b"i")
             w.until("Ship the first thing?")
             views = [t for ws in self.ctl("list")["workspaces"] for t in ws["terminals"] if t["name"] == "boxstep"]
             self.assertLessEqual(len(views), 1, views)
             self.assertEqual(self.threads_view(), self.ctl("list")["view"])
-            w.type(LEADER + b"t")
+            w.type(ALT + b"i")
             self.until_gone(w, "Ship the first thing?")
-        w.type(LEADER + b"t")
+        w.type(ALT + b"i")
         w.until("Ship the first thing?")
         w.type(b"q")
         self.until_gone(w, "Ship the first thing?")
@@ -985,9 +979,9 @@ class HostTest(unittest.TestCase):
         self.store()
         w = self.window()
         w.until("ready$")
-        w.type(LEADER + b"t")
+        w.type(ALT + b"i")
         w.until("Ship the first thing?")
-        w.type(LEADER + b"c")
+        w.type(ALT + b"c")  # BOX-17 AC27: a new shell from any screen
         rows = w.until(" work  sh [sh]")
         self.assertNotIn("Ship the first thing?", "\n".join(rows))
         self.assertIsNone(self.threads_view())
@@ -1000,7 +994,7 @@ class HostTest(unittest.TestCase):
         self.store()
         w = self.window()
         w.until("ready$")
-        w.type(LEADER + b"t")
+        w.type(ALT + b"i")
         w.until("Ship the first thing?")
         # The rows, as the view ranks them: dev#1 (it holds up dev#4), then dev#2, then ops#1.
         # j j k lands on the second row only when both keys arrive: without j it would be the
@@ -1012,13 +1006,11 @@ class HostTest(unittest.TestCase):
         self.assertIn("Ship the second thing?", shown)
         self.assertNotIn("Ship the first thing?", shown)
         self.assertNotIn("Scale the ops thing?", shown)
-        # ctrl-b ctrl-b leaves no leader waiting: the q after it reaches the view and quits it.
-        # Were the second ctrl-b taken as the leader, q would be a host command, and do nothing.
-        w.type(LEADER + LEADER + b"q")
+        w.type(b"q")
         self.until_gone(w, "a answers it from here")
         self.assertIsNone(self.threads_view())
 
-    def test_ctrl_b_twice_types_a_ctrl_b_into_the_threads_views_terminal(self):
+    def test_ctrl_b_reaches_the_threads_lists_terminal(self):
         # The view ignores a ctrl-b, so a stand-in for it shows what its terminal receives.
         stand_in = os.path.join(self.tmp, "stand-in")
         os.mkdir(stand_in)
@@ -1028,12 +1020,12 @@ class HostTest(unittest.TestCase):
         self.env["PATH"] = stand_in + ":/usr/bin:/bin"
         w = self.window()
         w.until("ready$")
-        w.type(LEADER + b"t")
+        w.type(ALT + b"i")
         end = time.time() + 5
         while self.threads_view() is None and time.time() < end:
             time.sleep(0.05)
         self.assertEqual(self.threads_view(), self.ctl("list")["view"])
-        w.type(LEADER + LEADER + b"arrived\r")
+        w.type(b"\x02arrived\r")
         w.until("^Barrived")
         self.assertEqual(self.threads_view(), self.ctl("list")["view"])  # and the host did nothing with it
 
@@ -1043,9 +1035,9 @@ class HostTest(unittest.TestCase):
         w.until("ready$")
         w.type(b"echo under-$((2 + 9))\n")
         w.until("under-11")
-        w.type(LEADER + b"t")
+        w.type(ALT + b"i")
         w.until("Ship the first thing?")
-        w.type(LEADER + b"[")
+        w.type(ALT_UP)
         time.sleep(0.3)
         self.assertNotIn("looking back", w.screen()[-1])
         w.type(b"q")  # reaches the view, which quits
@@ -1149,7 +1141,7 @@ class HostTest(unittest.TestCase):
         w.until("ready$")
         w.type(b"echo stay-$((5 + 6))\n")
         w.until("stay-11")
-        w.type(LEADER + b"t")
+        w.type(ALT + b"i")
         rows = w.until("needs boxstep")
         self.assertIn("stay-11", "\n".join(rows[:-1]))
         self.assertIn("the threads view needs boxstep on the host's PATH", rows[-1])
@@ -1170,7 +1162,7 @@ class HostTest(unittest.TestCase):
         w.until("ready$")
         w.type(b"echo stay-$((7 + 7))\n")
         w.until("stay-14")
-        w.type(LEADER + b"t")
+        w.type(ALT + b"i")
         rows = w.until("ended with an error")
         self.assertIn("stay-14", "\n".join(rows[:-1]))
         self.assertEqual(self.ctl("list")["view"], 1)
@@ -1183,7 +1175,7 @@ class HostTest(unittest.TestCase):
         w.until("ready$")
         w.type(b"echo under-$((4 + 5))\n")
         w.until("under-9")
-        w.type(LEADER + b"t")
+        w.type(ALT + b"i")
         rows = w.until("Ship the first thing?")
         w.until(edge(" threads", "3"))
         view = self.threads_view()
@@ -1194,9 +1186,9 @@ class HostTest(unittest.TestCase):
         w.type(b"q")
         w.until("under-9")
         w.until(edge(" work [sh]", "3"))
-        w.type(LEADER + b"t")
+        w.type(ALT + b"i")
         w.until("Ship the first thing?")
-        w.type(LEADER + b"t")
+        w.type(ALT + b"i")
         w.until("under-9")
 
     def test_a_threads_view_killed_from_outside_leaves_no_view_and_the_terminal_in_view_again(self):
@@ -1205,7 +1197,7 @@ class HostTest(unittest.TestCase):
         w.until("ready$")
         w.type(b"echo stay-$((8 + 9))\n")
         w.until("stay-17")
-        w.type(LEADER + b"t")
+        w.type(ALT + b"i")
         w.until("Ship the first thing?")
         pid = [t for ws in self.ctl("list")["workspaces"] for t in ws["terminals"] if t["id"] == self.threads_view()][0]["pid"]
         os.killpg(pid, signal.SIGKILL)
@@ -1213,14 +1205,14 @@ class HostTest(unittest.TestCase):
         self.assertIn("stay-17", "\n".join(rows))
         self.assertIsNone(self.threads_view())
         self.assertEqual(self.ids(), [1])
-        w.type(LEADER + b"t")  # and the key still works afterwards
+        w.type(ALT + b"i")  # and the key still works afterwards
         w.until("Ship the first thing?")
 
     def test_the_count_is_still_there_after_detaching_and_attaching_again(self):
         self.store()
         w = self.window()
         w.until(edge(" work [sh]", "3"))
-        self.detach(w)
+        self.shut(w)
         self.propose("s1", {"question": "Asked while nobody looked?"})
         again = self.window()
         again.until(edge(" work [sh]", "4"), wait=5)
@@ -1322,7 +1314,7 @@ class HostTest(unittest.TestCase):
         w.until(edge(" work [sh]", "3"))
         w.type(ALT + b"n")
         w.until(edge(" work [sh]", "dev #1 asked  Ship the first thing?  1/3"))
-        w.type(LEADER + b"c")  # a key of boxstep's own folds it too, and opens its shell
+        w.type(ALT + b"c")  # a key of boxstep's own folds it too, and opens its shell
         w.until(edge(" work  sh [sh]", "3"))
 
     def test_alt_right_goes_to_the_thing_on_show(self):
@@ -1426,11 +1418,11 @@ class HostTest(unittest.TestCase):
         self.ctl("status", "1", "s1", "working")
         w.type(ALT + b"e")
         w.until(edge(" work  ○ dev [sh]", ""))
-        self.detach(w)
+        self.shut(w)
         self.ctl("status", "1", "s1", "idle")  # with no window open he is not looking
         again = self.window()
         again.until(edge(" work  ● dev [sh]", "1"))
-        self.detach(again)
+        self.shut(again)
         self.ctl("view", "1")  # nor does a call that changes the view while nobody looks
         last = self.window()
         last.until(edge(" work [dev] sh", ""))  # attached with it in view: now he has
@@ -1477,41 +1469,275 @@ class HostTest(unittest.TestCase):
         # AC25: no room for the title, and the left gives way for the thing and its place only
         w.until(edge(" work [● d] s", "dev #1 asked  1/4"))
 
+    # ---- the keys: one map, alt held or after the prefix (BOX-18)
+
+    def gone(self, ids, wait=5):
+        """Waits until the host's terminals are these: one hung up on takes a moment to end."""
+        end = time.time() + wait
+        while [t["id"] for ws in self.ctl("list")["workspaces"] for t in ws["terminals"]] != ids and time.time() < end:
+            time.sleep(0.05)
+        self.assertEqual([t["id"] for ws in self.ctl("list")["workspaces"] for t in ws["terminals"]], ids)
+
+    def test_alt_b_goes_back_to_the_terminal_before_and_again_returns(self):
+        w = self.window()
+        w.until("ready$")
+        w.type(ALT + b"b")  # BOX-17 AC18: with nowhere to go back to, the key does nothing
+        w.type(b"echo one-$BOXSTEP_TERMINAL-$((1 + 1))\n")
+        w.until("one-1-2")
+        w.type(ALT + b"c")
+        w.until(edge(" work  sh [sh]", ""))
+        w.type(ALT + b"b")  # BOX-18 AC12
+        w.until(edge(" work [sh] sh", ""))
+        w.type(ALT + b"b")  # BOX-17 AC13: pressed again it returns
+        w.until(edge(" work  sh [sh]", ""))
+        self.ctl("open", "work")  # however he reached it: here a call brought a third into view
+        w.until(edge(" work  sh  sh [sh]", ""))
+        w.type(PREFIX + b"b")
+        w.until(edge(" work  sh [sh] sh", ""))
+        w.type(ALT + b"b")
+        w.until(edge(" work  sh  sh [sh]", ""))
+        self.assertEqual(self.ctl("close", "2"), {})  # BOX-17 AC17: a closed terminal is never where back lands
+        w.until(edge(" work  sh [sh]", ""))
+        w.type(ALT + b"b")
+        w.type(b"echo still-$BOXSTEP_TERMINAL-$((2 + 2))\n")
+        w.until("still-3-4")
+
+    def test_back_from_a_list_is_the_terminal_he_left_and_a_list_is_never_where_back_lands(self):
+        self.store()
+        w = self.window()
+        w.until("ready$")
+        w.type(ALT + b"c")
+        w.until(edge(" work  sh [sh]", "3"))
+        w.type(ALT + b"i")
+        w.until("Ship the first thing?")
+        w.type(ALT + b"b")  # BOX-17 AC15
+        w.until(edge(" work  sh [sh]", "3"))
+        self.assertIsNone(self.threads_view())
+        w.type(ALT + b"b")  # BOX-17 AC14: reading the list did not change where back goes
+        w.until(edge(" work [sh] sh", "3"))
+        w.type(ALT + b"b")
+        w.until(edge(" work  sh [sh]", "3"))
+        self.gone([1, 2])
+
+    def test_alt_1_shows_the_agents_list_and_it_is_the_way_to_another_workspace(self):
+        self.store()
+        w = self.window()
+        w.until("ready$")
+        other = os.path.join(self.tmp, "other")
+        os.mkdir(other)
+        self.ctl("workspace", "other", other, "hidden")
+        self.ctl("agent", "2", "o1")
+        w.until(edge(" work [sh]", "3"))
+        w.type(ALT + b"1")  # BOX-18 AC10
+        w.until("AGENT  ROLE")
+        w.until(edge(" agents", "3"))
+        found = self.ctl("list")
+        self.assertEqual((found["agents"], found["threads"]), (found["view"], None))
+        w.type(ALT + b"1")  # pressed again there, it leaves to the terminal
+        w.until(edge(" work [sh]", "3"))
+        self.assertIsNone(self.ctl("list")["agents"])
+        w.type(PREFIX + b"1")
+        w.until("AGENT  ROLE")
+        w.type(ALT + b"i")  # the other list takes its place: there is one at most
+        w.until("Ship the first thing?")
+        found = self.ctl("list")
+        self.assertEqual((found["threads"], found["agents"]), (found["view"], None))
+        w.type(ALT + b"1")
+        w.until("AGENT  ROLE")
+        w.type(b"j\r")  # the list's own keys: down to ops, and go to it
+        w.until(edge(" other [\u25cf ops]", "3"))
+        self.assertIsNone(self.ctl("list")["agents"])
+        w.type(ALT + b"b")  # and back is the terminal he left for the list
+        w.until(edge(" work [sh]", "3"))
+        self.gone([1, 2])
+
+    def test_after_the_prefix_a_line_names_the_keys_that_move_him_until_the_next_key(self):
+        w = self.window(rows=12, cols=60)
+        w.until("ready$")
+        w.until(edge(" work [sh]", ""))
+        w.type(PREFIX)  # BOX-18 AC2. BOX-17 AC20: a first run, with nothing ready and nowhere back
+        rows = w.until("? keys")
+        self.assertEqual(rows[-1], " ? keys   i threads   1 agents")
+        w.type(b"z")  # not a key of boxstep's: the prefix is spent and the key is dropped
+        w.until(edge(" work [sh]", ""))
+        self.store()
+        w.type(ALT + b"c")
+        w.until(edge(" work  sh [sh]", "3"), wait=5)
+        w.type(PREFIX)
+        rows = w.until("? keys")
+        self.assertEqual(rows[-1], " ? keys   i threads   1 agents   n next   b back")  # whole at 60 columns
+        w.type(b"b")  # the key after it acts as if alt were held
+        w.until(edge(" work [sh] sh", "3"))
+        w.type(b"echo typed-$((5 + 5))\n")
+        rows = w.until("typed-10")
+        self.assertIn("ready$ echo typed-", "\n".join(rows))  # no z before it
+
+    KEYS_PAGE = [
+        " keys",
+        "\u2500" * 60,
+        " hold alt (option), or press alt+/ first",
+        " i threads      k pin",
+        " 1 agents       c shell",
+        " n next         a agent",
+        " b back         x close",
+        " q e terminals  r rename",
+        " v up           \u2192 go to",
+        " ? keys         \u2191 look back",
+        " \u2190 back",
+    ]
+
+    def test_the_keys_page_is_as_drawn_and_any_key_leaves_it(self):
+        w = self.window(rows=12, cols=60)
+        w.until("ready$")
+        w.type(b"echo under-$((6 + 6))\n")
+        w.until("under-12")
+        before = w.until(edge(" work [sh]", ""))
+        w.type(PREFIX + b"?")  # BOX-18 AC21
+        rows = w.until("hold alt (option)")
+        self.assertEqual(rows[:-1], self.KEYS_PAGE)  # AC26, AC27: as drawn, whole at 60 by 12
+        self.assertEqual(rows[-1], before[-1])  # the status row is under it
+        w.type(b"x")  # BOX-16 AC22: any key leaves it, and is not the program's
+        self.assertEqual(self.until_gone(w, "hold alt (option)"), before)  # BOX-16 AC19: the same screen, as it was
+        w.type(ALT + b"?")  # with alt held it is alt+shift+/
+        w.until("hold alt (option)")
+        w.type(ALT + b"?")
+        self.until_gone(w, "hold alt (option)")
+        w.type(PREFIX + b"?")
+        w.until("hold alt (option)")
+        w.type(LEFT)
+        self.assertEqual(self.until_gone(w, "hold alt (option)"), before)
+        w.type(ALT + b"?")
+        w.until("hold alt (option)")
+        w.type(ALT + b"c")  # a key of boxstep's leaves it and does what it does
+        w.until(edge(" work  sh [sh]", ""))
+        w.type(b"echo typed-$((7 + 7))\n")
+        w.until("typed-14")
+
+    def test_the_keys_not_built_yet_are_taken_and_alt_left_is_the_programs(self):
+        w = self.window()
+        w.until("ready$")
+        w.type(b"cat -v\n")
+        time.sleep(0.3)
+        w.type(b"a")
+        for key in (b"a", b"x", b"r", b"v"):  # a new agent, close, rename, up: in the map, nothing to do yet
+            w.type(ALT + key)
+            w.type(PREFIX + key)
+        w.type(b"b")
+        w.type(ALT_LEFT)  # BOX-18 AC7: alt+left is not a key of boxstep's
+        w.type(b"c\n")
+        rows = w.until("ab^[[1;3Dc")
+        self.assertEqual(self.ids(), [1])
+        self.assertTrue(rows[-1].startswith(" work [sh]") and "sh] sh" not in rows[-1], rows[-1])
+
+    def test_what_is_pasted_is_the_programs_even_an_escape_and_a_letter_of_the_map(self):
+        w = self.window()
+        w.until("ready$")
+        w.type(b"cat -v\n")
+        time.sleep(0.3)
+        w.type(b"\x1b[200~a" + ALT + b"c" + b"b" + PREFIX + b"c\x1b[201~" + b"\n")  # as an emulator sends a paste
+        w.until("^[[200~a^[cb^[/c^[[201~")
+        w.type(b"\x1b[200~d" + ALT + b"c")  # one that arrives in pieces, its end mark split too
+        time.sleep(0.2)
+        w.type(ALT + b"i" + b"e\x1b[20")
+        time.sleep(0.2)
+        w.type(b"1~\n")
+        rows = w.until("^[[200~d^[c^[ie^[[201~")
+        self.assertEqual(self.ids(), [1])  # no shell was opened, and no list
+        self.assertTrue(rows[-1].startswith(" work [sh]") and "sh] sh" not in rows[-1], rows[-1])
+        w.type(ALT + b"c")  # and after the paste the keys are boxstep's again
+        w.until(" work  sh [sh]")
+
+    def test_the_agents_list_and_where_back_goes_survive_an_upgrade(self):
+        self.store()
+        w = self.window()
+        w.until("ready$")
+        w.type(ALT + b"c")
+        w.until(edge(" work  sh [sh]", "3"))
+        w.type(ALT + b"1")
+        w.until("AGENT  ROLE")
+        view = self.ctl("list")["agents"]
+        self.assertEqual(self.ctl("upgrade")["upgraded"], True)
+        found = self.ctl("list")
+        self.assertEqual((found["agents"], found["threads"], found["view"]), (view, None, view))
+        w.type(ALT + b"1")  # still the agents list: its key leaves it
+        w.until(edge(" work  sh [sh]", "3"))
+        w.type(ALT + b"b")  # and back still goes to the terminal before
+        w.until(edge(" work [sh] sh", "3"))
+
     # ---- looking back
 
     def test_lines_that_scrolled_away_can_be_looked_back_at(self):
-        w = self.window(rows=10, cols=100)
+        w = self.window(rows=10, cols=100)  # nine rows for the terminal: a page is four lines
         w.until("ready$")
         w.type(b"i=0; while [ $i -lt 60 ]; do i=$((i + 1)); echo row-$i-; done\n")
         rows = w.until("row-60-")
-        self.assertNotIn("row-30-", "\n".join(rows))
+        self.assertEqual(rows[0], "row-53-")
+        live = rows[:-1]
 
-        w.type(LEADER + b"[" + b"k" * 25)
-        rows = w.until("looking back 25 lines")
-        self.assertIn("row-30-", "\n".join(rows))
-        w.type(b"g")
+        w.type(ALT_UP)  # BOX-18 AC20: starts looking back, a page up
+        rows = w.until(LOOKING_BACK)
+        self.assertEqual(rows[-1], LOOKING_BACK)  # BOX-17 AC51: the line takes the row's place
+        self.assertEqual(rows[0], "row-49-")
+        w.type(PREFIX + UP)  # pressed again, another page; after the prefix it is the arrow alone
+        w.until("row-45-")
+        w.type(UP)  # BOX-18 AC22: up and down a line
+        self.assertEqual(w.until("row-44-")[0], "row-44-")
+        w.type(DOWN)
+        self.assertEqual(self.until_gone(w, "row-44-")[0], "row-45-")
+        w.type(PAGE_UP)
+        self.assertEqual(w.until("row-41-")[0], "row-41-")
+        w.type(PAGE_DOWN)
+        self.assertEqual(self.until_gone(w, "row-41-")[0], "row-45-")
+        # BOX-18 AC24: the letters that once moved the view, and enter, do nothing, and none
+        # of them reaches the shell
+        w.type(b"kjudgGq\recho not-typed")
+        w.type(RIGHT)
+        time.sleep(0.4)
+        rows = w.until(LOOKING_BACK)
+        self.assertEqual(rows[0], "row-45-")
+        w.type(PAGE_UP * 40)  # BOX-17 AC55: the oldest line stops it
         rows = w.until("row-1-")
-        self.assertTrue(rows[0].startswith("ready$ i=0;"), rows[0])  # the oldest line kept
-        w.type(b"echo not-typed\n".replace(b"\n", b""))  # keys here move the view; none reach the shell
-        w.type(b"G")
-        w.until("looking back 0 lines")
-        w.type(b"q")
+        self.assertTrue(rows[0].startswith("ready$ i=0;"), rows[0])
+        self.assertEqual(rows[-1], LOOKING_BACK)
+        w.type(LEFT)  # left leaves, and the terminal shows its newest lines
         rows = w.until(edge(" work [sh]", ""))
-        self.assertIn("row-60-", "\n".join(rows))
+        self.assertEqual(rows[:-1], live)
         self.assertNotIn("not-typed", "\n".join(rows))
         w.type(b"echo typed-$((2 + 2))\n")
         w.until("typed-4")
 
-    def test_looking_back_survives_a_detach_of_its_lines(self):
+    def test_escape_leaves_looking_back_and_so_does_reaching_the_newest_line(self):
+        w = self.window(rows=10, cols=100)
+        w.until("ready$")
+        w.type(ALT_UP)  # nothing has scrolled away: there is nothing to look back at
+        w.type(b"i=0; while [ $i -lt 30 ]; do i=$((i + 1)); echo row-$i-; done\n")
+        rows = w.until("row-30-")  # so the keys were the shell's
+        self.assertTrue(rows[-1].startswith(" work [sh]") and "sh] sh" not in rows[-1], rows[-1])
+        w.type(ALT_UP)
+        w.until(LOOKING_BACK)
+        w.type(b"\x1b")  # BOX-18 AC22: escape does what left does
+        w.until(edge(" work [sh]", ""))
+        w.type(ALT_UP + UP)
+        w.until(LOOKING_BACK)
+        w.type(DOWN + DOWN + DOWN + DOWN + DOWN)  # BOX-17 AC54: the newest line leaves by itself
+        w.until(edge(" work [sh]", ""))
+        w.type(b"echo typed-$((3 + 3))\n")
+        w.until("typed-6")
+        w.type(ALT_UP)
+        w.until(LOOKING_BACK)
+        w.type(ALT + b"c")  # BOX-17 AC56: going to another terminal ends it
+        w.until(edge(" work  sh [sh]", ""))
+
+    def test_looking_back_finds_the_lines_of_a_window_that_closed(self):
         first = self.window(rows=10, cols=100)
         first.until("ready$")
         first.type(b"i=0; while [ $i -lt 40 ]; do i=$((i + 1)); echo row-$i-; done\n")
         first.until("row-40-")
-        self.detach(first)
+        self.shut(first)
 
         second = self.window(rows=10, cols=100)
         second.until("row-40-")
-        second.type(LEADER + b"[g")
+        second.type(ALT_UP + PAGE_UP * 20)
         second.until("row-1-")
 
 
