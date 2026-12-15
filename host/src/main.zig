@@ -26,6 +26,7 @@ pub const handover = @import("handover.zig");
 pub const keys = @import("keys.zig");
 pub const status_row = @import("row.zig");
 pub const keys_page = @import("page.zig");
+pub const drawn_list = @import("list.zig");
 
 pub const version = proto.version;
 
@@ -149,4 +150,5 @@ test {
     _ = keys;
     _ = status_row;
     _ = keys_page;
+    _ = drawn_list;
 }
