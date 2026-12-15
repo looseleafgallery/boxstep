@@ -1,6 +1,6 @@
 # boxstep handoff
 
-Updated 2026-12-15T01:24Z.
+Updated 2026-12-15T15:53Z.
 
 ## State
 
@@ -9,6 +9,10 @@ Updated 2026-12-15T01:24Z.
   the host's screens replace it. BOX-12, the status row, is built: where you are on the
   left, a count of what is ready for you on the right, pins (`boxstep pin`, alt+`k`), and
   the first alt keys. Detail: `host/HANDOFF.md`, `core/HANDOFF.md`.
+- **BOX-14, the lists, begun** (2026-12-15T15:53Z): the store's side only. `boxstep overview --json` gives
+  every thread and agent the operator is shown, as facts; `boxstep ready --json` is built from
+  it. The host still polls `ready` and still runs `boxstep ui` for its lists; the drawn list is
+  next. Detail: `core/HANDOFF.md`.
 - **BOX-18, the keys** (2026-12-15T01:24Z): one map, in `host/src/keys.zig`. Every key of boxstep's is
   pressed with alt held or after alt+`/`; ctrl-b is the program's again, and with it went the
   detach key, the workspace keys and the terminal numbers. Ten of the fourteen act (threads,

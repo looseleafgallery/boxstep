@@ -23,6 +23,7 @@ Usage:
   boxstep threads --json         every instance's threads
   boxstep waiting                how many threads wait on the operator, over every instance
   boxstep ready --json           what is ready for the operator, and what is pinned
+  boxstep overview --json        every thread and agent the operator is shown, as facts
   boxstep pin HANDLE [N]         pins an agent, or its thread N; from a terminal only
   boxstep unpin HANDLE [N]       ends that pin
   boxstep seen HANDLE N          the operator saw how pinned thread N came out: its pin ends
@@ -1100,38 +1101,86 @@ def cmd_waiting():
 
 
 READY_VERSION = 1
+OVERVIEW_VERSION = 1
 
 
-def cmd_ready():
-    """What is ready for the operator, as the store knows it, and what is pinned. A query: it
-    reads the store and never writes. What an agent's session is doing is not in the store, so
-    whoever shows this adds the agents that are paused or have finished."""
+def _midnight():
+    """When today began, local time, in seconds since 1970. From the local date, so it is right on
+    the days the clocks change."""
+    t = time.localtime()
+    return time.mktime((t.tm_year, t.tm_mon, t.tm_mday, 0, 0, 0, 0, 0, -1))
+
+
+def overview():
+    """Every thread and agent the operator is shown, as facts, and what is pinned. It says what a
+    thread is and since when; where a screen puts it is the screen's. What an agent's session is
+    doing is not in the store, so whoever shows this adds that.
+    A query: it reads the store and never writes. It stands in for an event, StoreChanged: until
+    the store says when it changed, whoever shows this asks again."""
     idx = index.read()
     pins = idx.get("pins") or {}
-    out = {"version": READY_VERSION, "pins": len(pins), "threads": [], "agents": []}
+    today = _midnight()
+    out = {"version": OVERVIEW_VERSION, "pins": len(pins), "threads": [], "agents": []}
     for handle in sorted(idx["instances"]):
+        instance = idx["instances"][handle]
         held = index.writer(idx, handle)
         pinned = threads._seconds(index.pin_at(idx, handle))
-        asked = 0
-        for thread in sorted(state_of(handle)["threads"].values(), key=lambda t: int(t["number"])):
+        events = threads.load(handle) if threads.HANDLE.fullmatch(handle or "") else []
+        unblocked = {ev.get("thread"): ev.get("at") for ev in events if ev.get("event") == "ThreadUnblocked"}
+        asked, oldest = 0, None
+        for thread in sorted(threads.replay(events)["threads"].values(), key=lambda t: int(t["number"])):
             own = threads._seconds(index.pin_at(idx, "%s#%s" % (handle, thread["number"])))
+            closed = None if threads.is_open(thread) else threads._seconds(thread["closed_at"])
+            if not threads.is_open(thread) and own is None and not (closed is not None and closed >= today):
+                continue  # closed before today, and not a pinned outcome still to be seen
+            current = threads.current(thread)
+            card = current["card"]
+            proposed = threads._seconds(thread["versions"][0].get("created_at")) or 0
+            version_at = threads._seconds(current.get("created_at")) or proposed
             waits = thread["state"] == "proposed" and not threads.is_blocked(thread)
-            asked += waits
-            if not waits and (threads.is_open(thread) or own is None):
-                continue
-            card = threads.current(thread)["card"]
+            if waits:
+                # Since it last began to ask: a thread that stopped waiting on another is new again.
+                state, since = "asked", max(version_at, threads._seconds(unblocked.get(thread["number"])) or 0)
+                asked += 1
+                oldest = since if oldest is None else min(oldest, since)
+            elif thread["state"] == "proposed":
+                state, since = "blocked", version_at
+            elif thread["state"] == "decided":
+                state, since = "ruled", threads._seconds((thread["ruling"] or {}).get("at")) or version_at
+            else:
+                state, since = thread["state"], closed or version_at
             head = card.get("action") if card.get("kind") == "go" and card.get("action") else card.get("question") or card.get("action")
             out["threads"].append({
-                "agent": handle, "number": thread["number"], "state": "asked" if waits else thread["state"],
-                "title": " ".join(str(head or "").split()),
+                "agent": handle, "number": thread["number"], "kind": "go" if card.get("kind") == "go" else "ask",
+                "title": " ".join(str(head or "").split()), "state": state, "since": since, "proposed": proposed,
                 # A thread that asks is pinned when it is, or when its agent is. An outcome is
                 # ready only for a thread pinned itself: an agent's pin is not for every thread
                 # it ever closed.
                 "pinned_at": own if own is not None else pinned if waits else None,
-                "since": threads._seconds(thread["versions"][0].get("created_at")) or 0, "session": held})
-        if held or pinned is not None:
-            out["agents"].append({"handle": handle, "session": held, "pinned_at": pinned, "asked": asked})
-    print(json.dumps(out))
+                "pin": "thread" if own is not None else "agent" if waits and pinned is not None else None,
+                "ready": waits or (closed is not None and own is not None), "session": held})
+        if held or pinned is not None or not index.hidden(idx, handle):
+            out["agents"].append({"handle": handle, "role": instance.get("role"), "session": held, "pinned_at": pinned,
+                                  "asked": asked, "asked_since": oldest, "workspace": instance.get("workspace")})
+    return out
+
+
+def cmd_overview():
+    print(json.dumps(overview()))
+    return 0
+
+
+def cmd_ready():
+    """What is ready for the operator, as the store knows it, and what is pinned: the part of
+    `overview` that is ready, in the shape this command has always had."""
+    doc = overview()
+    print(json.dumps({
+        "version": READY_VERSION, "pins": doc["pins"],
+        "threads": [{"agent": t["agent"], "number": t["number"], "state": t["state"], "title": t["title"],
+                     "pinned_at": t["pinned_at"], "since": t["proposed"], "session": t["session"]}
+                    for t in doc["threads"] if t["ready"]],
+        "agents": [{"handle": a["handle"], "session": a["session"], "pinned_at": a["pinned_at"], "asked": a["asked"]}
+                   for a in doc["agents"] if a["session"] or a["pinned_at"] is not None]}))
     return 0
 
 
@@ -1201,6 +1250,8 @@ def main(argv):
         return cmd_waiting()
     if argv == ["ready", "--json"]:
         return cmd_ready()
+    if argv == ["overview", "--json"]:
+        return cmd_overview()
     if (argv[:1] in (["pin"], ["unpin"]) and len(argv) in (2, 3)) or (argv[:1] == ["seen"] and len(argv) == 3):
         return cmd_pin(*argv)
     print(__doc__.strip(), file=sys.stderr)
