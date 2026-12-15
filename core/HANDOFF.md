@@ -1,10 +1,15 @@
 # Inbox handoff
 
-Updated 2026-12-15T15:53Z.
+Updated 2026-12-15T19:43Z.
 
 ## State
 
-- The overview (2026-12-15T15:53Z), for the lists the host is to draw (BOX-14). `boxstep overview --json`
+- One thread's card (2026-12-15T19:43Z), for the host's lists (BOX-14). `boxstep ui --kind threads --thread
+  <handle>#<n>` opens on that thread's card and ends when the card is left (`open_only` and
+  `run` in `ui.py`; `thread_rows` takes `also`, so a thread that closed more than a day ago is
+  still found). It is what the host runs when the operator goes into a thread, until the host
+  draws the card itself (BOX-15), which is when this flag goes.
+- The overview (2026-12-15T15:53Z), for the lists the host draws (BOX-14). `boxstep overview --json`
   (`overview`, `cmd_overview`) gives every thread and agent the operator is shown, as facts:
   what a thread is (`asked`, `blocked`, `ruled`, `done`, `dropped`), since when, whose pin holds
   it, and whether it is ready. It never says where a screen puts a thing: the threads list and

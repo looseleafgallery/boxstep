@@ -9,6 +9,8 @@ Usage:
                               the full-screen view of a kind: agents, or the threads that wait on the operator;
                               with --filter it opens on its filter line, ready to type; with --here it
                               opens on the view of the agent whose pane, or linked terminal, you are in
+  boxstep ui --kind threads --thread HANDLE#N
+                              one thread's card and nothing else: it ends when the card is left
   boxstep hook ADAPTER        a harness adapter's hook entry: its hook input on stdin
   boxstep item-hash HANDLE N [--version V]
                               the hash of thread N's headline in HANDLE's instance
@@ -782,9 +784,10 @@ def agent_here(mods):
     return index.links(index.read(), surface.NAME).get(at.get("id"))
 
 
-def cmd_ui(kind, paint_once, quick=False, here=False):
+def cmd_ui(kind, paint_once, quick=False, here=False, thread=None):
     """The full-screen view. It reads through agent_rows (agents and terminals) and thread_rows, and goes to a pane or
-    reads its screen through the surface adapter that showed it."""
+    reads its screen through the surface adapter that showed it. With `thread`, a (handle, number), it is that
+    thread's card and nothing else: it ends when the card is left."""
     import ui
     mods = adapters()
 
@@ -843,7 +846,7 @@ def cmd_ui(kind, paint_once, quick=False, here=False):
 
     def load(kind):
         if kind == "threads":
-            return thread_rows(mods)
+            return thread_rows(mods, also=thread)
         rows = agent_rows(mods)
         return dict(rows, threads=thread_rows(mods, agents=rows)["threads"]) if kind == "desk" else rows
 
@@ -855,23 +858,28 @@ def cmd_ui(kind, paint_once, quick=False, here=False):
 
     desk = agent_here(mods) if here else None
     try:
-        return ui.main(load, focus, read, copy_text,
+        code = ui.main(load, focus, read, copy_text,
                        lambda row, verb: tell(mods, row, verb),
                        lambda row, version, answer: rule_and_watch(mods, row, version, answer), kind, paint_once, new, close, hide,
                        lambda: harness_roles(mods), lambda role, folder: start_agent(mods, role, folder),
                        link=link, unlink=unlink, beside=beside, quick=quick, desk=desk,
-                       message="this pane belongs to no agent; pick one" if here and not desk else "")
+                       message="this pane belongs to no agent; pick one" if here and not desk else "", thread=thread)
     except ValueError as e:
         print("boxstep: %s" % e, file=sys.stderr)
         return 2
+    if code == ui.NOT_LISTED:
+        print("boxstep: there is no thread %s#%s" % thread, file=sys.stderr)
+        return 1
+    return code
 
 
 # What a thread waits on: another thread's number, or `<handle>#<m>` (`outward #4` is read too).
 REF = re.compile(r"\s*(?:(%s)(?:\s*#|\s+))?#?(\d+)\s*" % threads.HANDLE.pattern)
 
 
-def thread_rows(mods, now=None, agents=None):
-    """Every open thread of every instance, and those closed in the last 24 hours, one row each:
+def thread_rows(mods, now=None, agents=None, also=None):
+    """Every open thread of every instance, those closed in the last 24 hours, and the one named by
+    `also`, a (handle, number), however long ago it closed, one row each:
     first those that wait on the operator, ranked by how many open threads each one holds up and
     then oldest first; then those ruled with no outcome yet; then those that wait on something
     else; then the closed, newest first. Each row carries the pane of the session that holds its
@@ -884,7 +892,8 @@ def thread_rows(mods, now=None, agents=None):
     for handle in sorted(idx["instances"]):
         for thread in state_of(handle)["threads"].values():
             closed = None if threads.is_open(thread) else threads._seconds(thread["closed_at"])
-            if threads.is_open(thread) or (closed is not None and closed >= now - threads.CLOSED_SHOWN_S):
+            if threads.is_open(thread) or (closed is not None and closed >= now - threads.CLOSED_SHOWN_S) \
+                    or (handle, thread["number"]) == also:
                 found.append((handle, thread))
     blocks = {}
     for handle, thread in found:
@@ -1232,6 +1241,13 @@ def main(argv):
         return cmd_role(argv[1], argv[2])
     if argv[:1] == ["ui"]:
         rest = [a for a in argv[1:] if a not in ("--paint-once", "--filter", "--here")]
+        if "--thread" in rest[:-1]:
+            ref = re.fullmatch(r"(%s)#(%s)" % (threads.HANDLE.pattern, ingest.NUMBER.pattern), rest[rest.index("--thread") + 1])
+            del rest[rest.index("--thread"):rest.index("--thread") + 2]
+            if not ref or rest != ["--kind", "threads"] or "--filter" in argv or "--here" in argv:
+                print("boxstep: --thread takes <handle>#<number>, and goes with --kind threads alone", file=sys.stderr)
+                return 2
+            return cmd_ui("threads", "--paint-once" in argv, thread=ref.groups())
         if rest == [] or (len(rest) == 2 and rest[0] == "--kind"):
             if "--here" in argv and rest and rest[1] != "agents":
                 print("boxstep: --here opens an agent's view, so it goes with --kind agents", file=sys.stderr)

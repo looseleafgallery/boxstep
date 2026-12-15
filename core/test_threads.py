@@ -635,6 +635,14 @@ def deliver(env, pane, text):
         later = self.py("boxstep.thread_rows(mods, __import__('time').time() + 25 * 3600)")["threads"]
         self.assertEqual([r["number"] for r in later], ["3"])
 
+    def test_a_thread_asked_for_by_name_is_in_the_views_rows_however_long_ago_it_closed(self):
+        self.held_in_a_pane()
+        self.boxstep("drop", "1", stdin="not needed", session="s1")
+        later = "__import__('time').time() + 25 * 3600"
+        self.assertNotIn("1", [r["number"] for r in self.py("boxstep.thread_rows(mods, %s)" % later)["threads"]])
+        rows = self.py("boxstep.thread_rows(mods, %s, also=('dev', '1'))" % later)["threads"]
+        self.assertEqual([(r["number"], r["group"]) for r in rows if r["number"] == "1"], [("1", "closed")])
+
     # ── the rows the view lists ──
 
     def test_the_views_rows_rank_what_waits_by_what_it_holds_up_then_age_and_carry_the_holders_pane(self):

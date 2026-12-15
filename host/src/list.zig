@@ -84,6 +84,9 @@ pub const Model = struct {
 /// What the operator has done in a list: where the cursor is, what he typed to find.
 pub const State = struct {
     cursor: Id = .{},
+    /// He has done nothing in it yet: the cursor is on the first row, whatever rows arrive.
+    /// INVARIANT: BOX-14 AC24. A list's rows may come after it is opened, and it still opens on its first.
+    fresh: bool = true,
     /// Where the cursor's row was among the rows, for when the row itself has gone.
     at: usize = 0,
     /// The first line of rows on screen.
@@ -159,6 +162,11 @@ fn indexOf(model: Model, shown: []const Ref, id: Id) ?usize {
 /// INVARIANT: BOX-14 AC26. The cursor stays on the same thing when rows move.
 fn settle(model: Model, state: *State, shown: []const Ref) void {
     if (shown.len == 0) return;
+    if (state.fresh) {
+        state.at = 0;
+        state.cursor = rowOf(model, shown[0]).id;
+        return;
+    }
     if (state.came_from) |from| {
         const there = indexOf(model, shown, from);
         if (there == null or !rowOf(model, shown[there.?]).asks) {
@@ -198,6 +206,7 @@ pub fn move(alloc: std.mem.Allocator, model: Model, state: *State, by: isize) vo
     const shown = refs(alloc, model, state.typed());
     if (shown.len == 0) return;
     settle(model, state, shown);
+    state.fresh = false;
     const to = std.math.clamp(@as(isize, @intCast(state.at)) + by, 0, @as(isize, @intCast(shown.len - 1)));
     state.at = @intCast(to);
     state.cursor = rowOf(model, shown[state.at]).id;
@@ -205,9 +214,11 @@ pub fn move(alloc: std.mem.Allocator, model: Model, state: *State, by: isize) vo
     state.moved = true;
 }
 
-/// He went into the row under the cursor and is back: the cursor is on it.
-pub fn cameBack(alloc: std.mem.Allocator, model: Model, state: *State) void {
+/// He goes into the row under the cursor. When he is back the cursor is on it, unless it has
+/// stopped asking by then: see `State.came_from`.
+pub fn wentIn(alloc: std.mem.Allocator, model: Model, state: *State) void {
     const row = current(alloc, model, state) orelse return;
+    state.fresh = false;
     state.came_from = if (row.asks) row.id else null;
 }
 
@@ -227,6 +238,7 @@ pub fn typeIn(alloc: std.mem.Allocator, model: Model, state: *State, bytes: []co
         }
     }
     const shown = refs(alloc, model, state.typed());
+    state.fresh = false;
     state.moved = true;
     state.came_from = null;
     for (shown, 0..) |ref, i| {
@@ -240,6 +252,11 @@ pub fn typeIn(alloc: std.mem.Allocator, model: Model, state: *State, bytes: []co
         state.at = 0;
         state.cursor = .{};
     }
+}
+
+/// He acted on the row under the cursor, so the cursor is on that thing from here on.
+pub fn acted(state: *State) void {
+    state.fresh = false;
 }
 
 /// Left or escape. True when it cleared what was typed; false when there was nothing to clear,
@@ -592,7 +609,7 @@ test "what was typed stays while he is inside a row, and the cursor is on that r
     typeIn(alloc, agents_model, &state, "loose");
     move(alloc, agents_model, &state, 1);
     enter(&state);
-    cameBack(alloc, agents_model, &state);
+    wentIn(alloc, agents_model, &state);
     const lines = try drawn(&arena, 22, 80, agents_model, &state);
     try t.expectEqualStrings(" find: loose", lines[2]);
     try t.expectEqualStrings(" > qa         Run the upload suite          paused 2m    looseleaf", lines[6]);
@@ -700,7 +717,7 @@ test "back from a thread he ruled, the cursor is on the next that asks, and with
     } }} };
     var state: State = .{};
     move(alloc, asking, &state, 1);
-    cameBack(alloc, asking, &state); // he went into #2 and is back: on it, as long as it asks
+    wentIn(alloc, asking, &state); // he went into #2 and is back: on it, as long as it asks
     try t.expectEqualStrings("dev #2", current(alloc, asking, &state).?.who);
     // The store says it was ruled, some time later: the row that took its place.
     const ruled: Model = .{ .title = "threads", .sections = &.{
@@ -709,7 +726,7 @@ test "back from a thread he ruled, the cursor is on the next that asks, and with
     } };
     try t.expectEqualStrings("dev #3", current(alloc, ruled, &state).?.who);
     // And the same from the last one that asks: the list's first row.
-    cameBack(alloc, ruled, &state);
+    wentIn(alloc, ruled, &state);
     const last: Model = .{ .title = "threads", .sections = &.{
         .{ .name = "ready for you", .rows = &.{thread("dev #1", "ask", "One?", "asked 3m")} },
         .{ .name = "ruled, not done", .rows = &.{ thread("dev #2", "ask", "Two?", "ruled 1m"), thread("dev #3", "ask", "Three?", "ruled 0m") } },
@@ -718,10 +735,26 @@ test "back from a thread he ruled, the cursor is on the next that asks, and with
     // Once he has moved, a row he was in is a row like any other: the cursor follows it.
     var moved: State = .{};
     move(alloc, asking, &moved, 1);
-    cameBack(alloc, asking, &moved);
+    wentIn(alloc, asking, &moved);
     move(alloc, asking, &moved, 1);
     move(alloc, asking, &moved, -1);
     try t.expectEqualStrings("dev #2", current(alloc, ruled, &moved).?.who);
+}
+
+test "a list nobody has touched is on its first row, whatever rows arrive above it" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const alloc = arena.allocator();
+    // The agents list before the store has answered: only what the host knows by itself.
+    const early: Model = .{ .title = "agents", .sections = &.{.{ .name = "no agent", .rows = &.{.{ .id = Id.of(.workspace, "scratch", 0), .who = "scratch" }} }} };
+    var state: State = .{};
+    try t.expectEqualStrings("scratch", current(alloc, early, &state).?.who);
+    try t.expectEqualStrings("docs", current(alloc, agents_model, &state).?.who); // AC24
+    // Once he has acted on a row, the cursor is on that thing (AC26).
+    var held: State = .{};
+    _ = current(alloc, early, &held);
+    acted(&held);
+    try t.expectEqualStrings("scratch", current(alloc, agents_model, &held).?.who);
 }
 
 test "rows that arrive above the cursor do not move it on the screen" {
