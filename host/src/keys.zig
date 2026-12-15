@@ -153,8 +153,8 @@ test "a key with alt held is escape and the key, together" {
 
 test "the map: every letter of the fourteen, and no other" {
     const map = [_]struct { u8, Key }{
-        .{ 'i', .threads }, .{ '1', .agents }, .{ 'a', .agent }, .{ 'b', .back },   .{ 'q', .before },
-        .{ 'e', .after },   .{ 'n', .next },   .{ 'k', .pin },   .{ 'c', .shell },  .{ 'x', .close },
+        .{ 'i', .threads }, .{ '1', .agents }, .{ 'a', .agent }, .{ 'b', .back },  .{ 'q', .before },
+        .{ 'e', .after },   .{ 'n', .next },   .{ 'k', .pin },   .{ 'c', .shell }, .{ 'x', .close },
         .{ 'r', .rename },  .{ 'v', .up },     .{ '?', .page },  .{ 'f', .go },
     };
     var byte: u8 = 0x20;
