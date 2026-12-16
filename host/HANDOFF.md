@@ -1,6 +1,6 @@
 # Terminal host handoff
 
-Updated 2026-12-15T19:43Z.
+Updated 2026-12-15T20:07Z.
 
 ## State
 
@@ -123,7 +123,7 @@ Stages 1 to 5 and 7 of [`docs/terminal-host.md`](../docs/terminal-host.md).
   0.4.0. Not built: the colours of BOX-19 (the row is in the weights it had); a thread on
   show opens the threads view as built, since there is no card yet (BOX-15).
 
-- The lists of BOX-14 (2026-12-15T19:43Z). The host draws both lists itself; it no longer runs `boxstep ui`
+- The lists of BOX-14 (2026-12-15T20:07Z). The host draws both lists itself; it no longer runs `boxstep ui`
   for them. `src/list.zig` is the one list: a name, a rule, sections of rows, a cursor kept by
   what its row is, find, a long list's `more below`, a narrow one's cut title. It does not
   know what it lists: `threadsModel` and `agentsModel` in `loop.zig` fill it from what
@@ -260,8 +260,13 @@ presentation phase is where they get looked at properly.
 - A list keeps its cursor and what was typed to find only while the operator is in a card he
   opened from it. Opened again by its key, or after an upgrade, it starts on its first row.
 - With bracketed paste off in the emulator a paste into a list arrives as typing: the host
-  asks for it to be on while a list is drawn, and can do no more.
-- alt+`k` does nothing while an earlier change is still being made.
+  asks for it to be on while a list is drawn, and can do no more. A paste is otherwise never
+  keys, whatever is drawn and whether the prefix was pressed, but its start mark has to arrive
+  in one read: one split across two is read as keys (its end mark may be split).
+- An agent that has just stopped reads `ready` in the agents list at once, and is counted on
+  the row only when the store has answered once more, since it may turn out to have asked.
+- alt+`k`, and `k` in a list, do nothing while an earlier change is being made and until the
+  store has answered after it (`Host.unheard`): about a quarter of a second.
 - The sentences a card's failures put on the row are longer than 60 columns and end in `…`
   there; their words are BOX-17's to set.
 - The row follows the store by asking every two seconds, a Python process each time, as the

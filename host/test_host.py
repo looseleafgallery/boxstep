@@ -1185,6 +1185,27 @@ class HostTest(unittest.TestCase):
         self.assertEqual((self.listed(), self.card()), ("threads", None))
         self.assertEqual(self.ids(), [1])
 
+    def test_a_pinned_outcome_whose_card_cannot_start_is_not_seen(self):
+        self.hook("s1", "dev", "SessionStart", source="startup")
+        n = self.propose("s1", {"kind": "go", "action": "Delete the stale test fixtures"})
+        self.boxstep("pin", "dev", n)
+        self.hook("s1", "dev", "UserPromptSubmit", prompt="go %s" % n)
+        self.boxstep("outcome", n, stdin="deleted", session="s1")
+        mine = os.path.join(self.tmp, "mine")
+        os.mkdir(mine)
+        os.symlink(CORE, os.path.join(mine, "boxstep"))
+        self.env["PATH"] = mine + ":/usr/bin:/bin"
+        w = self.window()
+        w.until(edge(" work [sh]", "◆1"))
+        w.type(ALT + b"i")
+        w.until(" > dev #1")
+        os.remove(os.path.join(mine, "boxstep"))  # gone since the host last asked it
+        w.type(RIGHT)
+        w.until("needs boxstep")
+        os.symlink(CORE, os.path.join(mine, "boxstep"))
+        time.sleep(2.5)  # long enough for a change to have been made, had one been asked for
+        self.assertEqual(self.ready()["pins"], 1)  # BOX-14 AC12: he has not opened it
+
     def test_a_card_that_fails_says_so_and_returns_to_the_list(self):
         self.store()
         broken = os.path.join(self.tmp, "broken")
@@ -1945,6 +1966,56 @@ class HostTest(unittest.TestCase):
         rows = w.until(edge(" work [sh]", "3"))
         self.assertEqual([r for r in rows[:-1] if r.strip()], ["ready$"])  # none of it reached the shell
 
+    def test_a_paste_is_never_keys_over_the_keys_page_or_after_the_prefix(self):
+        self.store()
+        w = self.window()
+        w.until(edge(" work [sh]", "3"))
+        w.type(ALT + b"i")
+        w.until(" > dev #1")
+        w.type(ALT + b"?")
+        w.until("hold alt (option)")
+        w.type(b"\x1b[200~k\rgo 3\r\x1b[201~")  # a paste is no key: the page stays, and nothing of it acts
+        time.sleep(0.5)
+        self.assertIn("hold alt (option)", "\n".join(w.screen()))
+        w.type(b" ")
+        self.until_gone(w, "hold alt (option)")
+        w.type(PREFIX + b"\x1b[200~k\rgo 3\r\x1b[201~")  # nor after the prefix, which it spends
+        time.sleep(0.5)
+        w.type(DOWN)
+        rows = w.until(" > dev #2")
+        self.assertEqual((self.listed(), self.card(), self.ready()["pins"]), ("threads", None, 0))
+        self.assertNotIn("find:", "\n".join(rows))
+        w.type(LEFT)
+        w.until(edge(" work [sh]", "3"))
+        w.type(b"cat -v\n")
+        time.sleep(0.3)
+        w.type(PREFIX + b"\x1b[200~i\x1b[201~\n")  # over a terminal it is the program's, prefix or not
+        w.until("^[[200~i^[[201~")
+        self.assertIsNone(self.listed())
+
+    def test_k_waits_for_the_store_to_say_how_the_last_change_came_out(self):
+        self.store()
+        slow = os.path.join(self.tmp, "slow")
+        os.mkdir(slow)
+        with open(os.path.join(slow, "boxstep"), "w") as f:
+            f.write('#!/bin/sh\nif [ "$1" = overview ]; then sleep 1; fi\nexec %s "$@"\n' % CORE)
+        os.chmod(os.path.join(slow, "boxstep"), 0o755)
+        self.env["PATH"] = slow + ":" + self.env["PATH"]
+        w = self.window()
+        w.until(edge(" work [sh]", "3"), wait=15)
+        w.type(ALT + b"i")
+        w.until(" > dev #1")
+        w.type(b"k")
+        time.sleep(0.6)  # the pin is made, and the list still shows the row as it was
+        self.assertEqual(self.ready()["pins"], 1)
+        w.type(b"k")  # a guess: nothing is asked of the store, and nothing is said (BOX-14 AC13)
+        rows = w.until("◆ pinned", wait=15)
+        self.assertNotIn("refused", "\n".join(w.screen()))
+        self.assertEqual(self.ready()["pins"], 1)
+        w.type(b"k")  # and once the list shows the pin, k ends it
+        self.until_gone(w, "◆ pinned", wait=15)
+        self.assertEqual(self.ready()["pins"], 0)
+
     def test_coming_back_from_a_thread_that_was_ruled_the_cursor_is_on_the_next_that_asks(self):
         self.store()
         w = self.window()
@@ -2024,6 +2095,31 @@ class HostTest(unittest.TestCase):
         self.assertEqual(self.body(rows)[2:], [" ready for you", " > dev     ready <1m   work   here"])
         w.type(LEFT)
         w.until(edge(" work [dev]", ""))  # now he has looked
+
+    def test_a_turn_that_ends_under_a_card_is_not_looked_at_when_a_list_is_opened_from_the_card(self):
+        self.hook("o1", "ops", "SessionStart", source="startup")
+        self.propose("o1", {"question": "Scale the ops thing?"})
+        self.hook("s1", "dev", "SessionStart", source="startup")
+        w = self.window()
+        w.until("ready$")
+        self.assertEqual(self.ctl("agent", "1", "s1"), {})
+        self.ctl("status", "1", "s1", "working")
+        w.until(edge(" work [○ dev]", "1"))
+        w.type(ALT + b"i")
+        w.until(" > ops #1")
+        w.type(RIGHT)
+        w.until(":threads  ops#1")
+        self.ctl("status", "1", "s1", "idle")  # its turn ends under the card
+        w.until(edge(" threads", "2"), wait=5)
+        w.type(ALT + b"1")  # BOX-12 AC22: the list is drawn over a terminal he has still not looked at
+        rows = w.until(" agents")
+        time.sleep(0.5)
+        rows = w.screen()
+        self.assertRegex(rows[-1], edge(" agents", "2"))
+        self.assertIn("ready <1m", "\n".join(rows))
+        self.assertEqual((self.listed(), self.card()), ("agents", None))
+        w.type(LEFT)
+        w.until(edge(" work [dev]", "1"))  # now he has
 
     def test_a_list_opened_before_the_store_has_answered_is_on_its_first_row_when_it_does(self):
         self.store()

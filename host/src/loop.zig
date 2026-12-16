@@ -139,6 +139,9 @@ const List = enum { threads, agents };
 
 /// What boxstep draws over the terminal in view, the topmost of it. Under any of them a bare
 /// key is boxstep's.
+/// Where what is pasted goes.
+const PasteTo = enum { program, find, nowhere };
+
 const Over = enum { nothing, looking_back, list, keys };
 
 /// One row of a list before it is in its section, with what orders it there.
@@ -427,7 +430,7 @@ const Host = struct {
     pasting: bool = false,
     paste_end: usize = 0,
     /// The paste began over a list: it is text for the find line, or nothing.
-    paste_list: bool = false,
+    paste_to: PasteTo = .program,
     /// alt+/ was typed: the next key is boxstep's.
     prefix: bool = false,
     /// What `boxstep overview --json` last said; null when it has not said. A stand-in for a
@@ -450,6 +453,8 @@ const Host = struct {
     changes_len: usize = 0,
     changing: ?Job = null,
     gen: u32 = 0,
+    /// A change was started and the store has not answered since: `k` waits, or it would be a guess.
+    unheard: bool = false,
     /// Runs that were ended and have not yet been waited for.
     orphans: [8]c.pid_t = undefined,
     orphans_len: usize = 0,
@@ -477,7 +482,7 @@ const Host = struct {
         self.prefix = false;
         self.keys_page = false;
         self.pasting = false;
-        self.paste_list = false;
+        self.paste_to = .program;
         self.scroll = null;
         self.fold();
     }
@@ -791,22 +796,31 @@ const Host = struct {
         var i: usize = 0;
         while (i < bytes.len) {
             if (self.pasting) {
-                const into_list = self.paste_list;
+                const kept = self.paste_to == .program;
                 i = self.pasted(bytes, i);
-                if (into_list) plain = i;
+                if (!kept) plain = i;
+                continue;
+            }
+            if (std.mem.startsWith(u8, bytes[i..], paste_start)) {
+                // INVARIANT: a paste is never keys, whatever is drawn and whether the prefix was pressed.
+                self.spend();
+                self.pasting = true;
+                self.paste_end = 0;
+                self.paste_to = switch (self.over()) {
+                    .nothing => .program,
+                    .list => .find,
+                    .looking_back, .keys => .nowhere,
+                };
+                if (self.paste_to != .program) {
+                    self.toTerminal(bytes[plain..i]);
+                    plain = i + paste_start.len;
+                }
+                i += paste_start.len;
                 continue;
             }
             const prefixed = self.prefix;
             const top = self.over();
             const drawn = top != .nothing;
-            if (!prefixed and (top == .nothing or top == .list) and std.mem.startsWith(u8, bytes[i..], paste_start)) {
-                self.pasting = true;
-                self.paste_end = 0;
-                self.paste_list = top == .list;
-                i += paste_start.len;
-                if (self.paste_list) plain = i;
-                continue;
-            }
             if (keys_zig.held(bytes[i..], prefixed)) |found| {
                 // INVARIANT: BOX-18 AC8. alt+right is the program's unless the row shows a thing.
                 const programs = found.key == .go and self.on_show == null and !prefixed;
@@ -844,14 +858,15 @@ const Host = struct {
     /// INVARIANT: what is pasted into a terminal is the program's, whatever bytes it holds: an
     /// escape and a letter of the map in it is no key. What is pasted into a list is text for
     /// its find line while he is typing there, and nothing otherwise: never a key of the list's.
+    /// What is pasted over the keys page or while looking back is nothing.
     /// Returns where in `bytes` the paste ends.
     fn pasted(self: *Host, bytes: []const u8, from: usize) usize {
         for (bytes[from..], from..) |byte, at| {
             self.paste_end = if (byte == paste_stop[self.paste_end]) self.paste_end + 1 else @intFromBool(byte == paste_stop[0]);
-            if (self.paste_list and self.paste_end == 0) self.pastedInList(byte);
+            if (self.paste_to == .find and self.paste_end == 0) self.pastedInList(byte);
             if (self.paste_end < paste_stop.len) continue;
             self.pasting = false;
-            self.paste_list = false;
+            self.paste_to = .program;
             self.paste_end = 0;
             return at + 1;
         }
@@ -1021,9 +1036,14 @@ const Host = struct {
 
     /// To a workspace: to its terminal that was last in view.
     fn viewWorkspace(self: *Host, ws: *Workspace) void {
+        self.view(self.lastOf(ws) orelse return);
+    }
+
+    fn lastOf(self: *const Host, ws: *const Workspace) ?usize {
         for (self.terms, 0..) |term, i| {
-            if (term.workspace == ws and !term.card and (ws.last == null or ws.last == term)) return self.view(i);
+            if (term.workspace == ws and !term.card and (ws.last == null or ws.last == term)) return i;
         }
+        return null;
     }
 
     // ---- the lists
@@ -1034,8 +1054,8 @@ const Host = struct {
         if (self.terms[self.active].card) {
             // From a card the list is drawn over the terminal he left for it, and the list he
             // came into the card from is as he left it.
-            if (self.card_from == kind) return self.leaveCard(kind);
-            self.leaveCard(null);
+            if (self.card_from != kind) self.list_state[@backingInt(kind)] = .{};
+            return self.leaveCard(kind);
         }
         // INVARIANT: BOX-14 AC24, AC30. A list opened afresh is on its first row, and not typing.
         self.list_state[@backingInt(kind)] = .{};
@@ -1064,27 +1084,33 @@ const Host = struct {
         }
         const ws = self.terms[self.active].workspace;
         self.closeCard();
-        self.viewWorkspace(ws);
+        if (self.lastOf(ws)) |i| return self.bring(i, to);
         if (to) |kind| self.showList(kind);
     }
 
     /// Opens a thread's card over the terminal he is on: `boxstep ui` on that one thread, in a
     /// terminal, until the host draws the card itself (BOX-15). `from` is the list to come back
-    /// out to.
-    fn openCard(self: *Host, agent: []const u8, number: []const u8, from: ?List) void {
-        if (!sys.onPath("boxstep")) return self.say("a thread's card needs boxstep on the host's PATH");
+    /// out to. False, with a sentence on the row, when it could not open.
+    fn openCard(self: *Host, agent: []const u8, number: []const u8, from: ?List) bool {
+        if (!sys.onPath("boxstep")) return self.cannot("a thread's card needs boxstep on the host's PATH");
         var ref: [64:0]u8 = @splat(0);
-        _ = std.fmt.bufPrint(ref[0..], "{s}#{s}", .{ agent, number }) catch return;
+        _ = std.fmt.bufPrint(ref[0..], "{s}#{s}", .{ agent, number }) catch return self.cannot("the host could not start the card");
         const here = self.terms[self.active];
-        const under = if (here.card) self.on orelse return else here;
+        const under = if (here.card) self.on orelse return self.cannot("the host could not start the card") else here;
         const argv = [_:null]?[*:0]const u8{ "boxstep", "ui", "--kind", "threads", "--thread", &ref };
-        const term = self.open(under.workspace, &argv, false) orelse return self.say("the host could not start the card");
+        const term = self.open(under.workspace, &argv, false) orelse return self.cannot("the host could not start the card");
         term.card = true;
         if (under.workspace.last == term) under.workspace.last = under;
         self.closeCard(); // one that was open gives way
         self.card = term;
         self.card_from = from;
         self.view(self.terms.len - 1);
+        return true;
+    }
+
+    fn cannot(self: *Host, why: []const u8) bool {
+        self.say(why);
+        return false;
     }
 
     /// Hangs up on the card. Its terminal goes once it has ended, by the usual way
@@ -1331,8 +1357,8 @@ const Host = struct {
                 const thread = self.threadOf(row.id.text()) orelse return;
                 list_zig.wentIn(arena, model, &self.list_state[@backingInt(kind)]);
                 // INVARIANT: BOX-14 AC12. Opening a pinned outcome is seeing it: its pin ends.
-                if (thread.ready and !std.mem.eql(u8, thread.state, "asked")) self.change(.seen, thread.agent, thread.number);
-                self.openCard(thread.agent, thread.number, kind);
+                const outcome = thread.ready and !std.mem.eql(u8, thread.state, "asked");
+                if (self.openCard(thread.agent, thread.number, kind) and outcome) self.change(.seen, thread.agent, thread.number);
             },
             .agent => {
                 if (row.id.also == 0) return;
@@ -1525,7 +1551,8 @@ const Host = struct {
                 defer arena.deinit();
                 list_zig.wentIn(arena.allocator(), self.listModel(arena.allocator(), kind), state);
             }
-            return self.openCard(ref[0..hash], ref[hash + 1 ..], from);
+            _ = self.openCard(ref[0..hash], ref[hash + 1 ..], from);
+            return;
         }
         for (self.terms, 0..) |term, i| {
             if (term.pty.id == id) return self.view(i);
@@ -1545,7 +1572,7 @@ const Host = struct {
     /// In a list, with alt or without, it is the row under the cursor that is pinned.
     fn pin(self: *Host) void {
         // The store has not yet said how the last change came out: a second key would be a guess.
-        if (self.changing != null or self.changes_len > 0) return;
+        if (self.changing != null or self.changes_len > 0 or self.unheard) return;
         if (self.listed) |kind| {
             var arena = std.heap.ArenaAllocator.init(alloc);
             defer arena.deinit();
@@ -1683,6 +1710,7 @@ const Host = struct {
         if (self.facts) |old| old.deinit();
         self.facts = parsed;
         self.facts_failed = false;
+        self.unheard = false;
         alloc.free(self.facts_text);
         self.facts_text = alloc.dupe(u8, text) catch &.{};
         for (self.terms) |term| term.settled = true;
@@ -1744,6 +1772,7 @@ const Host = struct {
             const argv = [_:null]?[*:0]const u8{ "boxstep", @tagName(next.verb), &next.agent, number };
             // INVARIANT: an answer asked for before this change must not undo what the row shows after it.
             self.gen += 1;
+            self.unheard = true;
             self.changing = self.start(&argv);
             if (self.changing) |*job| job.what = @tagName(next.verb);
             if (self.changing == null) self.say("the host could not run boxstep");

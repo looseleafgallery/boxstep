@@ -1,6 +1,6 @@
 # boxstep handoff
 
-Updated 2026-12-15T19:43Z.
+Updated 2026-12-15T20:07Z.
 
 ## State
 
@@ -9,7 +9,7 @@ Updated 2026-12-15T19:43Z.
   the host's screens replace it. BOX-12, the status row, is built: where you are on the
   left, a count of what is ready for you on the right, pins (`boxstep pin`, alt+`k`), and
   the first alt keys. Detail: `host/HANDOFF.md`, `core/HANDOFF.md`.
-- **BOX-14, the lists** (2026-12-15T19:43Z): the host draws the threads list and the agents list itself, as
+- **BOX-14, the lists** (2026-12-15T20:07Z): the host draws the threads list and the agents list itself, as
   one list component (`host/src/list.zig`), from `boxstep overview --json`, which gives every
   thread and agent the operator is shown as facts (`boxstep ready --json` is built from it).
   Sections, oldest first, what is pinned on top, a cursor that stays on a thing, `k` to pin,

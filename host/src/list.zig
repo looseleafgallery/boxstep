@@ -39,9 +39,11 @@ pub const Id = struct {
     }
 
     pub fn same(a: Id, b: Id) bool {
-        if (a.tag == .none or a.tag != b.tag) return false;
-        if (a.len > 0 and std.mem.eql(u8, a.key[0..a.len], b.key[0..b.len])) return true;
-        return a.also != 0 and a.also == b.also;
+        return a.named(b) or (a.tag != .none and a.tag == b.tag and a.also != 0 and a.also == b.also);
+    }
+
+    fn named(a: Id, b: Id) bool {
+        return a.tag != .none and a.tag == b.tag and a.len > 0 and std.mem.eql(u8, a.key[0..a.len], b.key[0..b.len]);
     }
 };
 
@@ -152,6 +154,10 @@ fn rowOf(model: Model, ref: Ref) Row {
 }
 
 fn indexOf(model: Model, shown: []const Ref, id: Id) ?usize {
+    // By name first: a terminal may hold another agent by now.
+    for (shown, 0..) |ref, i| {
+        if (rowOf(model, ref).id.named(id)) return i;
+    }
     for (shown, 0..) |ref, i| {
         if (rowOf(model, ref).id.same(id)) return i;
     }
@@ -739,6 +745,24 @@ test "back from a thread he ruled, the cursor is on the next that asks, and with
     move(alloc, asking, &moved, 1);
     move(alloc, asking, &moved, -1);
     try t.expectEqualStrings("dev #2", current(alloc, ruled, &moved).?.who);
+}
+
+test "the cursor stays on an agent by its name when its terminal is another agent's now" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const alloc = arena.allocator();
+    const before: Model = .{ .title = "agents", .sections = &.{.{ .name = "the rest", .rows = &.{
+        .{ .id = Id.of(.agent, "qa", 3), .who = "qa" },
+        .{ .id = Id.of(.agent, "dev", 7), .who = "dev" },
+    } }} };
+    const after: Model = .{ .title = "agents", .sections = &.{.{ .name = "the rest", .rows = &.{
+        .{ .id = Id.of(.agent, "qa", 7), .who = "qa" },
+        .{ .id = Id.of(.agent, "dev", 9), .who = "dev" },
+    } }} };
+    var state: State = .{};
+    move(alloc, before, &state, 1);
+    try t.expectEqualStrings("dev", current(alloc, before, &state).?.who);
+    try t.expectEqualStrings("dev", current(alloc, after, &state).?.who);
 }
 
 test "a list nobody has touched is on its first row, whatever rows arrive above it" {
