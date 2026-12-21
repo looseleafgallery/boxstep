@@ -27,6 +27,10 @@ pub const keys = @import("keys.zig");
 pub const status_row = @import("row.zig");
 pub const keys_page = @import("page.zig");
 pub const drawn_list = @import("list.zig");
+pub const wrap = @import("wrap.zig");
+pub const typed_line = @import("line.zig");
+pub const asking_box = @import("box.zig");
+pub const drawn_card = @import("card.zig");
 
 pub const version = proto.version;
 
@@ -151,4 +155,8 @@ test {
     _ = status_row;
     _ = keys_page;
     _ = drawn_list;
+    _ = wrap;
+    _ = typed_line;
+    _ = asking_box;
+    _ = drawn_card;
 }

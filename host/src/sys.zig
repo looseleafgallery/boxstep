@@ -187,17 +187,6 @@ comptime {
     if (builtin.cpu.arch.endian() != .little) @compileError("sys.wait lays out select's set for a little-endian machine");
 }
 
-/// Whether `name` is a program `execvp` would find on PATH.
-pub fn onPath(name: []const u8) bool {
-    const dirs = if (c.getenv("PATH")) |path| std.mem.span(path) else "/usr/bin:/bin";
-    var each = std.mem.splitScalar(u8, dirs, ':');
-    while (each.next()) |dir| {
-        const full = Path.from("{s}/{s}", .{ if (dir.len == 0) "." else dir, name }) catch continue;
-        if (c.access(full.z(), c.X_OK) == 0) return true;
-    }
-    return false;
-}
-
 /// Marks a descriptor so a program started later does not inherit it.
 pub fn closeOnExec(fd: c_int) void {
     _ = c.fcntl(fd, c.F.SETFD, @as(c_int, c.FD_CLOEXEC));

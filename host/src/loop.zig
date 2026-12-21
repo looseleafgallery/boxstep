@@ -34,6 +34,8 @@ const keys_zig = @import("keys.zig");
 const row_zig = @import("row.zig");
 const page_zig = @import("page.zig");
 const list_zig = @import("list.zig");
+const card_zig = @import("card.zig");
+const line_zig = @import("line.zig");
 
 pub const ServeError = error{ TooLong, NoHome, AlreadyRunning, SocketFailed, BadResume };
 
@@ -91,10 +93,10 @@ const Term = struct {
     /// True when `status` is the host's own guess, made from a key it carried, and not what
     /// a hook said. See `guess`.
     guessed: bool = false,
-    /// It shows one thread's card (`boxstep ui --thread`), or did and is ending: a stand-in
-    /// until the host draws the card itself (BOX-15). It is not on the status row, and is never
-    /// where a workspace opens or where back lands.
-    card: bool = false,
+    /// A host of a version before ran a list or a card in it, and it has been hung up on. Until
+    /// it has ended it is not on the status row, and is never where a workspace opens or where
+    /// back lands.
+    leaving: bool = false,
     /// False from when its agent finishes a turn out of the operator's sight until the
     /// terminal is next in view: the difference between `ready` and `idle`.
     looked: bool = true,
@@ -143,9 +145,9 @@ const List = enum { threads, agents, agent };
 /// What boxstep draws over the terminal in view, the topmost of it. Under any of them a bare
 /// key is boxstep's.
 /// Where what is pasted goes.
-const PasteTo = enum { program, find, nowhere };
+const PasteTo = enum { program, find, line, nowhere };
 
-const Over = enum { nothing, looking_back, list, keys };
+const Over = enum { nothing, looking_back, list, card, keys };
 
 /// One row of a list before it is in its section, with what orders it there.
 const Listed = struct {
@@ -228,6 +230,25 @@ const ThreadFact = struct {
     /// It asks, or it is a pinned outcome not yet seen: what the status row counts.
     ready: bool = false,
     session: ?[]const u8 = null,
+    /// How many events the store holds for it: any change to the thread moves it.
+    rev: u64 = 0,
+    version: u32 = 1,
+    /// The open threads that wait on it.
+    holds_up: []const Ref = &.{},
+
+    const Ref = struct { agent: []const u8, number: []const u8 };
+
+    /// Whether two answers from the store say the same of a thread, so that what is held beside
+    /// one of them (its card) still stands.
+    fn same(a: ThreadFact, b: ThreadFact) bool {
+        if (a.rev != b.rev or a.version != b.version or a.ready != b.ready or a.pinned_at != b.pinned_at) return false;
+        if (!std.mem.eql(u8, a.state, b.state) or !std.mem.eql(u8, a.session orelse "", b.session orelse "")) return false;
+        if (a.holds_up.len != b.holds_up.len) return false;
+        for (a.holds_up, b.holds_up) |x, y| {
+            if (!std.mem.eql(u8, x.agent, y.agent) or !std.mem.eql(u8, x.number, y.number)) return false;
+        }
+        return true;
+    }
 };
 const AgentFact = struct {
     handle: []const u8,
@@ -240,6 +261,78 @@ const AgentFact = struct {
 };
 /// The `version` of `boxstep overview --json` this host reads. Another is shown as not known.
 const facts_version = 1;
+
+/// What `boxstep card <handle> <n> --json` says: one thread, whole, as facts.
+const CardFact = struct {
+    version: u32 = 0,
+    thread: ThreadFact,
+    options: []const struct { key: ?[]const u8 = null, label: ?[]const u8 = null } = &.{},
+    text: []const struct { name: ?[]const u8 = null, text: []const u8 = "" } = &.{},
+    context: []const struct { at: ?f64 = null, text: ?[]const u8 = null } = &.{},
+    ruling: ?struct { said: ?[]const u8 = null, choice: ?[]const u8 = null } = null,
+    dropped: ?struct { reason: ?[]const u8 = null, said: ?[]const u8 = null } = null,
+    waits_on: ?struct { text: []const u8 = "", agent: ?[]const u8 = null, number: ?[]const u8 = null } = null,
+    outcome: ?[]const u8 = null,
+};
+const card_version = 1;
+
+/// What `boxstep line ... --json` says: the line to type, and the session to type it into.
+const LineFact = struct { version: u32 = 0, line: []const u8, session: []const u8 };
+const line_version = 1;
+
+/// The card that is drawn: one thread, what the store said of it, and what he has done on it.
+const Carded = struct {
+    id: list_zig.Id,
+    agent: [40:0]u8 = @splat(0),
+    number: [16:0]u8 = @splat(0),
+    /// Where leaving it goes: the list he came from, or the terminal under it.
+    from: ?List,
+    /// INVARIANT: I-C. What is on screen is this, and an answer names this version, never a newer
+    /// one the overview has.
+    facts: ?std.json.Parsed(CardFact) = null,
+    /// It is to be read, or read again.
+    due: bool = true,
+    /// The last time it was read, it could not be.
+    failed: bool = false,
+    /// Its outcome was on show, and the store has been told so.
+    saw: bool = false,
+    state: card_zig.State = .{},
+
+    fn ofAgent(self: *const Carded) []const u8 {
+        return std.mem.sliceTo(&self.agent, 0);
+    }
+    fn ofNumber(self: *const Carded) []const u8 {
+        return std.mem.sliceTo(&self.number, 0);
+    }
+};
+
+/// What he typed on a thread's card and has not sent. It is kept until it is, or the host ends.
+const Draft = struct { id: list_zig.Id, answer: line_zig.State, discuss: line_zig.State };
+
+/// The answer being made: `boxstep line` is running for it.
+const Making = struct { id: list_zig.Id, version: u32, verb: card_zig.Verb };
+
+/// An answer that was typed into its agent's terminal and that the store does not show yet.
+/// INVARIANT: it is a fact on the card and never a lock that lasts: an agent may never record it.
+const Sent = struct {
+    id: list_zig.Id,
+    version: u32,
+    session: []u8,
+    line: []u8,
+    /// Since when the agent has not been working, on `now`'s clock.
+    quiet_from: i64,
+    /// The agent has been quiet for `sent_wait` and the thread still asks: it is offered again.
+    overdue: bool = false,
+
+    fn free(self: Sent) void {
+        alloc.free(self.session);
+        alloc.free(self.line);
+    }
+};
+/// How long an agent may be quiet, in ms, with an answer it was sent not in the store.
+const sent_wait = 5000;
+/// The shape of the cursor on a line of the card's, as DECSCUSR numbers them. INVARIANT: BOX-15 AC40. It does not blink.
+const steady_underline = 4;
 
 /// One thing that is ready for the operator, as the status row shows it.
 const Thing = struct {
@@ -286,11 +379,16 @@ const Job = struct {
     const Kind = enum {
         overview,
         change,
+        /// One thread, whole, for the card that is drawn.
+        card,
+        /// The line that carries his answer.
+        line,
 
         /// A query that takes longer than this, in ms, is ended. INVARIANT: a change never is.
         fn limit(kind: Kind) ?i64 {
             return switch (kind) {
-                .overview => 10_000,
+                .overview, .card => 10_000,
+                .line => 5_000,
                 .change => null,
             };
         }
@@ -422,12 +520,14 @@ const Host = struct {
     /// hear how that went. Acted on at the end of the round (`serve`), not inside the call.
     becoming: ?sys.Path = null,
     becoming_for: c_int = -1,
-    /// The terminal showing a thread's card.
-    /// INVARIANT: open only while in view (`view` hangs up on it on the way out), so there is
-    /// never more than one.
-    card: ?*Term = null,
-    /// The list he went into that card from: where leaving it comes back out to.
-    card_from: ?List = null,
+    /// The thread's card drawn over the terminal in view.
+    /// INVARIANT: a card and a list are never drawn at once.
+    card: ?Carded = null,
+    drafts: []*Draft = &.{},
+    making: ?Making = null,
+    /// The answers sent and not yet seen in the store; the oldest gives way.
+    sent: [16]?Sent = @splat(null),
+    sent_next: usize = 0,
     /// The list drawn over the terminal in view.
     listed: ?List = null,
     /// What he has done in each list. It is kept while he is in a row he went into; a list he
@@ -435,13 +535,13 @@ const Host = struct {
     list_state: [3]list_zig.State = .{ .{}, .{}, .{} },
     /// The agent the view is of, as its row in the agents list names it.
     viewed: list_zig.Id = .{},
-    /// A terminal a host of the version before ran a list in: hung up on once this host is in
-    /// its place (`serve`).
+    /// A terminal a host of a version before ran a list or a card in: hung up on once this host
+    /// is in its place (`serve`).
     leftover: ?*Term = null,
-    /// The terminal the operator is on: the one in view, or the one a card opened over.
+    /// The terminal the operator is on: the one in view, whatever is drawn over it.
     on: ?*Term = null,
     /// The terminal he was on before that one: where back goes.
-    /// INVARIANT: BOX-17 AC14, AC17. Never a card, and never a terminal that has closed.
+    /// INVARIANT: BOX-17 AC14, AC17. Never a terminal that has closed.
     before: ?*Term = null,
     /// The keys page is drawn over the terminal in view.
     keys_page: bool = false,
@@ -558,7 +658,7 @@ const Host = struct {
             self.dismiss("another window attached");
             self.client = .{ .fd = caller.fd, .decoder = caller.decoder };
             self.ask_due = 0; // what is ready may have changed while nobody looked
-            if (self.terms.len > 0 and self.listed == null) self.terms[self.active].looked = true;
+            if (self.terms.len > 0 and !self.covered()) self.terms[self.active].looked = true;
             self.onMessage(msg); // while the caller, whose bytes the message points into, is still here
             self.forget(index);
             return self.onClient(rest);
@@ -625,12 +725,12 @@ const Host = struct {
         return self.addWorkspace(if (validName(base)) base else "home", here);
     }
 
-    /// The places in `terms` of a workspace's terminals, in order, but a card's.
+    /// The places in `terms` of a workspace's terminals, in order, but one that is leaving.
     /// `buf` bounds how many.
     fn termsOf(self: *const Host, ws: *const Workspace, buf: []usize) []usize {
         var n: usize = 0;
         for (self.terms, 0..) |term, i| {
-            if (term.workspace == ws and !term.card and n < buf.len) {
+            if (term.workspace == ws and !term.leaving and n < buf.len) {
                 buf[n] = i;
                 n += 1;
             }
@@ -693,17 +793,6 @@ const Host = struct {
         const ws = term.workspace;
         const was_active = index == self.active;
         const code = term.pty.reap();
-        // A card, left or ended: back to the terminal it opened over, and to the list he went
-        // into it from. One the host hung up on is no longer the card by now.
-        const was_card = self.card == term;
-        const under = if (was_card) self.on else null;
-        // The list that is drawn stays drawn, over whichever terminal comes into view.
-        const drawn: ?List = if (was_card) self.card_from else self.listed;
-        if (was_card) {
-            self.card = null;
-            self.card_from = null;
-            if (code != 0) self.say("the card ended with an error: boxstep ui --kind threads shows it");
-        }
         if (self.leftover == term) self.leftover = null;
         if (self.on == term) self.on = null;
         if (self.before == term) self.before = null;
@@ -714,39 +803,28 @@ const Host = struct {
         self.terms = self.terms[0 .. self.terms.len - 1];
         if (self.active > index) self.active -= 1;
 
-        var buf: [1]usize = undefined;
-        if (self.termsOf(ws, &buf).len == 0) {
-            // A card left in a workspace with nothing else in it goes too. The workspace goes
-            // with the last terminal of any kind.
-            var any = false;
-            for (self.terms) |other| {
-                if (other.workspace != ws) continue;
-                any = true;
-                if (other == self.card) self.closeCard();
-            }
-            if (!any) {
-                const at = std.mem.indexOfScalar(*Workspace, self.workspaces, ws).?;
-                std.mem.copyForwards(*Workspace, self.workspaces[at .. self.workspaces.len - 1], self.workspaces[at + 1 ..]);
-                self.workspaces = self.workspaces[0 .. self.workspaces.len - 1];
-                alloc.destroy(ws);
-            }
+        const any = for (self.terms) |other| {
+            if (other.workspace == ws) break true;
+        } else false;
+        if (!any) {
+            const at = std.mem.indexOfScalar(*Workspace, self.workspaces, ws).?;
+            std.mem.copyForwards(*Workspace, self.workspaces[at .. self.workspaces.len - 1], self.workspaces[at + 1 ..]);
+            self.workspaces = self.workspaces[0 .. self.workspaces.len - 1];
+            alloc.destroy(ws);
         }
         if (self.terms.len == 0) {
             self.dismiss("the last terminal closed");
             self.done = code orelse 1;
             return;
         }
-        if (was_card and drawn != null) self.ask_due = 0; // back in a list: what it shows is asked for now
-        if (was_active and under != null) {
-            self.bring(std.mem.indexOfScalar(*Term, self.terms, under.?).?, drawn);
-        } else if (was_active) {
+        if (was_active) {
             // The next terminal of its workspace, or else the one before it there; with none
             // left in that workspace, whatever is nearest in the list. Workspaces' terminals
             // are mixed in the list, so its neighbours there may belong elsewhere.
             var next = @min(index, self.terms.len - 1);
             var found = false;
             for (self.terms[index..], index..) |other, i| {
-                if (other.workspace == ws and !other.card) {
+                if (other.workspace == ws and !other.leaving) {
                     next = i;
                     found = true;
                     break;
@@ -755,12 +833,12 @@ const Host = struct {
             var i = index;
             while (!found and i > 0) {
                 i -= 1;
-                if (self.terms[i].workspace == ws and !self.terms[i].card) {
+                if (self.terms[i].workspace == ws and !self.terms[i].leaving) {
                     next = i;
                     found = true;
                 }
             }
-            self.bring(next, drawn);
+            self.bring(next); // what is drawn stays drawn, over whichever comes into view
         }
         self.dirty = true;
     }
@@ -828,6 +906,7 @@ const Host = struct {
                 self.paste_to = switch (self.over()) {
                     .nothing => .program,
                     .list => .find,
+                    .card => if (self.card.?.state.typing() != null) .line else .nowhere,
                     .looking_back, .keys => .nowhere,
                 };
                 if (self.paste_to != .program) {
@@ -877,12 +956,14 @@ const Host = struct {
     /// INVARIANT: what is pasted into a terminal is the program's, whatever bytes it holds: an
     /// escape and a letter of the map in it is no key. What is pasted into a list is text for
     /// its find line while he is typing there, and nothing otherwise: never a key of the list's.
-    /// What is pasted over the keys page or while looking back is nothing.
+    /// So it is on a card: text for the line that is open, and nothing with none open. What is
+    /// pasted over the keys page or while looking back is nothing.
     /// Returns where in `bytes` the paste ends.
     fn pasted(self: *Host, bytes: []const u8, from: usize) usize {
         for (bytes[from..], from..) |byte, at| {
             self.paste_end = if (byte == paste_stop[self.paste_end]) self.paste_end + 1 else @intFromBool(byte == paste_stop[0]);
             if (self.paste_to == .find and self.paste_end == 0) self.pastedInList(byte);
+            if (self.paste_to == .line and self.paste_end == 0) self.pastedOnCard(byte);
             if (self.paste_end < paste_stop.len) continue;
             self.pasting = false;
             self.paste_to = .program;
@@ -899,6 +980,14 @@ const Host = struct {
         var arena = std.heap.ArenaAllocator.init(alloc);
         defer arena.deinit();
         list_zig.typeIn(arena.allocator(), self.listModel(arena.allocator(), kind), state, &.{byte});
+        self.dirty = true;
+    }
+
+    fn pastedOnCard(self: *Host, byte: u8) void {
+        const card = &(self.card orelse return);
+        const line = card.state.typing() orelse return;
+        if (byte == 0x7f or byte == 0x08) return; // in what is pasted it rubs nothing out
+        line.typeIn(&.{byte});
         self.dirty = true;
     }
 
@@ -947,6 +1036,7 @@ const Host = struct {
             else => {},
         }
         self.fold();
+        self.sawCard();
         switch (key) {
             .prefix, .next, .go => unreachable,
             .threads => self.toggleList(.threads),
@@ -972,8 +1062,15 @@ const Host = struct {
     fn over(self: *const Host) Over {
         if (self.keys_page) return .keys;
         if (self.listed != null) return .list;
+        if (self.card != null) return .card;
         if (self.scroll != null) return .looking_back;
         return .nothing;
+    }
+
+    /// Whether a screen of boxstep's own is in the terminal's place.
+    /// INVARIANT: BOX-12 AC22. He has looked at a terminal only when nothing is drawn over it.
+    fn covered(self: *const Host) bool {
+        return self.listed != null or self.card != null;
     }
 
     /// A bare key while boxstep draws over the terminal. None reaches the program.
@@ -984,6 +1081,7 @@ const Host = struct {
             return;
         }
         if (self.listed != null) return self.listKey(key, bytes);
+        if (self.card != null) return self.cardKey(key, bytes);
         const page: isize = @intCast(self.pageRows());
         switch (key) {
             .up => self.scrollBy(-1),
@@ -1000,21 +1098,18 @@ const Host = struct {
 
     /// Brings a terminal into view, with nothing drawn over it.
     fn view(self: *Host, index: usize) void {
-        self.bring(index, null);
+        if (index >= self.terms.len) return;
+        self.listed = null;
+        self.closeCard();
+        self.bring(index);
     }
 
-    /// Makes a terminal the one in view, under the list `under` when one is drawn over it.
-    /// INVARIANT: BOX-12 AC22. He has looked at a terminal only when nothing is drawn over it.
-    fn bring(self: *Host, index: usize, under: ?List) void {
-        if (index >= self.terms.len) return;
+    /// Makes a terminal the one in view, under whatever is drawn.
+    fn bring(self: *Host, index: usize) void {
         const to = self.terms[index];
-        if (self.card) |shown| {
-            if (shown != to) self.closeCard();
-        }
-        self.listed = under;
         self.active = index;
-        if (self.client != null and under == null) to.looked = true;
-        if (!to.card) {
+        if (self.client != null and !self.covered()) to.looked = true;
+        if (!to.leaving) {
             to.workspace.last = to;
             if (self.on != to) {
                 if (self.on) |from| {
@@ -1028,11 +1123,10 @@ const Host = struct {
         self.dirty = true;
     }
 
-    /// Where back goes: from a list or a card, the terminal he left; else the terminal he was
+    /// Where back goes: from a list or a card, the terminal under it; else the terminal he was
     /// on before.
     fn backTo(self: *const Host) ?*Term {
-        if (self.listed != null) return self.terms[self.active];
-        return if (self.terms[self.active].card) self.on else self.before;
+        return if (self.covered()) self.terms[self.active] else self.before;
     }
 
     /// alt+b. Pressed again it returns: two terminals flip, however he reached them.
@@ -1041,15 +1135,10 @@ const Host = struct {
     }
 
     /// To the next terminal of the workspace in view, or the one before, going round at the ends.
-    /// From a card, counted from the terminal it opened over.
     fn step(self: *Host, by: isize) void {
         var buf: [256]usize = undefined;
         const mine = self.termsOf(self.terms[self.active].workspace, &buf);
-        const here = if (self.terms[self.active].card and self.on != null)
-            std.mem.indexOfScalar(*Term, self.terms, self.on.?) orelse return
-        else
-            self.active;
-        const at: isize = @intCast(std.mem.indexOfScalar(usize, mine, here) orelse return);
+        const at: isize = @intCast(std.mem.indexOfScalar(usize, mine, self.active) orelse return);
         const count: isize = @intCast(mine.len);
         self.view(mine[@intCast(@mod(at + by, count))]);
     }
@@ -1061,7 +1150,7 @@ const Host = struct {
 
     fn lastOf(self: *const Host, ws: *const Workspace) ?usize {
         for (self.terms, 0..) |term, i| {
-            if (term.workspace == ws and !term.card and (ws.last == null or ws.last == term)) return i;
+            if (term.workspace == ws and !term.leaving and (ws.last == null or ws.last == term)) return i;
         }
         return null;
     }
@@ -1071,12 +1160,10 @@ const Host = struct {
     /// alt+i, alt+1: that list, drawn over whatever is in view; or, from that list, back.
     fn toggleList(self: *Host, kind: List) void {
         if (self.listed == kind) return self.leaveList();
-        if (self.terms[self.active].card) {
-            // From a card the list is drawn over the terminal he left for it, and the list he
-            // came into the card from is as he left it.
-            if (self.card_from != kind) self.list_state[@backingInt(kind)] = .{};
-            return self.leaveCard(kind);
-        }
+        const from = if (self.card) |card| card.from else null;
+        self.closeCard();
+        // The list he went into the card from is as he left it.
+        if (from == kind) return self.showList(kind);
         // INVARIANT: BOX-14 AC24, AC30. A list opened afresh is on its first row, and not typing.
         self.list_state[@backingInt(kind)] = .{};
         self.showList(kind);
@@ -1095,53 +1182,376 @@ const Host = struct {
         self.view(self.active);
     }
 
-    /// From a card to the terminal it opened over, which hangs up on the card; and to the list
-    /// `to`, as he left it, when he goes back to one.
-    fn leaveCard(self: *Host, to: ?List) void {
-        if (to != null) self.ask_due = 0;
-        if (self.on) |under| {
-            if (std.mem.indexOfScalar(*Term, self.terms, under)) |i| return self.bring(i, to);
-        }
-        const ws = self.terms[self.active].workspace;
-        self.closeCard();
-        if (self.lastOf(ws)) |i| return self.bring(i, to);
-        if (to) |kind| self.showList(kind);
-    }
+    // ---- a thread's card
 
-    /// Opens a thread's card over the terminal he is on: `boxstep ui` on that one thread, in a
-    /// terminal, until the host draws the card itself (BOX-15). `from` is the list to come back
-    /// out to. False, with a sentence on the row, when it could not open.
-    fn openCard(self: *Host, agent: []const u8, number: []const u8, from: ?List) bool {
-        if (!sys.onPath("boxstep")) return self.cannot("a thread's card needs boxstep on the host's PATH");
-        var ref: [64:0]u8 = @splat(0);
-        _ = std.fmt.bufPrint(ref[0..], "{s}#{s}", .{ agent, number }) catch return self.cannot("the host could not start the card");
-        const here = self.terms[self.active];
-        const under = if (here.card) self.on orelse return self.cannot("the host could not start the card") else here;
-        const argv = [_:null]?[*:0]const u8{ "boxstep", "ui", "--kind", "threads", "--thread", &ref };
-        const term = self.open(under.workspace, &argv, false) orelse return self.cannot("the host could not start the card");
-        term.card = true;
-        if (under.workspace.last == term) under.workspace.last = under;
+    /// Draws a thread's card over the terminal in view. `from` is the list to come back out to.
+    /// What the card says is asked of the store: see `tick`.
+    fn openCard(self: *Host, agent: []const u8, number: []const u8, from: ?List) void {
+        var ref: [64]u8 = undefined;
+        var card: Carded = .{ .id = list_zig.Id.of(.thread, std.fmt.bufPrint(&ref, "{s}#{s}", .{ agent, number }) catch return, 0), .from = from };
+        if (agent.len > card.agent.len or number.len > card.number.len) return;
+        @memcpy(card.agent[0..agent.len], agent);
+        @memcpy(card.number[0..number.len], number);
         self.closeCard(); // one that was open gives way
-        self.card = term;
-        self.card_from = from;
-        self.view(self.terms.len - 1);
-        return true;
-    }
-
-    fn cannot(self: *Host, why: []const u8) bool {
-        self.say(why);
-        return false;
-    }
-
-    /// Hangs up on the card. Its terminal goes once it has ended, by the usual way
-    /// (`onTerminal`); until then it is no longer the card.
-    fn closeCard(self: *Host) void {
-        const term = self.card orelse return;
-        self.card = null;
-        self.card_from = null;
-        _ = c.kill(-term.pty.pid, .HUP);
-        _ = c.kill(-term.pty.pid, .CONT);
+        if (self.draftOf(card.id)) |draft| {
+            card.state.answer = draft.answer;
+            card.state.discuss = draft.discuss;
+        }
+        self.card = card;
+        self.listed = null;
+        self.scroll = null;
+        self.keys_page = false;
         self.dirty = true;
+    }
+
+    /// The card is no longer drawn. What was typed on it is kept.
+    fn closeCard(self: *Host) void {
+        const card = &(self.card orelse return);
+        self.keepDraft(card);
+        if (self.running(.card).*) |*job| self.abandon(job);
+        self.running(.card).* = null;
+        if (card.facts) |facts| facts.deinit();
+        self.card = null;
+        self.dirty = true;
+    }
+
+    /// Left or escape: to the list he came from, as he left it, or the terminal under the card.
+    fn leaveCard(self: *Host) void {
+        const from = (self.card orelse return).from;
+        self.closeCard();
+        if (from) |kind| self.showList(kind) else self.view(self.active);
+    }
+
+    fn draftOf(self: *const Host, id: list_zig.Id) ?*Draft {
+        for (self.drafts) |draft| {
+            if (draft.id.same(id)) return draft;
+        }
+        return null;
+    }
+
+    fn keepDraft(self: *Host, card: *const Carded) void {
+        const state = &card.state;
+        const draft = self.draftOf(card.id) orelse made: {
+            if (state.answer.len == 0 and state.discuss.len == 0) return;
+            const new = alloc.create(Draft) catch return;
+            self.drafts = alloc.realloc(self.drafts, self.drafts.len + 1) catch return alloc.destroy(new);
+            self.drafts[self.drafts.len - 1] = new;
+            break :made new;
+        };
+        draft.* = .{ .id = card.id, .answer = state.answer, .discuss = state.discuss };
+        self.dropEmptyDrafts();
+    }
+
+    fn dropEmptyDrafts(self: *Host) void {
+        var n: usize = 0;
+        for (self.drafts) |draft| {
+            if (draft.answer.len == 0 and draft.discuss.len == 0) {
+                alloc.destroy(draft);
+                continue;
+            }
+            self.drafts[n] = draft;
+            n += 1;
+        }
+        self.drafts = alloc.realloc(self.drafts, n) catch self.drafts[0..n];
+    }
+
+    /// What he typed has been sent, so it is kept no longer.
+    fn spent(self: *Host, id: list_zig.Id, verb: card_zig.Verb) void {
+        if (self.card) |*card| if (card.id.same(id)) switch (verb) {
+            .answer => card.state.answer = .{},
+            .discuss => card.state.discuss = .{},
+            else => {},
+        };
+        const draft = self.draftOf(id) orelse return;
+        switch (verb) {
+            .answer => draft.answer = .{},
+            .discuss => draft.discuss = .{},
+            else => {},
+        }
+        self.dropEmptyDrafts();
+    }
+
+    /// The outcome of a pinned thread is on the card, and he has pressed a key on it or has just
+    /// opened it: he has seen it.
+    /// INVARIANT: BOX-14 AC12, BOX-15 AC38. A card that could not be read has shown him nothing.
+    fn sawCard(self: *Host) void {
+        const card = &(self.card orelse return);
+        const thread = (card.facts orelse return).value.thread;
+        if (card.saw or !thread.ready or std.mem.eql(u8, thread.state, "asked")) return;
+        card.saw = true;
+        self.sawIt(thread.agent, thread.number, thread.state);
+    }
+
+    /// The answer to one version of a thread that was sent and is not in the store yet, while
+    /// the session it was sent to is still in a terminal here.
+    fn sentTo(self: *const Host, id: list_zig.Id, version: u32) ?*const Sent {
+        for (&self.sent) |*slot| {
+            const sent = &(slot.* orelse continue);
+            if (sent.version == version and sent.id.same(id) and self.termHolding(sent.session) != null) return sent;
+        }
+        return null;
+    }
+
+    /// Whether he has answered this version of a thread, as far as the host knows before the
+    /// store does. INVARIANT: BOX-15 AC35. The cursor of a list does not wait for the agent.
+    fn answered(self: *const Host, id: list_zig.Id, version: u32) bool {
+        if (self.making) |making| {
+            if (making.verb != .discuss and making.version == version and making.id.same(id)) return true;
+        }
+        return if (self.sentTo(id, version)) |sent| !sent.overdue else false;
+    }
+
+    /// Goes over what was sent, now that the store has answered a question asked at `asked`.
+    fn settleSent(self: *Host, asked: i64) void {
+        for (&self.sent) |*slot| {
+            const sent = &(slot.* orelse continue);
+            const thread = self.threadOf(sent.id.text());
+            const term = self.termHolding(sent.session);
+            if (thread == null or term == null or thread.?.version != sent.version or !std.mem.eql(u8, thread.?.state, "asked")) {
+                sent.free();
+                slot.* = null;
+                continue;
+            }
+            switch (term.?.status) {
+                .working, .blocked => sent.quiet_from = now(),
+                .idle, .unknown => if (asked - sent.quiet_from >= sent_wait) {
+                    sent.overdue = true;
+                },
+            }
+        }
+    }
+
+    /// A card as `card.zig` draws it, from what the store said of the thread and what the host
+    /// knows of its agent.
+    fn cardModel(self: *const Host, arena: std.mem.Allocator) card_zig.Model {
+        const card = &self.card.?;
+        const row = self.threadOf(card.id.text());
+        var model: card_zig.Model = .{ .who = std.fmt.allocPrint(arena, "{s} #{s}", .{ card.ofAgent(), card.ofNumber() }) catch card.id.text() };
+        const facts: ?CardFact = if (card.facts) |parsed| parsed.value else null;
+        if (facts == null and card.failed) model.parts = &.{.{ .text = "not known: host.log says why" }};
+        const thread: ThreadFact = if (facts) |known| known.thread else row orelse return model;
+        const state = std.meta.stringToEnum(enum { asked, blocked, ruled, done, dropped }, thread.state) orelse return model;
+        const said = ago(arena, switch (state) {
+            .asked, .blocked => "asked",
+            .ruled => "you ruled",
+            .done, .dropped => thread.state,
+        }, thread.since, wall());
+        model.kind = if (std.mem.eql(u8, thread.kind, "go")) .go else .ask;
+        model.right = if (thread.since > 0) std.fmt.allocPrint(arena, "{s} ago", .{said}) catch said else said;
+        const latest = row orelse thread; // a pin is no part of the thread's text: what is newest counts
+        model.pinned = latest.pinned_at != null;
+        // INVARIANT: BOX-16 AC6. A closed thread that is not pinned can't be.
+        model.can_pin = model.pinned or (state != .done and state != .dropped);
+        const known = facts orelse return model;
+        // INVARIANT: BOX-15 AC9, AC28, R1. Answered, discussed and dropped only while it asks and its
+        // agent is in a terminal here and not at a question of its own.
+        const holder = if (latest.session) |session| self.termHolding(session) else null;
+        model.asks = state == .asked and holder != null and holder.?.status != .blocked and self.making == null and !self.answered(card.id, thread.version);
+        model.parts = self.cardParts(arena, known) catch &.{.{ .text = "the host is out of memory" }};
+        return model;
+    }
+
+    /// The text of a card. INVARIANT: BOX-15 AC2, AC3. The title, an ask's options, what the
+    /// agent wrote, then the facts, a line each.
+    fn cardParts(self: *const Host, arena: std.mem.Allocator, card: CardFact) error{OutOfMemory}![]const card_zig.Part {
+        const thread = card.thread;
+        var parts: std.ArrayList(card_zig.Part) = .empty;
+        try parts.append(arena, .{ .text = thread.title });
+        var key_w: usize = 1;
+        for (card.options) |option| key_w = @max(key_w, row_zig.cols(option.key orelse ""));
+        for (card.options, 0..) |option, i| {
+            try parts.append(arena, .{ .label = option.key orelse "", .text = option.label orelse "", .indent = @min(key_w, 12) + 3, .gap = i == 0 });
+        }
+        for (card.text) |field| {
+            // Its main text stands alone; another field is named, or `b` alone would mean nothing.
+            const plain = field.name == null or std.mem.eql(u8, field.name.?, "context");
+            try parts.append(arena, .{ .gap = true, .text = if (plain) field.text else try std.fmt.allocPrint(arena, "{s}: {s}", .{ field.name.?, field.text }) });
+        }
+        for (card.context) |added| {
+            const when = ago(arena, "added", added.at orelse 0, wall());
+            try parts.append(arena, .{ .gap = true, .text = try std.fmt.allocPrint(arena, "{s}{s}\n{s}", .{ when, if (added.at != null) " ago" else "", added.text orelse "" }) });
+        }
+
+        const facts_from = parts.items.len;
+        const add = struct {
+            fn add(to: *std.ArrayList(card_zig.Part), in: std.mem.Allocator, named: []const u8, text: []const u8) !void {
+                try to.append(in, .{ .label = named, .text = text, .indent = 11 });
+            }
+        }.add;
+        if (thread.holds_up.len > 0) {
+            var names: std.ArrayList(u8) = .empty;
+            for (thread.holds_up, 0..) |held_up, i| try names.print(arena, "{s}{s} #{s}", .{ if (i > 0) ", " else "", held_up.agent, held_up.number });
+            try add(&parts, arena, "holds up", names.items);
+        }
+        if (card.waits_on) |on| {
+            const named = on.agent != null and on.number != null;
+            try add(&parts, arena, "held by", if (named) try std.fmt.allocPrint(arena, "{s} #{s}", .{ on.agent.?, on.number.? }) else on.text);
+        }
+        if (thread.version > 1) try add(&parts, arena, "version", try std.fmt.allocPrint(arena, "{d}", .{thread.version}));
+        if (card.ruling) |ruling| try add(&parts, arena, "recorded", ruling.said orelse ruling.choice orelse "");
+        const dropped_as: []const u8 = if (card.dropped) |dropped| dropped.said orelse "" else "";
+        if (dropped_as.len > 0) try add(&parts, arena, "recorded", dropped_as);
+        if (std.mem.eql(u8, thread.state, "asked")) {
+            var ref: [64]u8 = undefined;
+            const id = list_zig.Id.of(.thread, std.fmt.bufPrint(&ref, "{s}#{s}", .{ thread.agent, thread.number }) catch "", 0);
+            if (self.sentTo(id, thread.version)) |sent| try add(&parts, arena, "sent", sent.line);
+        }
+        if (card.outcome) |outcome| try add(&parts, arena, "outcome", outcome);
+        // The operator's own reason is on the line that is recorded.
+        if (card.dropped) |dropped| if (dropped.reason) |reason| {
+            if (std.mem.indexOf(u8, dropped_as, reason) == null) try add(&parts, arena, "reason", reason);
+        };
+        if (facts_from < parts.items.len) parts.items[facts_from].gap = true;
+        return parts.items;
+    }
+
+    /// A bare key on a card.
+    fn cardKey(self: *Host, key: keys_zig.Bare, bytes: []const u8) void {
+        self.fold();
+        self.sawCard();
+        self.dirty = true;
+        var arena = std.heap.ArenaAllocator.init(alloc);
+        defer arena.deinit();
+        const model = self.cardModel(arena.allocator());
+        switch (card_zig.key(arena.allocator(), model, &self.card.?.state, self.termRows(), self.cols, key, bytes)) {
+            .none => {},
+            .back => self.leaveCard(),
+            .pin => self.pin(),
+            .send => |verb| self.answer(verb),
+        }
+    }
+
+    /// He answered, asked about or dropped the thread on the card. The core makes the line that
+    /// says so, for the version he read: `endLine` types it.
+    /// INVARIANT: I-A. Only a key of his in an attached window comes here, through `card.zig`.
+    fn answer(self: *Host, verb: card_zig.Verb) void {
+        const card = &(self.card orelse return);
+        const facts = card.facts orelse return;
+        if (self.making != null) return;
+        const version = facts.value.thread.version;
+        var ref: [40:0]u8 = @splat(0);
+        _ = std.fmt.bufPrint(ref[0..], "{s}@{d}", .{ card.ofNumber(), version }) catch return;
+        var words: [line_zig.longest:0]u8 = undefined;
+        const typed: []const u8 = switch (verb) {
+            .answer => card.state.answer.typed(),
+            .discuss => if (card.state.discuss.blank()) "" else card.state.discuss.typed(),
+            .go, .no, .drop => "",
+        };
+        @memcpy(words[0..typed.len], typed);
+        words[typed.len] = 0;
+        const more = typed.len > 0;
+        const argv = [_:null]?[*:0]const u8{ "boxstep", "line", &card.agent, &ref, @tagName(verb), "--json", if (more) "--" else null, if (more) words[0..typed.len :0].ptr else null };
+        const slot = self.running(.line);
+        slot.* = self.start(&argv);
+        if (slot.* == null) return self.say("nothing sent: the host could not run boxstep");
+        self.making = .{ .id = card.id, .version = version, .verb = verb };
+    }
+
+    /// `boxstep line` has ended: types the line it made into the terminal that holds the session it
+    /// named, or says why nothing was sent.
+    fn endLine(self: *Host, how: Ended) void {
+        var job = self.take(.line);
+        defer job.said.deinit();
+        const made = self.making.?;
+        self.making = null;
+        self.dirty = true;
+        const shown = if (self.card) |card| card.id.same(made.id) else false;
+        const why = self.typeLine(made, how, &job, shown) orelse return;
+        var buf: [120]u8 = undefined;
+        const most = buf.len - "nothing sent: ".len;
+        self.say(std.fmt.bufPrint(&buf, "nothing sent: {s}", .{why[0..@min(why.len, most)]}) catch "nothing sent");
+        // What was on screen may be what is out of date.
+        self.ask_due = 0;
+        if (shown) self.card.?.due = true;
+    }
+
+    /// Returns why nothing was typed, or null when it was.
+    /// INVARIANT: I-D. A line goes only into the terminal that holds the session the core named, as
+    /// the host knows it now: its agent may have ended, and the terminal be a shell.
+    fn typeLine(self: *Host, made: Making, how: Ended, job: *const Job, shown: bool) ?[]const u8 {
+        if (!how.ok) {
+            const last = lastLine(job.said.slice());
+            const refusal = "refused, nothing written: ";
+            if (std.mem.startsWith(u8, last, refusal)) return last[refusal.len..];
+            sys.writeAll(2, "boxstep line ") catch {};
+            sys.writeAll(2, how.how) catch {};
+            sys.writeAll(2, ": ") catch {};
+            sys.writeAll(2, last[0..@min(last.len, 160)]) catch {};
+            sys.writeAll(2, "\n") catch {};
+            return "host.log says why";
+        }
+        const parsed = std.json.parseFromSlice(LineFact, alloc, job.said.slice(), .{ .ignore_unknown_fields = true, .allocate = .alloc_always }) catch return "boxstep gave no line this host can read";
+        defer parsed.deinit();
+        const line = parsed.value.line;
+        if (parsed.value.version != line_version or line.len == 0) return "boxstep gave no line this host can read";
+        for (line) |byte| if (byte < 0x20 or byte == 0x7f) return "boxstep gave no line this host can read";
+        const term = self.termHolding(parsed.value.session) orelse return "no terminal here holds its agent's session";
+        if (term.status == .blocked) return "its agent is paused at a question of its own";
+        // He left the card before the line was made. It still goes, but never in among what he types.
+        if (!shown and !self.covered() and self.terms[self.active] == term) return "you are in its agent's terminal";
+        // The line and its enter in one write, so nothing else he does can come between them.
+        const typed = std.mem.concat(alloc, u8, &.{ line, "\r" }) catch return "the host is out of memory";
+        defer alloc.free(typed);
+        sys.writeAll(term.pty.master, typed) catch return "its agent's terminal did not take it";
+        self.spent(made.id, made.verb);
+        if (made.verb == .discuss) {
+            // INVARIANT: BOX-15 AC26, AC27. The reply is read in the terminal; nothing is recorded.
+            if (shown) self.view(std.mem.indexOfScalar(*Term, self.terms, term).?);
+            return null;
+        }
+        const session = alloc.dupe(u8, parsed.value.session) catch return null;
+        const copy = alloc.dupe(u8, line) catch {
+            alloc.free(session);
+            return null;
+        };
+        // One sent before for this thread is what this one takes the place of.
+        for (&self.sent) |*slot| if (slot.*) |old| if (old.id.same(made.id)) {
+            old.free();
+            slot.* = null;
+        };
+        const slot = &self.sent[self.sent_next];
+        self.sent_next = (self.sent_next + 1) % self.sent.len;
+        if (slot.*) |old| old.free();
+        slot.* = .{ .id = made.id, .version = made.version, .session = session, .line = copy, .quiet_from = now() };
+        self.ask_due = 0;
+        return null;
+    }
+
+    /// `boxstep card` has ended: what it said is what the card shows. When it can't be read the
+    /// card keeps what it showed, or says that it is not known.
+    fn endCard(self: *Host, how: Ended) void {
+        var job = self.take(.card);
+        defer job.said.deinit();
+        const card = &(self.card orelse return);
+        self.dirty = true;
+        if (how.ok and !job.over and !job.said.failed) {
+            if (std.json.parseFromSlice(CardFact, alloc, job.said.slice(), .{ .ignore_unknown_fields = true, .allocate = .alloc_always })) |parsed| {
+                if (parsed.value.version == card_version) return self.takeCard(card, parsed);
+                parsed.deinit();
+            } else |_| {}
+        }
+        if (!card.failed) {
+            var buf: [320]u8 = undefined;
+            const last = lastLine(job.said.slice());
+            sys.writeAll(2, std.fmt.bufPrint(&buf, "boxstep card {s} {s} --json {s}: {s}\n", .{ card.ofAgent(), card.ofNumber(), how.how, if (last.len > 0) last[0..@min(last.len, 160)] else "it printed nothing" }) catch "boxstep card failed\n") catch {};
+        }
+        card.failed = true;
+    }
+
+    fn takeCard(self: *Host, card: *Carded, parsed: std.json.Parsed(CardFact)) void {
+        const thread = parsed.value.thread;
+        const before = card.facts;
+        card.facts = parsed;
+        card.failed = false;
+        if (before) |old| {
+            if (old.value.thread.version != thread.version) {
+                // INVARIANT: BOX-15 AC9, R1. Another text is on screen now, and he has not read it to its end.
+                card.state.restart();
+                var buf: [120]u8 = undefined;
+                self.say(std.fmt.bufPrint(&buf, "{s} #{s} was revised: this is version {d}", .{ thread.agent, thread.number, thread.version }) catch "this thread was revised");
+            } else if (!std.mem.eql(u8, thread.state, "asked")) card.state.shut();
+            old.deinit();
+        } else self.sawCard();
     }
 
     /// Hangs up on the terminal a host of the version before ran its list in.
@@ -1163,7 +1573,10 @@ const Host = struct {
 
     /// The terminal that holds an agent's session, when this host has it.
     fn termOf(self: *const Host, agent: AgentFact) ?*Term {
-        const session = agent.session orelse return null;
+        return self.termHolding(agent.session orelse return null);
+    }
+
+    fn termHolding(self: *const Host, session: []const u8) ?*Term {
         for (self.terms) |term| {
             if (term.session_len > 0 and std.mem.eql(u8, session, term.session[0..term.session_len])) return term;
         }
@@ -1225,7 +1638,7 @@ const Host = struct {
                     .can_pin = pinned or !closed,
                     .pinned = pinned,
                     .can_open = true,
-                    .asks = state == .asked,
+                    .asks = state == .asked and !self.answered(list_zig.Id.of(.thread, std.fmt.allocPrint(arena, "{s}#{s}", .{ thread.agent, thread.number }) catch "", 0), thread.version),
                 },
             };
             n += 1;
@@ -1258,7 +1671,7 @@ const Host = struct {
         }
         for (self.terms) |term| {
             if (n == found.len) break;
-            if (term.session_len == 0 or term.card or self.agentOf(term) != null) continue;
+            if (term.session_len == 0 or term.leaving or self.agentOf(term) != null) continue;
             found[n] = self.agentRow(arena, .{
                 .name = term.name[0..term.name_len],
                 .term = term,
@@ -1381,9 +1794,7 @@ const Host = struct {
             .thread => {
                 const thread = self.threadOf(row.id.text()) orelse return;
                 list_zig.wentIn(arena, model, &self.list_state[@backingInt(kind)]);
-                // INVARIANT: BOX-14 AC12. Opening a pinned outcome is seeing it: its pin ends.
-                const outcome = thread.ready and !std.mem.eql(u8, thread.state, "asked");
-                if (self.openCard(thread.agent, thread.number, kind) and outcome) self.change(.seen, thread.agent, thread.number);
+                self.openCard(thread.agent, thread.number, kind);
             },
             .agent => {
                 list_zig.acted(&self.list_state[@backingInt(kind)]); // back out of the view is this row
@@ -1513,7 +1924,7 @@ const Host = struct {
                     .can_pin = true,
                     .pinned = thread.pinned_at != null,
                     .can_open = true,
-                    .asks = state == .asked,
+                    .asks = state == .asked and !self.answered(list_zig.Id.of(.thread, std.fmt.allocPrint(arena, "{s}#{s}", .{ thread.agent, thread.number }) catch "", 0), thread.version),
                 },
             };
             n += 1;
@@ -1521,7 +1932,7 @@ const Host = struct {
         // INVARIANT: BOX-17 AC5. Every shell of its workspace is a row here, so none is without a way in.
         if (self.placeOf(who)) |ws| {
             for (self.terms) |term| {
-                if (term.workspace != ws or term.session_len > 0 or term.card) continue;
+                if (term.workspace != ws or term.session_len > 0 or term.leaving) continue;
                 found[n] = .{
                     .section = 5,
                     .thing = .{ .pinned = false, .order = @floatFromInt(term.pty.id), .said = "", .about = "" },
@@ -1578,7 +1989,7 @@ const Host = struct {
     /// list. Only a terminal has an up: in a list, a view or a card it does nothing.
     fn goUp(self: *Host) void {
         const term = self.terms[self.active];
-        if (self.listed != null or term.card) return;
+        if (self.covered()) return;
         // Left from the view is the agents list as if opened now, not as he last left it.
         self.list_state[@backingInt(List.agents)] = .{};
         if (term.session_len > 0)
@@ -1587,7 +1998,7 @@ const Host = struct {
         var who: ?list_zig.Id = if (self.placeOf(self.agentOfId(term.via))) |ws| (if (ws == term.workspace) term.via else null) else null;
         if (who == null) {
             for (self.terms) |other| {
-                if (other.workspace != term.workspace or other.session_len == 0 or other.card) continue;
+                if (other.workspace != term.workspace or other.session_len == 0 or other.leaving) continue;
                 who = list_zig.Id.of(.agent, if (self.agentOf(other)) |agent| agent.handle else "", other.pty.id);
                 break;
             }
@@ -1773,7 +2184,7 @@ const Host = struct {
         self.fold();
         if (id == 0) {
             const hash = std.mem.indexOfScalar(u8, ref, '#') orelse return;
-            const from = self.listed orelse self.card_from;
+            const from = self.listed orelse if (self.card) |card| card.from else null;
             if (from) |kind| {
                 const state = &self.list_state[@backingInt(kind)];
                 state.cursor = list_zig.Id.of(.thread, ref, 0);
@@ -1783,7 +2194,7 @@ const Host = struct {
                 defer arena.deinit();
                 list_zig.wentIn(arena.allocator(), self.listModel(arena.allocator(), kind), state);
             }
-            _ = self.openCard(ref[0..hash], ref[hash + 1 ..], from);
+            self.openCard(ref[0..hash], ref[hash + 1 ..], from);
             return;
         }
         for (self.terms, 0..) |term, i| {
@@ -1795,13 +2206,18 @@ const Host = struct {
     /// row: he has seen it, so its pin ends, and one line says so.
     fn sawOutcome(self: *Host, thing: Thing) void {
         const outcome = thing.outcome orelse return;
-        self.change(.seen, outcome.agent, outcome.number);
+        self.sawIt(outcome.agent, outcome.number, outcome.state);
+    }
+
+    fn sawIt(self: *Host, agent: []const u8, number: []const u8, state: []const u8) void {
+        self.change(.seen, agent, number);
         var buf: [120]u8 = undefined;
-        self.say(std.fmt.bufPrint(&buf, "{s} #{s} is {s}. You have seen it, so its pin has ended.", .{ outcome.agent, outcome.number, outcome.state }) catch return);
+        self.say(std.fmt.bufPrint(&buf, "{s} #{s} is {s}. You have seen it, so its pin has ended.", .{ agent, number, state }) catch return);
     }
 
     /// alt+k: pins the agent whose terminal is in view, or ends its pin. A shell has none.
-    /// In a list, with alt or without, it is the row under the cursor that is pinned.
+    /// In a list, with alt or without, it is the row under the cursor that is pinned, and on a
+    /// card its thread.
     fn pin(self: *Host) void {
         // The store has not yet said how the last change came out: a second key would be a guess.
         if (self.running(.change).* != null or self.changes_len > 0 or self.unheard) return;
@@ -1812,6 +2228,12 @@ const Host = struct {
             const row = list_zig.current(arena.allocator(), self.listModel(arena.allocator(), kind), state) orelse return;
             list_zig.acted(state); // the cursor goes with what he pinned
             return self.pinRow(row);
+        }
+        if (self.card) |*card| {
+            var arena = std.heap.ArenaAllocator.init(alloc);
+            defer arena.deinit();
+            const model = self.cardModel(arena.allocator());
+            return self.pinRow(.{ .id = card.id, .who = "", .can_pin = model.can_pin, .pinned = model.pinned });
         }
         const agent = self.agentOf(self.terms[self.active]) orelse return;
         self.change(if (agent.pinned_at != null) .unpin else .pin, agent.handle, "");
@@ -1867,6 +2289,8 @@ const Host = struct {
         switch (kind) {
             .overview => self.endAsk(how),
             .change => self.endChange(how),
+            .card => self.endCard(how),
+            .line => self.endLine(how),
         }
     }
 
@@ -1936,6 +2360,8 @@ const Host = struct {
             if (std.json.parseFromSlice(Facts, alloc, job.said.slice(), .{ .ignore_unknown_fields = true, .allocate = .alloc_always })) |parsed| {
                 if (parsed.value.version == facts_version) {
                     self.takeFacts(parsed, job.said.slice());
+                    self.settleSent(job.started);
+                    self.followCard();
                     return;
                 }
                 why = std.fmt.bufPrint(&why_buf, "boxstep overview --json gave version {d}, and this host reads version {d}", .{ parsed.value.version, facts_version }) catch "";
@@ -1965,6 +2391,19 @@ const Host = struct {
         self.facts_text = alloc.dupe(u8, text) catch &.{};
         for (self.terms) |term| term.settled = true;
         self.dirty = true;
+    }
+
+    /// Reads the card again when the store says something else of its thread than it did when the
+    /// card was read. It stands in for a `ThreadChanged` event. A thread the overview no longer
+    /// lists keeps the card he opened.
+    fn followCard(self: *Host) void {
+        const card = &(self.card orelse return);
+        const facts = card.facts orelse {
+            card.due = card.due or card.failed;
+            return;
+        };
+        const row = self.threadOf(card.id.text()) orelse return;
+        if (!row.same(facts.value.thread)) card.due = true;
     }
 
     /// A change has been made, or refused: the row says so in words that fit it, the reason
@@ -2027,6 +2466,19 @@ const Host = struct {
             const argv = [_:null]?[*:0]const u8{ "boxstep", "overview", "--json" };
             self.running(.overview).* = self.start(&argv);
         }
+        self.readCard();
+    }
+
+    /// Asks what the card says, when it is to be read. INVARIANT: not while a change is being made:
+    /// the answer would show a pin that is ending, and it would be ended twice.
+    fn readCard(self: *Host) void {
+        const card = &(self.card orelse return);
+        if (!card.due or self.client == null or self.running(.card).* != null) return;
+        if (self.running(.change).* != null or self.changes_len > 0) return;
+        card.due = false;
+        const argv = [_:null]?[*:0]const u8{ "boxstep", "card", &card.agent, &card.number, "--json" };
+        self.running(.card).* = self.start(&argv);
+        if (self.running(.card).* == null) card.failed = true;
     }
 
     /// How long the loop may wait before `tick` has something to do, in ms; -1 for ever.
@@ -2055,7 +2507,7 @@ const Host = struct {
     /// through and does its own scrolling, and a list has none either.
     fn lookBack(self: *Host) void {
         const term = self.terms[self.active];
-        if (self.listed != null or term.card or term.screen.alt) return;
+        if (self.covered() or term.screen.alt) return;
         if (self.scroll == null) self.scroll = term.screen.history.count; // the top of the live screen
         self.scrollBy(-@as(isize, @intCast(self.pageRows())));
     }
@@ -2212,7 +2664,7 @@ const Host = struct {
                     // INVARIANT: BOX-12 AC22. A turn that ends out of the operator's sight leaves
                     // the agent `ready` until its terminal is next in view.
                     if (status == .idle and (term.status == .working or term.status == .blocked))
-                        term.looked = self.client != null and self.terms[self.active] == term and self.listed == null;
+                        term.looked = self.client != null and self.terms[self.active] == term and !self.covered();
                     // A turn that ends may have left a thread behind: what the store said
                     // before is not used, and it is asked again now.
                     if (status == .idle) term.settled = false;
@@ -2307,22 +2759,25 @@ const Host = struct {
         handover.putNumber(&out, 0);
         // From here on the file is pairs of a name and a value, so that a later version adds
         // names and no positions: `term.<id>.<what>`.
-        handover.putNumber(&out, @intCast(self.terms.len * 2 + 8));
+        handover.putNumber(&out, @intCast(self.terms.len * 2 + 9));
         // What the store last said, so the row does not go to `?` and back.
         handover.put(&out, "overview");
         handover.put(&out, if (self.facts_failed) "" else self.facts_text);
-        // The list that is drawn, the card that is open with the list and the terminal he came
-        // to it from, and where back goes. Where the cursor was in a list is not carried.
+        // The list that is drawn, or the card with the list he came to it from, and where back
+        // goes. Where the cursor was in a list is not carried, nor what was typed on a card.
         handover.put(&out, "list");
         handover.put(&out, if (self.listed) |kind| @tagName(kind) else "");
         handover.put(&out, "viewed");
         handover.put(&out, self.viewed.key[0..self.viewed.len]);
         handover.put(&out, "viewed_term");
         handover.putNumber(&out, @intCast(self.viewed.also));
+        // A host up to 0.7.0 ran a card in a terminal and put its id here. A card is drawn now.
         handover.put(&out, "card");
-        handover.putNumber(&out, if (self.card) |term| @intCast(term.pty.id) else 0);
+        handover.putNumber(&out, 0);
+        handover.put(&out, "card_thread");
+        handover.put(&out, if (self.card) |*card| card.id.text() else "");
         handover.put(&out, "card_from");
-        handover.put(&out, if (self.card_from) |kind| @tagName(kind) else "");
+        handover.put(&out, if (self.card != null and self.card.?.from != null) @tagName(self.card.?.from.?) else "");
         handover.put(&out, "on");
         handover.putNumber(&out, if (self.on) |term| @intCast(term.pty.id) else 0);
         handover.put(&out, "before");
@@ -2433,6 +2888,8 @@ const Host = struct {
         var on: u64 = 0;
         var viewed_name: []const u8 = "";
         var viewed_term: u64 = 0;
+        var card_thread: []const u8 = "";
+        var card_from: ?List = null;
         if (r.number(i64)) |_| {
             // A host up to 0.5.0 ran its list as `boxstep ui` in a terminal. That list is drawn
             // in its place, over the terminal it opened over, and its terminal is hung up on.
@@ -2440,7 +2897,7 @@ const Host = struct {
             const under = r.number(u64) orelse return bad;
             for (self.terms) |term| {
                 if (listing == 0 or term.pty.id != listing) continue;
-                term.card = true; // it is off the row, and nowhere back lands, until it has ended
+                term.leaving = true; // it is off the row, and nowhere back lands, until it has ended
                 self.leftover = term;
                 self.listed = .threads; // all a host before 0.5.0 could open
                 on = under;
@@ -2462,7 +2919,11 @@ const Host = struct {
                     continue;
                 }
                 if (std.mem.eql(u8, key, "card_from")) {
-                    self.card_from = std.meta.stringToEnum(List, text);
+                    card_from = std.meta.stringToEnum(List, text);
+                    continue;
+                }
+                if (std.mem.eql(u8, key, "card_thread")) {
+                    card_thread = text;
                     continue;
                 }
                 if (std.mem.eql(u8, key, "viewed")) {
@@ -2475,10 +2936,12 @@ const Host = struct {
                     continue;
                 }
                 if (std.mem.eql(u8, key, "card")) {
+                    // A host up to 0.7.0 ran it in a terminal, and did not say whose card it was: the
+                    // list he came from is drawn, and that terminal is hung up on.
                     for (self.terms) |term| {
-                        if (term.pty.id != value) continue;
-                        term.card = true;
-                        self.card = term;
+                        if (value == 0 or term.pty.id != value) continue;
+                        term.leaving = true;
+                        self.leftover = term;
                     }
                     continue;
                 }
@@ -2503,21 +2966,23 @@ const Host = struct {
                 }
             }
         }
-        // The terminal he is on: the one in view, or the one a card or the old list opened over.
+        // The terminal he is on: the one in view, or the one an older host's list or card opened over.
         for (self.terms, 0..) |term, i| {
-            if (on == 0 or term.pty.id != on or term.card) continue;
+            if (on == 0 or term.pty.id != on or term.leaving) continue;
             self.on = term;
             if (self.terms[self.active] == self.leftover) self.active = i;
         }
-        if (self.card == null) self.card_from = null;
         // A view is of an agent: one handed over with none named is the list it is under.
         if (viewed_name.len > 0 or viewed_term != 0) self.viewed = list_zig.Id.of(.agent, viewed_name, viewed_term);
         if (self.viewed.tag == .none) {
             if (self.listed == .agent) self.listed = .agents;
-            if (self.card_from == .agent) self.card_from = .agents;
+            if (card_from == .agent) card_from = .agents;
         }
-        if (self.terms.len > 0 and !self.terms[self.active].card) self.on = self.terms[self.active];
-        if (self.before == self.on or (self.before != null and self.before.?.card)) self.before = null;
+        if (std.mem.indexOfScalar(u8, card_thread, '#')) |hash| {
+            self.openCard(card_thread[0..hash], card_thread[hash + 1 ..], card_from);
+        } else if (self.leftover != null and self.listed == null) self.listed = card_from;
+        if (self.terms.len > 0 and !self.terms[self.active].leaving) self.on = self.terms[self.active];
+        if (self.before == self.on or (self.before != null and self.before.?.leaving)) self.before = null;
         if (client_fd >= 0) {
             self.client = .{ .fd = client_fd };
             // Nothing is known of what its window shows, so the next render draws it all.
@@ -2547,7 +3012,7 @@ const Host = struct {
 
     fn firstOf(self: *const Host, ws: *const Workspace) *Term {
         for (self.terms) |term| {
-            if (term.workspace == ws and !term.card) return term;
+            if (term.workspace == ws and !term.leaving) return term;
         }
         for (self.terms) |term| {
             if (term.workspace == ws) return term;
@@ -2605,7 +3070,11 @@ const Host = struct {
             jsonString(out, self.viewedName());
             out.add(", ");
         } else out.add("\"agent\": null, ");
-        if (self.card) |term| out.fmt("\"card\": {d}, ", .{term.pty.id}) else out.add("\"card\": null, ");
+        if (self.card) |*card| {
+            out.add("\"card\": ");
+            jsonString(out, card.id.text());
+            out.add(", ");
+        } else out.add("\"card\": null, ");
         out.add("\"workspaces\": [");
         for (self.workspaces, 0..) |ws, i| {
             if (i > 0) out.add(", ");
@@ -2682,7 +3151,7 @@ const Host = struct {
         var cells: [64]row_zig.Term = undefined;
         var n: usize = 0;
         for (self.terms) |term| {
-            if (self.listed != null or active.card or term.workspace != active.workspace or term.card or n == cells.len) continue;
+            if (self.covered() or term.workspace != active.workspace or term.leaving or n == cells.len) continue;
             cells[n] = .{
                 .name = self.nameOf(term),
                 .mark = switch (self.wordOf(term)) {
@@ -2697,7 +3166,7 @@ const Host = struct {
         }
         // A list is named where the workspace is, and an agent's view by its agent; a card is a
         // thread's, and reads as the threads list does.
-        const where = if (self.listed) |kind| (if (kind == .agent) self.viewedName() else @tagName(kind)) else if (active.card) "threads" else active.workspace.name.slice();
+        const where = if (self.listed) |kind| (if (kind == .agent) self.viewedName() else @tagName(kind)) else if (self.card != null) "threads" else active.workspace.name.slice();
         _ = row_zig.draw(row, where, cells[0..n], right);
     }
 
@@ -2739,6 +3208,7 @@ const Host = struct {
         const kept = seen.history.count;
         if (self.scroll != null and seen.alt) self.scroll = null;
         const top = if (self.scroll) |at| @min(at, kept) else kept;
+        var cursor: ?line_zig.Cursor = null;
         if (self.keys_page) {
             page_zig.draw(cells[0 .. @as(usize, self.termRows()) * cols], cols);
         } else if (self.listed) |kind| {
@@ -2747,6 +3217,10 @@ const Host = struct {
             // INVARIANT: BOX-14 AC40. The row above the status row is the footer's (BOX-16): no row of a list is drawn on it.
             const mine: usize = if (self.termRows() > 3) self.termRows() - 1 else self.termRows();
             list_zig.draw(arena.allocator(), cells[0 .. mine * cols], cols, self.listModel(arena.allocator(), kind), &self.list_state[@backingInt(kind)]);
+        } else if (self.card) |*card| {
+            var arena = std.heap.ArenaAllocator.init(alloc);
+            defer arena.deinit();
+            cursor = card_zig.draw(arena.allocator(), cells[0 .. @as(usize, self.termRows()) * cols], cols, self.cardModel(arena.allocator()), &card.state);
         } else for (0..@min(self.termRows(), seen.rows)) |row| {
             const from = top + row;
             const source: []const Cell = if (from < kept) seen.history.line(from) else grid[(from - kept) * seen.cols ..][0..seen.cols];
@@ -2758,9 +3232,10 @@ const Host = struct {
         if (self.termRows() < self.rows) self.statusLine(cells[@as(usize, self.rows - 1) * cols ..]);
 
         var modes = seen.modes;
-        if (self.over() != .nothing) modes.cursor_visible = false; // the cursor is not on these lines
-        if (self.listed != null) {
-            // Over a list a paste must come marked as one, and a click must not come as bytes
+        // The program's cursor is not on these lines. A line to type on has one of its own.
+        if (self.over() != .nothing) modes.cursor_visible = cursor != null;
+        if (self.covered()) {
+            // Over a list or a card a paste must come marked as one, and a click must not come as bytes
             // that read as its keys, whatever the program under it asked for.
             modes.bracketed_paste = true;
             modes.mouse_press = false;
@@ -2774,10 +3249,10 @@ const Host = struct {
             .rows = self.rows,
             .cols = self.cols,
             .cells = cells,
-            .cursor_row = @min(seen.cursor.row, self.rows - 1),
-            .cursor_col = @min(seen.cursor.col, self.cols - 1),
+            .cursor_row = if (cursor) |at| @intCast(at.row) else @min(seen.cursor.row, self.rows - 1),
+            .cursor_col = if (cursor) |at| @intCast(at.col) else @min(seen.cursor.col, self.cols - 1),
             .modes = modes,
-            .cursor_shape = seen.cursor_shape,
+            .cursor_shape = if (cursor != null) steady_underline else seen.cursor_shape,
             .title = label(term),
         });
         if (out.failed) return;
@@ -3034,8 +3509,8 @@ test "taking over from a host that ran its list in a terminal: the list is drawn
     try std.testing.expectEqual(@as(u64, 2), host.leftover.?.pty.id); // hung up on once this host is in its place
     try std.testing.expectEqual(@as(u64, 1), host.terms[host.active].pty.id);
     try std.testing.expectEqual(@as(u64, 1), host.on.?.pty.id);
-    try std.testing.expect(host.card == null and host.card_from == null and host.before == null);
-    try std.testing.expect(host.terms[1].card and !host.terms[0].card); // off the row until it has ended
+    try std.testing.expect(host.card == null and host.before == null);
+    try std.testing.expect(host.terms[1].leaving and !host.terms[0].leaving); // off the row until it has ended
 }
 
 test "taking over from a host with a card open, and from one with a list drawn" {
@@ -3044,11 +3519,20 @@ test "taking over from a host with a card open, and from one with a list drawn" 
     resumeFile(&out, 2, 0, 0, &.{ .{ "list", "" }, .{ "card", "2" }, .{ "card_from", "threads" }, .{ "on", "1" }, .{ "before", "0" } });
     var host: Host = .{ .state = try sys.Path.from("{s}", .{"/nonexistent"}) };
     _ = try host.takeOver(out.slice());
-    try std.testing.expect(host.listed == null and host.leftover == null);
-    try std.testing.expectEqual(@as(u64, 2), host.card.?.pty.id);
-    try std.testing.expectEqual(List.threads, host.card_from.?);
-    try std.testing.expectEqual(@as(u64, 2), host.terms[host.active].pty.id);
+    try std.testing.expectEqual(List.threads, host.listed.?); // it did not say whose card: the list he came from
+    try std.testing.expectEqual(@as(u64, 2), host.leftover.?.pty.id);
+    try std.testing.expect(host.card == null and host.terms[1].leaving);
+    try std.testing.expectEqual(@as(u64, 1), host.terms[host.active].pty.id);
     try std.testing.expectEqual(@as(u64, 1), host.on.?.pty.id);
+
+    var ours: render.Out = .{ .alloc = std.testing.allocator };
+    defer ours.deinit();
+    resumeFile(&ours, 1, 0, 0, &.{ .{ "list", "" }, .{ "card", "0" }, .{ "card_thread", "dev#5" }, .{ "card_from", "threads" }, .{ "on", "1" }, .{ "before", "2" } });
+    var same: Host = .{ .state = try sys.Path.from("{s}", .{"/nonexistent"}) };
+    _ = try same.takeOver(ours.slice());
+    try std.testing.expectEqualStrings("dev#5", same.card.?.id.text());
+    try std.testing.expectEqual(List.threads, same.card.?.from.?);
+    try std.testing.expect(same.listed == null and same.leftover == null and same.card.?.due);
 
     var drawn: render.Out = .{ .alloc = std.testing.allocator };
     defer drawn.deinit();
@@ -3197,8 +3681,8 @@ pub fn serve(taking_over: bool) ServeError!u8 {
         }
 
         if (host.terms.len > 0) had_terminal = true;
-        // INVARIANT: a change in flight is never cut short: an upgrade waits for it.
-        if (host.becoming != null and host.running(.change).* == null and host.changes_len == 0) {
+        // INVARIANT: a change in flight is never cut short, nor an answer of his: an upgrade waits for it.
+        if (host.becoming != null and host.making == null and host.running(.change).* == null and host.changes_len == 0) {
             const to = host.becoming.?;
             const why = host.handOver(listener, &to); // comes back only when it could not
             if (host.becoming_for >= 0) {

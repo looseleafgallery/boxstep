@@ -1,6 +1,6 @@
 # boxstep handoff
 
-Updated 2026-12-21T20:17Z.
+Updated 2026-12-21T21:25Z.
 
 ## State
 
@@ -13,19 +13,19 @@ Updated 2026-12-21T20:17Z.
   one list component (`host/src/list.zig`), from `boxstep overview --json`, which gives every
   thread and agent the operator is shown as facts (`boxstep ready --json` is built from it).
   Sections, oldest first, what is pinned on top, a cursor that stays on a thing, `k` to pin,
-  `/` to find. Right on a thread opens its card, which is still `core/ui.py`, run for that one
-  thread (`boxstep ui --kind threads --thread`), until BOX-15. Not built: `holds N`, which the
+  `/` to find. Right on a thread opens its card. Not built: `holds N`, which the
   operator will come back to. Detail: `host/HANDOFF.md`, `core/HANDOFF.md`.
 - **BOX-13, the agent's view** (2026-12-21T15:19Z): right on an agent in the agents list draws that
   agent's view, the same list component with other rows: `go to agent →`, its open threads,
   and the shells of its workspace under `terminals`. alt+`v` goes up to it from a terminal.
   Not built: `start agent →` for an agent with no session, which is BOX-17's by the
   operator's ruling. `core/ui.py`'s tabbed agent view is untouched. Detail: `host/HANDOFF.md`.
-- **BOX-15, the card, has begun in the core** (2026-12-21T20:17Z): `boxstep card` gives one thread
-  whole, as facts, and `boxstep line` the one line that answers it and the session to type it
-  into; `overview` rows say their version, what they hold up and a count that moves with every
-  change. The host does not read them yet: it still runs `core/ui.py` for a card. The host's
-  own card, and then the end of `--thread`, follow as separate changes. Detail: `core/HANDOFF.md`.
+- **BOX-15, the card** (2026-12-21T21:25Z): the host draws a thread's card itself, and he answers,
+  discusses or drops on one line at its end. `boxstep card` gives the thread whole, as facts,
+  and `boxstep line` the one line that answers it and the session to type it into; the host
+  types it there, and only that session's hook records it. Left: `boxstep ui --thread`, which
+  hosts up to 0.7.0 run, goes in a change of its own. Detail: `host/HANDOFF.md`,
+  `core/HANDOFF.md`.
 - **BOX-18, the keys** (2026-12-15T01:24Z): one map, in `host/src/keys.zig`. Every key of boxstep's is
   pressed with alt held or after alt+`/`; ctrl-b is the program's again, and with it went the
   detach key, the workspace keys and the terminal numbers. Ten of the fourteen act (threads,

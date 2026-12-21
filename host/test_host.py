@@ -879,7 +879,7 @@ class HostTest(unittest.TestCase):
         return self.ctl("list")["list"]
 
     def card(self):
-        """The id of the terminal showing a thread's card, as `ctl list` says, or None."""
+        """The thread whose card is drawn, as `ctl list` says: `dev#1`, or None."""
         return self.ctl("list")["card"]
 
     def test_the_row_counts_what_is_ready_the_same_in_every_workspace(self):
@@ -991,11 +991,12 @@ class HostTest(unittest.TestCase):
         w.type(ALT + b"i")
         w.until("Ship the first thing?")
         w.type(RIGHT)
-        w.until("a answers it from here")
-        w.type(ALT + b"c")  # and from a card, which is hung up on
-        w.until(" work  sh  sh [sh]")
+        w.until("<1m ago")
+        w.type(ALT + b"c")  # and from a card
+        rows = w.until(" work  sh  sh [sh]")
+        self.assertNotIn("Ship the first thing?", "\n".join(rows))
         self.assertEqual((self.listed(), self.card()), (None, None))
-        self.gone([1, 2, 4])
+        self.assertEqual(self.ids(), [1, 2, 3])  # no terminal was opened for the card
 
     def test_right_on_a_thread_opens_its_card_and_leaving_it_comes_back_to_its_row(self):
         self.store()
@@ -1007,47 +1008,42 @@ class HostTest(unittest.TestCase):
         w.type(DOWN)
         w.until(" > dev #2")
         w.type(RIGHT)  # AC27
-        rows = w.until("a answers it from here")
-        self.assertTrue(rows[0].startswith(":threads  dev#2"), rows[0])
+        rows = w.until("\n Ship the second thing?")
+        self.assertRegex(rows[0], r"^ dev #2   ask +asked <1m ago$")  # BOX-15 AC1
         shown = "\n".join(rows)
         self.assertIn("Ship the second thing?", shown)
         self.assertNotIn("Ship the first thing?", shown)
         self.assertNotIn("Scale the ops thing?", shown)
-        self.assertEqual(self.card(), self.ctl("list")["view"])
-        self.assertTrue(rows[-1].startswith(" threads"), rows[-1])
-        w.type(LEFT)  # the card's own key: it ends, and the list is as he left it (AC29)
-        rows = w.until(" > dev #2")
+        self.assertEqual((self.card(), self.listed(), self.ids()), ("dev#2", None, [1]))
+        self.assertRegex(rows[-1], edge(" threads", "3"))
+        self.assertEqual(rows[-2], " ← back   k pin")  # AC28: its agent has no terminal here to type into
+        w.type(LEFT)
+        rows = w.until(" > dev #2")  # the list is as he left it (AC29)
         self.assertIn("Ship the first thing?", "\n".join(rows))
         self.assertEqual((self.listed(), self.card()), ("threads", None))
-        self.gone([1])
         w.type(b"\r")  # enter does what right does
-        w.until("a answers it from here")
-        w.type(b"q")
+        w.until("<1m ago")
+        w.type(b"\x1b")  # and escape what left does
         w.until(" > dev #2")
 
-    def test_ctrl_b_is_no_key_of_a_lists_and_reaches_a_cards_terminal(self):
-        # The card ignores a ctrl-b, so a stand-in for it shows what its terminal receives.
+    def test_ctrl_b_is_no_key_of_a_lists_or_a_cards_and_reaches_no_program(self):
         self.store()
-        stand_in = os.path.join(self.tmp, "stand-in")
-        os.mkdir(stand_in)
-        with open(os.path.join(stand_in, "boxstep"), "w") as f:
-            f.write('#!/bin/sh\nif [ "$1" = ui ]; then exec cat -v; fi\nexec %s "$@"\n' % CORE)
-        os.chmod(os.path.join(stand_in, "boxstep"), 0o755)
-        self.env["PATH"] = stand_in + ":/usr/bin:/bin"
         w = self.window()
         w.until("ready$")
+        w.type(b"cat -v\n")
+        time.sleep(0.3)
         w.type(ALT + b"i")
         w.until("Ship the first thing?")
-        w.type(b"\x02")  # in a list it is no key, and there is no program for it to reach
+        w.type(b"\x02")
         w.type(RIGHT)
-        end = time.time() + 5
-        while self.card() is None and time.time() < end:
-            time.sleep(0.05)
-        self.assertEqual(self.card(), self.ctl("list")["view"])
+        w.until("<1m ago")
         w.type(b"\x02arrived\r")
-        rows = w.until("^Barrived")
-        self.assertNotIn("^B^B", "\n".join(rows))
-        self.assertEqual(self.card(), self.ctl("list")["view"])  # and the host did nothing with it
+        time.sleep(0.3)
+        self.assertEqual(self.card(), "dev#1")
+        w.type(ALT + b"b")
+        rows = w.until(" work [sh]")
+        self.assertNotIn("arrived", "\n".join(rows))
+        self.assertNotIn("^B", "\n".join(rows))
 
     def test_looking_back_is_not_started_over_a_list(self):
         self.store()
@@ -1170,7 +1166,7 @@ class HostTest(unittest.TestCase):
         w.until("stay-11")
         self.assertEqual((self.ctl("list")["view"], self.listed()), (1, None))
 
-    def test_a_card_that_cannot_start_says_so_and_he_stays_on_the_list(self):
+    def test_a_card_that_cannot_be_read_says_so_and_is_read_when_it_can_be(self):
         self.store()
         self.env["PATH"] = self.bin + ":/usr/bin:/bin"  # the only boxstep there is this test's
         w = self.window()
@@ -1179,11 +1175,12 @@ class HostTest(unittest.TestCase):
         w.until("Ship the first thing?")
         os.remove(os.path.join(self.bin, "boxstep"))  # gone since the host last asked it
         w.type(RIGHT)
-        rows = w.until("needs boxstep")
-        self.assertIn("a thread's card needs boxstep on the host's PATH", rows[-1])
-        self.assertIn(" > dev #1", "\n".join(rows[:-1]))
-        self.assertEqual((self.listed(), self.card()), ("threads", None))
-        self.assertEqual(self.ids(), [1])
+        rows = w.until("not known: host.log says why")
+        self.assertRegex(rows[0], r"^ dev #1   ask ")  # what the list knew of it is still known
+        self.assertEqual(rows[-2], " ← back   k pin")
+        self.logged("boxstep card dev 1 --json could not be run (exit 127)")
+        os.symlink(CORE, os.path.join(self.bin, "boxstep"))
+        self.assertIn("Ship the first thing?", "\n".join(self.until_gone(w, "not known")))
 
     def test_a_pinned_outcome_whose_card_cannot_start_is_not_seen(self):
         self.hook("s1", "dev", "SessionStart", source="startup")
@@ -1201,31 +1198,12 @@ class HostTest(unittest.TestCase):
         w.until(" > dev #1")
         os.remove(os.path.join(mine, "boxstep"))  # gone since the host last asked it
         w.type(RIGHT)
-        w.until("needs boxstep")
+        w.until("not known: host.log says why")
+        w.type(LEFT)
+        w.until(" threads")
         os.symlink(CORE, os.path.join(mine, "boxstep"))
         time.sleep(2.5)  # long enough for a change to have been made, had one been asked for
         self.assertEqual(self.ready()["pins"], 1)  # BOX-14 AC12: he has not opened it
-
-    def test_a_card_that_fails_says_so_and_returns_to_the_list(self):
-        self.store()
-        broken = os.path.join(self.tmp, "broken")
-        os.mkdir(broken)
-        with open(os.path.join(broken, "boxstep"), "w") as f:
-            f.write('#!/bin/sh\nif [ "$1" = ui ]; then exit 1; fi\nexec %s "$@"\n' % CORE)
-        os.chmod(os.path.join(broken, "boxstep"), 0o755)
-        self.env["PATH"] = broken + ":/usr/bin:/bin"
-        w = self.window()
-        w.until("ready$")
-        w.type(ALT + b"i")
-        w.until("Ship the first thing?")
-        w.type(RIGHT)
-        rows = w.until("ended with an error")
-        self.assertIn("the card ended with an error: boxstep ui --kind threads shows it", rows[-1])
-        self.assertIn(" > dev #1", "\n".join(rows[:-1]))
-        self.assertEqual((self.listed(), self.card()), ("threads", None))
-        w.type(DOWN)  # the next key clears the sentence, and still does what it does
-        w.until(edge(" threads", "3"))
-        w.until(" > dev #2")
 
     def test_the_count_a_list_and_a_card_survive_an_upgrade(self):
         self.store()
@@ -1241,33 +1219,16 @@ class HostTest(unittest.TestCase):
         rows = w.until(edge(" threads", "3"))
         self.assertIn("Ship the first thing?", "\n".join(rows))
         w.type(RIGHT)
-        w.until("a answers it from here")
-        card = self.card()
+        w.until("<1m ago")
         self.assertEqual(self.ctl("upgrade")["upgraded"], True)
-        self.assertEqual((self.card(), self.ctl("list")["view"]), (card, card))
-        w.type(LEFT)  # the card's own key still ends it, and the list he came from is under it
+        self.assertEqual((self.card(), self.ctl("list")["view"]), ("dev#1", 1))
+        w.until("Ship the first thing?")
+        w.type(LEFT)  # and the list he came from is where it goes back to
         w.until(" > dev #1")
         self.assertEqual(self.listed(), "threads")
         w.type(LEFT)
         w.until("under-9")
         w.until(edge(" work [sh]", "3"))
-
-    def test_a_card_killed_from_outside_leaves_no_card_and_the_list_again(self):
-        self.store()
-        w = self.window()
-        w.until("ready$")
-        w.type(ALT + b"i")
-        w.until("Ship the first thing?")
-        w.type(RIGHT)
-        w.until("a answers it from here")
-        pid = [t for ws in self.ctl("list")["workspaces"] for t in ws["terminals"] if t["id"] == self.card()][0]["pid"]
-        os.killpg(pid, signal.SIGKILL)
-        rows = self.until_gone(w, "a answers it from here")
-        self.assertIn(" > dev #1", "\n".join(rows))
-        self.assertEqual((self.listed(), self.card()), ("threads", None))
-        self.assertEqual(self.ids(), [1])
-        w.type(RIGHT)  # and the key still works afterwards
-        w.until("a answers it from here")
 
     def test_the_count_is_still_there_after_detaching_and_attaching_again(self):
         self.store()
@@ -1404,10 +1365,10 @@ class HostTest(unittest.TestCase):
         w.type(ALT + b"n")
         w.until(edge(" other [● ops]", "dev #1 asked  Ship the first thing?  1/4"))
         w.type(ALT + b"f")  # as some emulators send option+right. A thread opens: its card
-        rows = w.until("a answers it from here")
-        self.assertTrue(rows[0].startswith(":threads  dev#1"), rows[0])
-        self.assertEqual(self.card(), self.ctl("list")["view"])
-        w.type(b"q")  # and out of it is where he was
+        rows = w.until("\n Ship the first thing?")
+        self.assertRegex(rows[0], r"^ dev #1   ask ")
+        self.assertEqual((self.card(), self.ctl("list")["view"]), ("dev#1", 2))
+        w.type(LEFT)  # and out of it is where he was
         w.until(edge(" other [\u25cf ops]", "4"))
         self.assertIsNone(self.card())
 
@@ -1591,7 +1552,7 @@ class HostTest(unittest.TestCase):
         w.type(ALT + b"i")
         w.until("Ship the first thing?")
         w.type(RIGHT)
-        w.until("a answers it from here")
+        w.until("\n Ship the first thing?")
         w.type(ALT + b"b")  # from a card too: the terminal he left, and not the list
         w.until(edge(" work  sh [sh]", "3"))
         self.assertEqual((self.listed(), self.card()), (None, None))
@@ -1811,8 +1772,8 @@ class HostTest(unittest.TestCase):
         w.type(ALT + b"n")
         w.until(edge(" threads", "ops #1 asked  Scale the ops thing?  3/3"))
         w.type(ALT_RIGHT)  # and going to the thing on show is going into its row
-        rows = w.until("a answers it from here")
-        self.assertTrue(rows[0].startswith(":threads  ops#1"), rows[0])
+        rows = w.until("\n Scale the ops thing?")
+        self.assertRegex(rows[0], r"^ ops #1   ask ")
         w.type(LEFT)
         w.until(" > ops #1")
         self.assertFalse(rings(w))  # AC46
@@ -1886,10 +1847,13 @@ class HostTest(unittest.TestCase):
             "   dev #2   ask  Keep it?                        dropped <1m",
         ])
         w.type(RIGHT)  # AC12: opening it is seeing it, so its pin ends
-        rows = w.until(":threads  dev#1")
-        w.until(edge(" threads", ""), wait=5)
+        rows = w.until("ago")
+        self.assertEqual(self.card(), "dev#1")
+        w.until("dev #1 is done. You have seen it, so its pin has ended.")  # BOX-15 AC38
+        self.until_gone(w, "k unpin")
         self.assertEqual(self.ready()["pins"], 0)
         w.type(LEFT)
+        w.until(edge(" threads", ""), wait=5)
         rows = w.until(" > dev #1")
         self.assertEqual(self.body(rows)[2:], [
             " closed today",
@@ -1926,7 +1890,8 @@ class HostTest(unittest.TestCase):
         w.type(DOWN)  # AC33
         w.until(" > dev #2")
         w.type(RIGHT)
-        w.until(":threads  dev#2")
+        w.until("ago")
+        self.assertEqual(self.card(), "dev#2")
         w.type(LEFT)  # AC36: back from the row, the list is still narrowed and the cursor is on it
         rows = w.until(" > dev #2")
         self.assertEqual(self.body(rows)[2], " find: SHIP")
@@ -2025,14 +1990,16 @@ class HostTest(unittest.TestCase):
         w.type(ALT + b"i")
         w.until(" > dev #1")
         w.type(RIGHT)
-        w.until(":threads  dev#1")
+        w.until("ago")
+        self.assertEqual(self.card(), "dev#1")
         self.hook("s1", "dev", "UserPromptSubmit", prompt="1: ship it")  # ruled while its card is open
         w.until(edge(" threads", "2"), wait=5)
         w.type(LEFT)
         rows = w.until(" > dev #2")  # AC26: the row that took its place
         self.assertIn("   dev #1   ask  Ship the first thing?", "\n".join(rows))  # ruled, not done
         w.type(RIGHT)
-        w.until(":threads  dev#2")
+        w.until("ago")
+        self.assertEqual(self.card(), "dev#2")
         w.type(LEFT)
         w.until(" > dev #2")  # AC29: one he only read is where he comes back to
 
@@ -2113,7 +2080,8 @@ class HostTest(unittest.TestCase):
         w.type(ALT + b"i")
         w.until(" > ops #1")
         w.type(RIGHT)
-        w.until(":threads  ops#1")
+        w.until("ago")
+        self.assertEqual(self.card(), "ops#1")
         self.ctl("status", "1", "s1", "idle")  # its turn ends under the card
         w.until(edge(" threads", "2"), wait=5)
         w.type(ALT + b"1")  # BOX-12 AC22: the list is drawn over a terminal he has still not looked at
@@ -2181,6 +2149,375 @@ class HostTest(unittest.TestCase):
             " > dev #3   go   merge the r…  ruled 6m",
             " more below",
         ])
+
+    # ---- a thread's card, drawn by the host (BOX-15)
+
+    def asking(self, card, session="s1", **size):
+        """A window on the card of one thread of dev's, whose session is in the terminal under it:
+        a program that keeps every line typed there (`arrived`). `card` is what dev proposes."""
+        self.hook(session, "dev", "SessionStart", source="startup")
+        self.propose(session, card)
+        self.kept = os.path.join(self.tmp, "kept")
+        w = self.window(**size)
+        w.until("ready$")
+        w.type(b"cat > %s\n" % self.kept.encode())
+        self.assertEqual(self.ctl("agent", "1", session), {})
+        w.until(edge(" work [● dev]", "1"))
+        w.type(ALT + b"i")
+        w.until(" > dev #1")
+        w.type(RIGHT)
+        w.until("ago")
+        w.until("back")
+        self.assertEqual(self.card(), "dev#1")
+        return w
+
+    def arrived(self, wait=0.0):
+        """The lines typed into the agent's terminal, as its program read them."""
+        end = time.time() + wait
+        while True:
+            lines = []
+            if os.path.exists(self.kept):
+                with open(self.kept) as f:
+                    lines = f.read().split("\n")[:-1]
+            if lines or time.time() >= end:
+                return lines
+            time.sleep(0.05)
+
+    GO = {"kind": "go", "action": "Merge PR 212 once CI is green", "context": "On a go: I merge it into main.\n\nNot checked: the deploy."}
+    ASK = {"question": "Which key should the rate limit use?", "options": [
+        {"key": "a", "label": "The API token."}, {"key": "b", "label": "The account."}], "recommendation": "b"}
+
+    def test_a_go_takes_two_keys_and_the_card_says_what_was_sent_and_then_what_was_recorded(self):
+        w = self.asking(self.GO)
+        rows = w.until("→ answer")
+        self.assertEqual([r for r in rows[2:-2] if r], [" Merge PR 212 once CI is green", " On a go: I merge it into main.", " Not checked: the deploy."])  # AC2
+        self.assertEqual(rows[-2], " → answer   ← back   c discuss   d drop   k pin")
+        w.type(b"g")  # AC13: not before the question is asked
+        w.type(RIGHT)
+        rows = w.until("go dev #1?")
+        self.assertEqual(rows[-2], " go dev #1?    g go    n no    ↑ back")  # AC11
+        w.type(b"y \r" + LEFT)
+        time.sleep(0.3)
+        self.assertEqual(self.arrived(), [])  # AC13
+        w.type(UP)  # AC17
+        w.until("→ answer")
+        w.type(b"\r")
+        w.until("go dev #1?")
+        w.type(b"g")  # AC12
+        rows = w.until("sent       go 1@1")  # R1: until the agent's hook records it
+        self.assertEqual(self.arrived(wait=5), ["go 1@1"])  # AC22
+        self.assertEqual(rows[-2], " ← back   k pin")  # AC32
+        self.assertEqual((self.card(), self.listed()), ("dev#1", None))  # AC31: the card stays
+        self.hook("s1", "dev", "UserPromptSubmit", prompt="go 1@1")
+        rows = w.until("recorded   go 1@1")
+        self.assertRegex(rows[0], r"^ dev #1   go +you ruled <1m ago$")
+        self.assertNotIn("sent ", "\n".join(rows))
+        w.until(edge(" threads", ""))  # AC32: no message
+        w.type(RIGHT + b"cdgn")  # AC36: only the pin and back are left
+        time.sleep(0.3)
+        self.assertEqual(self.arrived(), ["go 1@1"])
+        w.type(b"k")  # AC33: tell me when it is done
+        w.until("k unpin")
+        self.assertEqual(self.ready()["pins"], 1)
+        w.type(LEFT)
+        w.until("◆ pinned")
+        self.boxstep("outcome", "1", stdin="merged", session="s1")
+        w.until("done <1m")
+        w.type(RIGHT)
+        rows = w.until("outcome    merged")  # R1: the outcome is on the card
+        rows = w.until("You have seen it, so its pin has ended.")  # AC38
+        rows = self.until_gone(w, "k unpin")
+        self.assertEqual(rows[-2], " ← back")  # AC37
+        self.assertEqual(self.ready()["pins"], 0)
+
+    def test_n_is_a_no(self):
+        w = self.asking(self.GO)
+        w.until("→ answer")
+        w.type(RIGHT + b"n")
+        w.until("sent       no 1@1")
+        self.assertEqual(self.arrived(wait=5), ["no 1@1"])
+
+    def test_an_ask_is_answered_on_a_line_that_keeps_what_was_typed(self):
+        w = self.asking(self.ASK)
+        rows = w.until("→ answer")
+        shown = "\n".join(rows)
+        self.assertIn(" a   The API token.\n b   The account.\n\n recommendation: b", shown)
+        w.type(RIGHT)
+        rows = w.until("enter send")
+        self.assertEqual(rows[-2], " dev #1:           enter send   ↑ back")  # AC14
+        self.assertTrue(w.seen.rstrip(b"\x1b[?2026l").endswith(b"\x1b[?25h") or b"\x1b[4 q" in w.seen)  # a cursor, and a steady one
+        w.type(b"\r")  # AC15: an empty line sends nothing
+        w.type("b, but cap it per tokén".encode())
+        w.until("tokén")
+        w.type(LEFT + b"-" + RIGHT)  # AC16
+        w.until("toké-n")
+        w.type(b"\x1b")  # AC17
+        w.until("→ answer")
+        w.type(LEFT)  # AC18, R1: kept while he is away from the card too
+        w.until(" > dev #1")
+        w.type(RIGHT)
+        w.until("→ answer")
+        w.type(RIGHT)
+        w.until("toké-n")
+        self.assertEqual(self.arrived(), [])
+        w.type(b"\r")
+        rows = w.until("sent       1@1: b, but cap it per toké-n")
+        self.assertEqual(self.arrived(wait=5), ["1@1: b, but cap it per toké-n"])
+        self.hook("s1", "dev", "UserPromptSubmit", prompt=self.arrived()[0])
+        w.until("recorded   1@1: b, but cap it per toké-n")
+
+    def test_nothing_is_offered_before_the_end_of_a_long_card(self):
+        w = self.asking(dict(self.GO, context="\n".join("line %d of what it says" % n for n in range(1, 41))))
+        rows = w.until("↓ more")  # AC7
+        self.assertEqual(rows[-2], " ↓ more   ← back   k pin")
+        w.type(b"cdgn")  # AC9
+        time.sleep(0.3)
+        self.assertEqual(w.screen()[-2], " ↓ more   ← back   k pin")
+        w.type(DOWN)  # AC6
+        w.until("line 19 of what it says")
+        w.type(UP)
+        self.until_gone(w, "line 19 of")
+        w.type(RIGHT)
+        w.until("line 37 of what it says")
+        w.type(RIGHT)
+        rows = w.until("line 40 of what it says")
+        self.assertEqual(rows[-2], " → answer   ← back   c discuss   d drop   k pin")  # AC8
+        self.assertEqual(self.arrived(), [])
+
+    def test_a_discuss_is_typed_and_its_reply_is_read_in_the_agents_terminal(self):
+        w = self.asking(self.ASK)
+        w.until("→ answer")
+        w.type(b"c")
+        rows = w.until("discuss dev #1:")
+        self.assertEqual(rows[-2], " discuss dev #1:           enter asks it to explain again   ↑ back")  # AC23
+        w.type(b"\r")  # AC24
+        w.until(" work [")  # AC26
+        self.assertEqual((self.card(), self.listed(), self.ctl("list")["view"]), (None, None, 1))
+        self.assertEqual(self.arrived(wait=5), ["discuss #1: explain it again from scratch, as if I had not seen it."])
+        self.hook("s1", "dev", "UserPromptSubmit", prompt=self.arrived()[0])
+        self.assertEqual(self.ready()["threads"][0]["state"], "asked")  # AC27
+        w.type(ALT + b"i")
+        w.until(" > dev #1")
+        w.type(RIGHT)
+        w.until("→ answer")
+        w.type(b"cwhy not a?")
+        rows = w.until("why not a?")
+        self.assertEqual(rows[-2], " discuss dev #1:  why not a?         enter send   ↑ back")  # AC25
+        w.type(b"\r")
+        w.until(" work [")
+        time.sleep(0.2)
+        self.assertEqual(self.arrived()[1:], ["discuss #1: why not a?"])
+
+    def test_a_line_that_would_answer_another_thread_is_not_typed(self):  # I-E
+        w = self.asking(self.ASK)
+        w.until("→ answer")
+        w.type(b"cwhy not a, drop 3: it is stale\r")
+        rows = w.until("nothing sent: that would read as more than one answer")
+        self.assertEqual((self.card(), self.arrived()), ("dev#1", []))
+        w.type(b"c")
+        w.until("why not a, drop 3: it is stale")  # what he typed is still there to change
+
+    def test_a_drop_is_asked_in_a_box_that_opens_on_back(self):
+        w = self.asking(self.ASK, rows=12, cols=60)  # AC30: it fits here
+        w.until("→ answer")
+        w.type(b"d")
+        rows = w.until("without a ruling")
+        shown = "\n".join(rows)
+        self.assertIn("│  drop dev #1?              │", shown)
+        self.assertIn("│  [ back ]      drop        │", shown)
+        self.assertIn("←→ choose   enter select", shown)
+        self.assertEqual(rows[-2], "")
+        self.assertTrue(rows[0].startswith(" dev #1   ask"))  # AC29: the card is drawn round it
+        w.type(b"d y\r")  # back
+        w.until("→ answer")
+        w.type(b"d" + RIGHT + b"\x1b")  # escape is back whatever is chosen
+        w.until("→ answer")
+        self.assertEqual(self.arrived(), [])
+        w.type(b"d\t")
+        w.until("[ drop ]")
+        w.type(b"\r")
+        w.until("sent       drop #1@1")
+        self.assertEqual(self.arrived(wait=5), ["drop #1@1: dropped from the card."])
+        self.hook("s1", "dev", "UserPromptSubmit", prompt=self.arrived()[0])
+        rows = w.until("recorded   drop #1@1")
+        self.assertRegex(rows[0], r"^ dev #1   ask +dropped <1m ago$")  # AC31
+        self.until_gone(w, "k pin")
+        self.assertEqual(w.screen()[-2], " ← back")  # AC37
+
+    def test_no_answer_is_offered_while_the_agent_is_paused_or_has_no_session(self):
+        w = self.asking(self.ASK)
+        w.until("→ answer")
+        self.ctl("status", "1", "s1", "blocked")
+        self.until_gone(w, "→ answer")
+        self.assertEqual(w.screen()[-2], " ← back   k pin")  # AC28, R1
+        w.type(RIGHT + b"cd")
+        time.sleep(0.3)
+        self.assertEqual(w.screen()[-2], " ← back   k pin")
+        self.ctl("status", "1", "s1", "working")  # R1: offered while it is working
+        w.until("→ answer")
+        w.type(RIGHT + b"b")
+        w.until("dev #1:  b")
+        self.ctl("status", "1", "s1", "blocked")  # it stops at a prompt of its own with his line open
+        w.type(b"\r")
+        w.until("nothing sent: its agent is paused at a question of its own")
+        self.ctl("agent", "1")  # its session ends, and the terminal is only a shell
+        time.sleep(0.3)
+        self.assertEqual(w.screen()[-2], " ← back   k pin")
+        self.assertEqual(self.arrived(), [])  # I-D
+
+    def test_a_line_is_not_typed_into_a_terminal_whose_session_has_ended(self):  # I-D
+        w = self.asking(self.GO)
+        w.until("→ answer")
+        w.type(RIGHT)
+        w.until("go dev #1?")
+        self.ctl("agent", "1")
+        w.type(b"g")
+        w.until("nothing sent: no terminal here holds its agent's session")
+        self.assertEqual(self.arrived(), [])
+
+    def test_a_revised_thread_is_read_again_from_its_top_with_what_was_typed_kept(self):
+        long = "\n".join("line %d" % n for n in range(1, 41))
+        w = self.asking(dict(self.ASK, context=long))
+        w.until("↓ more")
+        w.type(RIGHT + RIGHT)
+        w.until("→ answer")
+        w.type(RIGHT + b"half an ans")
+        w.until("half an ans")
+        self.boxstep("propose", "--thread", "1", stdin=json.dumps(dict(self.ASK, question="Which key, then?", context=long)), session="s1")
+        rows = w.until("Which key, then?")  # R1
+        w.until("dev #1 was revised: this is version 2")
+        self.assertEqual(rows[-2], " ↓ more   ← back")
+        w.type(b"wer, quick\r")  # what was meant for the line is no key of the card's, and sends nothing
+        rows = w.until("k pin")
+        self.assertEqual(rows[2], " Which key, then?")
+        self.assertEqual((self.arrived(), self.ready()["pins"]), ([], 0))
+        w.type(RIGHT + RIGHT)
+        rows = w.until("→ answer")
+        self.assertIn(" version    2", "\n".join(rows))
+        w.type(RIGHT)
+        w.until("half an ans")
+        w.type(b"\r")
+        self.assertEqual(self.arrived(wait=5), ["1@2: half an ans"])
+
+    def test_an_answer_names_the_version_on_screen_and_is_refused_when_it_is_old(self):  # I-C
+        w = self.asking(self.GO)
+        w.until("→ answer")
+        w.type(RIGHT)
+        w.until("go dev #1?")
+        self.boxstep("propose", "--thread", "1", stdin=json.dumps(dict(self.GO, action="Merge PR 213")), session="s1")
+        w.type(b"g")
+        w.until("Merge PR 213")
+        time.sleep(0.5)
+        self.assertEqual(self.arrived(), [])  # refused by the core, or no longer a line to answer on
+
+    def test_after_a_ruling_the_cursor_is_on_the_next_that_asks_before_the_agent_has_recorded_it(self):
+        w = self.asking(self.GO)
+        self.propose("s1", {"question": "And after that?"})
+        w.until(edge(" threads", "2"), wait=5)
+        w.type(RIGHT + b"g" + LEFT)  # as fast as he can type
+        w.until(" > dev #2")  # AC35
+        self.assertEqual(self.arrived(wait=5), ["go 1@1"])
+        w.type(UP)
+        w.until(" > dev #1")
+        w.type(RIGHT)  # and the card still says it was sent, and does not ask again
+        rows = w.until("sent       go 1@1")
+        self.assertEqual(rows[-2], " ← back   k pin")
+
+    def test_an_answer_the_agent_never_records_is_offered_again(self):  # R1
+        w = self.asking(self.GO)
+        w.until("→ answer")
+        w.type(RIGHT + b"g")
+        w.until("sent       go 1@1")
+        rows = w.until("→ answer", wait=12)
+        self.assertIn("sent       go 1@1", "\n".join(rows))
+        w.type(RIGHT + b"n")
+        w.until("sent       no 1@1")
+        self.assertEqual(self.arrived(), ["go 1@1", "no 1@1"])
+
+    def test_what_is_pasted_on_a_card_is_text_for_its_line_or_nothing(self):  # I-A
+        w = self.asking(self.ASK)
+        w.until("→ answer")
+        w.type(b"\x1b[200~\rgcd\r\x1b[201~")
+        time.sleep(0.3)
+        self.assertEqual(w.screen()[-2], " → answer   ← back   c discuss   d drop   k pin")
+        w.type(RIGHT)
+        w.until("enter send")
+        w.type(b"\x1b[200~two\rlines\n\x1b[201~")
+        w.until("two lines")
+        self.assertEqual(self.arrived(), [])
+        w.type(b"\r")
+        self.assertEqual(self.arrived(wait=5), ["1@1: two lines"])
+
+    def test_text_sent_by_another_program_is_no_key_of_the_cards(self):  # I-A
+        w = self.asking(self.GO)
+        w.until("→ answer")
+        w.type(RIGHT)
+        w.until("go dev #1?")
+        self.ctl("send", "1", "g\n")  # into the terminal under the card
+        time.sleep(0.4)
+        self.assertEqual(self.arrived(), ["g"])
+        self.assertEqual(w.screen()[-2], " go dev #1?    g go    n no    ↑ back")
+
+    def test_what_is_added_to_a_thread_is_on_its_open_card_and_nothing_rings_or_blinks(self):  # AC40
+        w = self.asking(self.GO)
+        w.until("→ answer")
+        self.boxstep("context", "1", stdin="CI went green.", session="s1")
+        rows = w.until("CI went green.", wait=6)
+        self.assertIn(" added <1m ago\n CI went green.", "\n".join(rows))
+        self.assertFalse(rings(w))
+        self.assertIsNone(re.search(rb"\x1b\[(?:\d+;)*5(?:;\d+)*m", w.seen))
+
+    def test_what_a_thread_holds_up_and_what_holds_it_are_facts_on_the_card(self):
+        w = self.asking(self.GO)
+        held = self.propose("s1", {"question": "And after that?"})
+        self.boxstep("blocked", held, "--by", "1", session="s1")
+        w.until("holds up   dev #2", wait=6)  # AC3: with no change to the thread itself
+        w.type(LEFT)
+        w.until(" > dev #1")
+        w.type(DOWN + RIGHT)
+        rows = w.until("held by    dev #1")
+        self.assertEqual(rows[-2], " ← back   k pin")  # AC9: only a thread that asks is answered
+
+    def test_control_characters_in_a_thread_reach_no_window(self):  # D9
+        w = self.asking({"question": "Clear\x1b[2J it\u202e?", "context": "a\x07b\u2066c"})
+        rows = w.until("abc")
+        self.assertIn(" Clear[2J it?", rows[2])
+        self.assertNotIn(b"\x1b[2J it", w.seen)
+        self.assertFalse(rings(w))
+        for char in ("\u202e", "\u2066"):
+            self.assertNotIn(char.encode(), w.seen)
+
+    def test_a_card_in_a_wide_window_and_a_narrow_one_has_every_word(self):  # AC4
+        text = "every word of this is on the screen whatever the width of the window that it is read in, and none is cut at its edge"
+        w = self.asking(dict(self.GO, context=text), rows=30, cols=140)
+        rows = w.until("→ answer")
+        self.assertTrue(rows[0].endswith("asked <1m ago"))
+        self.assertGreater(len(rows[0]), 130)
+        self.assertLessEqual(max(len(r) for r in rows[2:-2]), 78)
+        rows = self.window(rows=30, cols=40).until("→ answer")
+        self.assertIn(text, " ".join(" ".join(rows[2:-2]).split()))
+
+    def test_left_from_a_card_opened_off_the_status_row_is_the_terminal(self):  # AC34
+        w = self.asking(self.GO)
+        w.type(ALT + b"b")
+        w.until(" work [")
+        w.type(ALT + b"n")
+        w.until("dev #1 asked")
+        w.type(ALT_RIGHT)
+        w.until("→ answer")
+        w.type(LEFT)
+        w.until(edge(" work [● dev]", "1"))
+        self.assertEqual((self.card(), self.listed()), (None, None))
+
+    def test_the_terminal_under_a_card_can_close_and_the_card_stays(self):
+        w = self.asking(self.GO)
+        self.ctl("open", "work", "hidden")
+        self.ctl("close", "1")
+        self.gone([2])
+        self.assertEqual((self.card(), self.ctl("list")["view"]), ("dev#1", 2))
+        self.until_gone(w, "→ answer")  # and its agent went with it
+        w.type(ALT + b"b")
+        w.until(" work [sh]")
 
     # ---- an agent's view: one agent, the way in, and its open threads (BOX-13)
 
@@ -2278,12 +2615,14 @@ class HostTest(unittest.TestCase):
         w.type(DOWN)
         w.until(" > #1")
         w.type(RIGHT)  # AC15
-        w.until(":threads  dev#1")
+        w.until("ago")
+        self.assertEqual(self.card(), "dev#1")
         w.type(LEFT)
         w.until(" > #1")
         self.assertEqual((self.listed(), self.card()), ("agent", None))
         w.type(RIGHT)
-        w.until(":threads  dev#1")
+        w.until("ago")
+        self.assertEqual(self.card(), "dev#1")
         self.hook("s1", "dev", "UserPromptSubmit", prompt="1: ship it")  # ruled while its card is open
         w.until(edge(" threads", "2"), wait=5)
         w.type(LEFT)
@@ -2298,7 +2637,8 @@ class HostTest(unittest.TestCase):
             "   #1              ask  Ship the first thing?    ruled <1m",
         ])
         w.type(RIGHT)
-        w.until(":threads  dev#2")
+        w.until("ago")
+        self.assertEqual(self.card(), "dev#2")
         self.hook("s1", "dev", "UserPromptSubmit", prompt="2: ship that too")
         w.until(edge(" threads", "1"), wait=5)
         w.type(LEFT)
@@ -2352,10 +2692,12 @@ class HostTest(unittest.TestCase):
         rows = w.until("no session")
         self.assertEqual(rows[0], " dev" + " " * 65 + "no session")  # AC4
         w.type(DOWN + RIGHT)  # opening the outcome is seeing it, as in the threads list
-        w.until(":threads  dev#1")
-        w.until(edge(" threads", "1"), wait=5)
+        w.until("ago")
+        self.assertEqual(self.card(), "dev#1")
+        w.until("dev #1 is done. You have seen it, so its pin has ended.")
         w.type(LEFT)
-        rows = w.until(" > #3")
+        w.until(" > #3")
+        rows = w.until(edge(" dev", "1"), wait=5)
         self.assertEqual(self.body(rows)[2:], [" ready for you", " > #3   ask  Which key?  asked 9m"])
 
     def test_the_shells_of_its_workspace_are_rows_of_the_view_and_up_from_one_lands_on_its_row(self):
