@@ -281,6 +281,22 @@ const Show = struct {
 
 /// One run of `boxstep`, whose output the host is collecting from a pipe.
 const Job = struct {
+    /// What a run is for. There is one slot for each (`Host.jobs`), so runs of two kinds go side
+    /// by side and never two of one.
+    const Kind = enum {
+        overview,
+        change,
+
+        /// A query that takes longer than this, in ms, is ended. INVARIANT: a change never is.
+        fn limit(kind: Kind) ?i64 {
+            return switch (kind) {
+                .overview => 10_000,
+                .change => null,
+            };
+        }
+    };
+    const kinds = std.enums.values(Kind);
+
     pid: c.pid_t,
     /// -1 once it has printed all it will; it is then waited for.
     fd: c_int,
@@ -302,8 +318,6 @@ const Change = struct {
 
 /// How long after one answer from `boxstep overview` the host asks again, in ms.
 const ask_every = 2000;
-/// A query that takes longer than this is ended, and asked again later. A change is never ended.
-const ask_limit = 10_000;
 /// The most a run may print and still be read.
 const said_most = 1024 * 1024;
 
@@ -447,16 +461,16 @@ const Host = struct {
     /// The last time it was asked, it could not say: the row shows `?`, which must never look
     /// like nothing ready.
     facts_failed: bool = false,
-    asking: ?Job = null,
+    /// The runs of `boxstep` going on now, one slot for each kind: see `running`.
+    jobs: [Job.kinds.len]?Job = @splat(null),
     /// When to ask next, on `now`'s clock.
     ask_due: i64 = 0,
     /// Why it could not be read, as last written to host.log.
     ask_why: [200]u8 = undefined,
     ask_why_len: usize = 0,
-    /// The operator's changes not yet made, oldest first, and the one being made. One at a time.
+    /// The operator's changes not yet made, oldest first. They are made one at a time.
     changes: [8]Change = undefined,
     changes_len: usize = 0,
-    changing: ?Job = null,
     gen: u32 = 0,
     /// A change was started and the store has not answered since: `k` waits, or it would be a guess.
     unheard: bool = false,
@@ -1790,7 +1804,7 @@ const Host = struct {
     /// In a list, with alt or without, it is the row under the cursor that is pinned.
     fn pin(self: *Host) void {
         // The store has not yet said how the last change came out: a second key would be a guess.
-        if (self.changing != null or self.changes_len > 0 or self.unheard) return;
+        if (self.running(.change).* != null or self.changes_len > 0 or self.unheard) return;
         if (self.listed) |kind| {
             var arena = std.heap.ArenaAllocator.init(alloc);
             defer arena.deinit();
@@ -1835,6 +1849,25 @@ const Host = struct {
             return null;
         }
         return .{ .pid = pid, .fd = ends[0], .started = now(), .gen = self.gen };
+    }
+
+    /// The slot for runs of one kind.
+    fn running(self: *Host, kind: Job.Kind) *?Job {
+        return &self.jobs[@backingInt(kind)];
+    }
+
+    /// Takes a run that has ended out of its slot. What it said is the caller's to free.
+    fn take(self: *Host, kind: Job.Kind) Job {
+        const job = self.running(kind).*.?;
+        self.running(kind).* = null;
+        return job;
+    }
+
+    fn endJob(self: *Host, kind: Job.Kind, how: Ended) void {
+        switch (kind) {
+            .overview => self.endAsk(how),
+            .change => self.endChange(how),
+        }
     }
 
     /// A run printed something, or has printed all it will.
@@ -1889,8 +1922,7 @@ const Host = struct {
     /// `boxstep overview --json` has ended: takes what it said, or, when that can't be read, shows
     /// `?` and writes why to host.log, once for each new reason.
     fn endAsk(self: *Host, how: Ended) void {
-        var job = self.asking.?;
-        self.asking = null;
+        var job = self.take(.overview);
         defer job.said.deinit();
         self.ask_due = now() + ask_every;
         // Asked before a change was made, or while the operator steps through what it would
@@ -1938,8 +1970,7 @@ const Host = struct {
     /// A change has been made, or refused: the row says so in words that fit it, the reason
     /// goes to host.log, and what is ready is asked again at once.
     fn endChange(self: *Host, how: Ended) void {
-        var job = self.changing.?;
-        self.changing = null;
+        var job = self.take(.change);
         defer job.said.deinit();
         self.ask_due = 0;
         if (how.ok) return;
@@ -1962,27 +1993,24 @@ const Host = struct {
             self.orphans_len -= 1;
             self.orphans[i] = self.orphans[self.orphans_len];
         }
-        if (self.asking) |*job| {
+        for (Job.kinds) |kind| {
+            const job = &(self.running(kind).* orelse continue);
             if (job.fd < 0) {
-                if (ended(job.pid)) |how| self.endAsk(how);
-            } else if (now() - job.started > ask_limit) {
-                // Its fd is closed here; `abandon` must not free what `endAsk` still reads.
-                _ = c.kill(job.pid, .KILL);
-                _ = c.close(job.fd);
-                job.fd = -1;
-                if (self.orphans_len < self.orphans.len) {
-                    self.orphans[self.orphans_len] = job.pid;
-                    self.orphans_len += 1;
-                }
-                self.endAsk(.{ .ok = false, .how = "did not finish, and was killed" });
+                if (ended(job.pid)) |how| self.endJob(kind, how);
+                continue;
             }
-        }
-        if (self.changing) |*job| {
-            if (job.fd < 0) {
-                if (ended(job.pid)) |how| self.endChange(how);
+            if (now() - job.started <= kind.limit() orelse continue) continue;
+            // Its fd is closed here; `abandon` must not free what `endJob` still reads.
+            _ = c.kill(job.pid, .KILL);
+            _ = c.close(job.fd);
+            job.fd = -1;
+            if (self.orphans_len < self.orphans.len) {
+                self.orphans[self.orphans_len] = job.pid;
+                self.orphans_len += 1;
             }
+            self.endJob(kind, .{ .ok = false, .how = "did not finish, and was killed" });
         }
-        if (self.changing == null and self.changes_len > 0) {
+        if (self.running(.change).* == null and self.changes_len > 0) {
             const next = self.changes[0];
             std.mem.copyForwards(Change, self.changes[0 .. self.changes_len - 1], self.changes[1..self.changes_len]);
             self.changes_len -= 1;
@@ -1991,27 +2019,30 @@ const Host = struct {
             // INVARIANT: an answer asked for before this change must not undo what the row shows after it.
             self.gen += 1;
             self.unheard = true;
-            self.changing = self.start(&argv);
-            if (self.changing) |*job| job.what = @tagName(next.verb);
-            if (self.changing == null) self.say("the host could not run boxstep");
-        } else if (self.asking == null and self.changing == null and self.client != null and self.on_show == null and now() >= self.ask_due) {
+            const slot = self.running(.change);
+            slot.* = self.start(&argv);
+            if (slot.*) |*job| job.what = @tagName(next.verb) else self.say("the host could not run boxstep");
+        } else if (self.running(.overview).* == null and self.running(.change).* == null and self.client != null and self.on_show == null and now() >= self.ask_due) {
             self.ask_due = now() + ask_every;
             const argv = [_:null]?[*:0]const u8{ "boxstep", "overview", "--json" };
-            self.asking = self.start(&argv);
+            self.running(.overview).* = self.start(&argv);
         }
     }
 
     /// How long the loop may wait before `tick` has something to do, in ms; -1 for ever.
-    fn untilTick(self: *const Host) c_int {
+    fn untilTick(self: *Host) c_int {
         const never = std.math.maxInt(i64);
         var at: i64 = never;
         const soon = now() + 3; // a run that has printed all it will exits a moment later
-        if (self.asking) |job| at = @min(at, if (job.fd < 0) soon else job.started + ask_limit);
-        if (self.changing) |job| {
-            if (job.fd < 0) at = @min(at, soon);
-        } else if (self.changes_len > 0) {
-            at = now();
-        } else if (self.asking == null and self.client != null and self.on_show == null) at = @min(at, self.ask_due);
+        for (Job.kinds) |kind| {
+            const job = self.running(kind).* orelse continue;
+            if (job.fd < 0) at = @min(at, soon) else if (kind.limit()) |limit| at = @min(at, job.started + limit);
+        }
+        if (self.running(.change).* == null) {
+            if (self.changes_len > 0) {
+                at = now();
+            } else if (self.running(.overview).* == null and self.client != null and self.on_show == null) at = @min(at, self.ask_due);
+        }
         if (self.orphans_len > 0) at = @min(at, now() + 200);
         if (at == never) return -1;
         return @intCast(std.math.clamp(at - now(), 0, 60_000));
@@ -2224,9 +2255,9 @@ const Host = struct {
         // A run of `boxstep` is this process's child, and the new host would not know to wait
         // for it. A query is ended, and the new host asks again; a change has finished by now
         // (`serve` holds an upgrade back until it has).
-        if (self.asking) |*job| {
-            self.abandon(job);
-            self.asking = null;
+        for (&self.jobs) |*slot| {
+            if (slot.*) |*job| self.abandon(job);
+            slot.* = null;
         }
         for (self.orphans[0..self.orphans_len]) |pid| {
             var status: c_int = 0;
@@ -3106,16 +3137,16 @@ pub fn serve(taking_over: bool) ServeError!u8 {
         host.tick();
         // What a finished run changed is shown now, not after the next thing to wake the loop.
         if (host.dirty) host.draw();
-        // Four fixed slots, then one for each caller, then one for each terminal. A slot of -1
-        // has nothing to watch, and poll skips a negative descriptor.
-        const fixed = 4;
+        // The listener, the client and a slot for each kind of run, then one for each caller, then
+        // one for each terminal. A slot of -1 has nothing to watch, and poll skips it.
+        const runs = 2;
+        const fixed = runs + Job.kinds.len;
         const callers = host.callers.len;
         const count = fixed + callers + host.terms.len;
         if (fds.len < count) fds = alloc.realloc(fds, count) catch return error.SocketFailed;
         fds[0] = .{ .fd = listener, .events = c.POLL.IN, .revents = 0 };
         fds[1] = .{ .fd = if (host.client) |cl| cl.fd else -1, .events = c.POLL.IN, .revents = 0 };
-        fds[2] = .{ .fd = if (host.asking) |job| job.fd else -1, .events = c.POLL.IN, .revents = 0 };
-        fds[3] = .{ .fd = if (host.changing) |job| job.fd else -1, .events = c.POLL.IN, .revents = 0 };
+        for (host.jobs, fds[runs..fixed]) |slot, *fd| fd.* = .{ .fd = if (slot) |job| job.fd else -1, .events = c.POLL.IN, .revents = 0 };
         for (host.callers, 0..) |caller, i| fds[fixed + i] = .{ .fd = caller.fd, .events = c.POLL.IN, .revents = 0 };
         for (host.terms, 0..) |term, i| fds[fixed + callers + i] = .{ .fd = term.pty.master, .events = c.POLL.IN, .revents = 0 };
         // With nothing in it and no one asking, a host has no reason to stay.
@@ -3135,8 +3166,10 @@ pub fn serve(taking_over: bool) ServeError!u8 {
         }
         if (host.done != null) break;
 
-        if (fds[2].revents != 0 and fds[2].fd >= 0 and host.asking != null and host.asking.?.fd == fds[2].fd) Host.hear(&host.asking.?);
-        if (fds[3].revents != 0 and fds[3].fd >= 0 and host.changing != null and host.changing.?.fd == fds[3].fd) Host.hear(&host.changing.?);
+        for (&host.jobs, fds[runs..fixed]) |*slot, fd| {
+            const job = &(slot.* orelse continue);
+            if (fd.revents != 0 and fd.fd >= 0 and job.fd == fd.fd) Host.hear(job);
+        }
 
         if (fds[1].revents != 0 and host.client != null and host.client.?.fd == fds[1].fd) {
             const got = sys.readSome(fds[1].fd, &buf);
@@ -3165,7 +3198,7 @@ pub fn serve(taking_over: bool) ServeError!u8 {
 
         if (host.terms.len > 0) had_terminal = true;
         // INVARIANT: a change in flight is never cut short: an upgrade waits for it.
-        if (host.becoming != null and host.changing == null and host.changes_len == 0) {
+        if (host.becoming != null and host.running(.change).* == null and host.changes_len == 0) {
             const to = host.becoming.?;
             const why = host.handOver(listener, &to); // comes back only when it could not
             if (host.becoming_for >= 0) {
