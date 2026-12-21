@@ -109,6 +109,31 @@ const Term = struct {
     settled: bool = true,
     /// A shell: the agent whose view he came into it from, which is where up goes from it.
     via: list_zig.Id = .{},
+    /// What was typed and its program has not taken yet, from `owed_from` on.
+    owed: render.Out = .{ .alloc = alloc },
+    owed_from: usize = 0,
+
+    /// Past this what is typed to a program that does not read is dropped.
+    const owed_most = 16 * 1024 * 1024;
+
+    /// Everything typed to the program goes through here. INVARIANT: it never waits. A program
+    /// that does not read must not stop the host, and with it every other terminal.
+    fn give(self: *Term, bytes: []const u8) void {
+        const taken = if (self.owed.len == 0) sys.offer(self.pty.master, bytes) else 0;
+        const rest = bytes[taken..];
+        if (rest.len == 0 or self.owed.len + rest.len > owed_most) return;
+        self.owed.add(rest);
+        self.owed.failed = false; // out of memory: this much is lost, and the next key is not
+    }
+
+    /// The program can take more of what it is owed.
+    fn giveOwed(self: *Term) void {
+        self.owed_from += sys.offer(self.pty.master, self.owed.slice()[self.owed_from..]);
+        if (self.owed_from < self.owed.len) return;
+        self.owed.deinit();
+        self.owed = .{ .alloc = alloc };
+        self.owed_from = 0;
+    }
 
     /// What a key the operator pressed does to an agent's status, when no hook will say.
     ///
@@ -797,6 +822,7 @@ const Host = struct {
         if (self.on == term) self.on = null;
         if (self.before == term) self.before = null;
         term.screen.deinit();
+        term.owed.deinit();
         if (ws.last == term) ws.last = null;
         alloc.destroy(term);
         std.mem.copyForwards(*Term, self.terms[index .. self.terms.len - 1], self.terms[index + 1 ..]);
@@ -851,6 +877,11 @@ const Host = struct {
         // on macOS. Either way the terminal is over.
         if (got == null or got.?.len == 0) return self.close(index);
         term.parser.feed(&term.screen, got.?);
+        if (term.screen.reply_len > 0) {
+            // One that asks and does not read gets no more answers until it has read some.
+            if (term.owed.len == 0) term.give(term.screen.reply[0..term.screen.reply_len]);
+            term.screen.reply_len = 0;
+        }
         // A terminal out of view can still change what is in view: its title is on the status line.
         self.dirty = true;
     }
@@ -1002,7 +1033,7 @@ const Host = struct {
         if (bytes.len == 0 or self.terms.len == 0) return;
         self.fold(); // any other key folds the row, and still does what it does
         const term = self.terms[self.active];
-        sys.writeAll(term.pty.master, bytes) catch {};
+        term.give(bytes);
         const before = term.status;
         term.guess(bytes);
         if (term.status != before) {
@@ -1492,7 +1523,7 @@ const Host = struct {
         // The line and its enter in one write, so nothing else he does can come between them.
         const typed = std.mem.concat(alloc, u8, &.{ line, "\r" }) catch return "the host is out of memory";
         defer alloc.free(typed);
-        sys.writeAll(term.pty.master, typed) catch return "its agent's terminal did not take it";
+        term.give(typed);
         self.spent(made.id, made.verb);
         if (made.verb == .discuss) {
             // INVARIANT: BOX-15 AC26, AC27. The reply is read in the terminal; nothing is recorded.
@@ -2309,6 +2340,43 @@ const Host = struct {
 
     const Ended = struct { ok: bool, how: []const u8 };
 
+    /// Takes out of the environment what a surface this host was started in put there for its own
+    /// panes: a program here is in none of them. `boxstep inherited` names them. This waits, for
+    /// two seconds at most, and is for a host that is starting. Failing changes nothing.
+    fn leaveOuter(self: *Host) void {
+        const argv = [_:null]?[*:0]const u8{ "boxstep", "inherited", "--json" };
+        var job = self.start(&argv) orelse return;
+        const until = now() + 2000;
+        while (job.fd >= 0 and now() < until) {
+            var fds = [_]c.pollfd{.{ .fd = job.fd, .events = c.POLL.IN, .revents = 0 }};
+            if (sys.wait(&fds, @intCast(@max(until - now(), 0))) > 0) hear(&job);
+        }
+        var how = ended(job.pid);
+        while (how == null and job.fd < 0 and now() < until) : (how = ended(job.pid)) {
+            const nap: c.timespec = .{ .sec = 0, .nsec = std.time.ns_per_ms };
+            _ = c.nanosleep(&nap, null);
+        }
+        const end = how orelse {
+            sys.writeAll(2, "boxstep inherited --json did not finish, and was killed\n") catch {};
+            return self.abandon(&job);
+        };
+        defer job.said.deinit();
+        if (job.fd >= 0) _ = c.close(job.fd);
+        const Names = struct { names: []const []const u8 };
+        const parsed = if (end.ok) std.json.parseFromSlice(Names, alloc, job.said.slice(), .{ .ignore_unknown_fields = true, .allocate = .alloc_always }) catch null else null;
+        const found = parsed orelse {
+            var buf: [200]u8 = undefined;
+            const last = lastLine(job.said.slice());
+            sys.writeAll(2, std.fmt.bufPrint(&buf, "boxstep inherited --json {s}: {s}\n", .{ end.how, last[0..@min(last.len, 120)] }) catch "boxstep inherited failed\n") catch {};
+            return;
+        };
+        defer found.deinit();
+        for (found.value.names) |name| {
+            const named = sys.Path.from("{s}", .{name}) catch continue;
+            _ = sys.unsetenv(named.z());
+        }
+    }
+
     /// How a run ended, or null while it is still going. Never waits.
     fn ended(pid: c.pid_t) ?Ended {
         var status: c_int = 0;
@@ -2619,7 +2687,7 @@ const Host = struct {
                 's' => {
                     // As if typed there: the bytes, and nothing added. The caller sends the
                     // enter that submits a line as a call of its own.
-                    sys.writeAll(term.pty.master, args[1]) catch return "the terminal did not take it";
+                    term.give(args[1]);
                     out.add("{}");
                 },
                 else => {
@@ -3610,6 +3678,7 @@ pub fn serve(taking_over: bool) ServeError!u8 {
         _ = c.close(listener);
         _ = c.unlink(path.z());
     }
+    host.leaveOuter();
 
     var buf: [16 * 1024]u8 = undefined;
     var fds: []c.pollfd = &.{};
@@ -3622,17 +3691,21 @@ pub fn serve(taking_over: bool) ServeError!u8 {
         // What a finished run changed is shown now, not after the next thing to wake the loop.
         if (host.dirty) host.draw();
         // The listener, the client and a slot for each kind of run, then one for each caller, then
-        // one for each terminal. A slot of -1 has nothing to watch, and poll skips it.
+        // two for each terminal: what it prints, and what it is owed. A slot of -1 has nothing to watch, and poll skips it.
         const runs = 2;
         const fixed = runs + Job.kinds.len;
         const callers = host.callers.len;
-        const count = fixed + callers + host.terms.len;
+        const owing = fixed + callers + host.terms.len;
+        const count = owing + host.terms.len;
         if (fds.len < count) fds = alloc.realloc(fds, count) catch return error.SocketFailed;
         fds[0] = .{ .fd = listener, .events = c.POLL.IN, .revents = 0 };
         fds[1] = .{ .fd = if (host.client) |cl| cl.fd else -1, .events = c.POLL.IN, .revents = 0 };
         for (host.jobs, fds[runs..fixed]) |slot, *fd| fd.* = .{ .fd = if (slot) |job| job.fd else -1, .events = c.POLL.IN, .revents = 0 };
         for (host.callers, 0..) |caller, i| fds[fixed + i] = .{ .fd = caller.fd, .events = c.POLL.IN, .revents = 0 };
-        for (host.terms, 0..) |term, i| fds[fixed + callers + i] = .{ .fd = term.pty.master, .events = c.POLL.IN, .revents = 0 };
+        for (host.terms, 0..) |term, i| {
+            fds[fixed + callers + i] = .{ .fd = term.pty.master, .events = c.POLL.IN, .revents = 0 };
+            fds[owing + i] = .{ .fd = if (term.owed.len > 0) term.pty.master else -1, .events = c.POLL.OUT, .revents = 0 };
+        }
         // With nothing in it and no one asking, a host has no reason to stay.
         const idle = host.terms.len == 0 and host.client == null and callers == 0;
         const woke = sys.wait(fds[0..count], if (idle) 5000 else host.untilTick());
@@ -3642,8 +3715,10 @@ pub fn serve(taking_over: bool) ServeError!u8 {
             continue;
         }
 
+        for (host.terms, fds[owing..count]) |term, fd| if (fd.revents != 0) term.giveOwed();
+
         // Terminals first, last to first, so one that closes does not move those still to look at.
-        var i = count;
+        var i = owing;
         while (i > fixed + callers and host.done == null) {
             i -= 1;
             if (fds[i].revents != 0) host.onTerminal(i - fixed - callers, &buf);

@@ -22,6 +22,7 @@ pub extern "c" fn cfmakeraw(settings: *Termios) void;
 /// "Change once pending output is written": 1 on Linux and macOS. The other choice, FLUSH, also
 /// throws away input not yet read, which would lose what was typed while the client started.
 pub const TCSADRAIN = 1;
+pub extern "c" fn unsetenv(name: [*:0]const u8) c_int;
 pub extern "c" fn setenv(name: [*:0]const u8, value: [*:0]const u8, overwrite: c_int) c_int;
 /// Runs a program found on PATH, with the environment as it stands.
 pub extern "c" fn execvp(file: [*:0]const u8, argv: [*:null]const ?[*:0]const u8) c_int;
@@ -121,6 +122,17 @@ pub fn writeAll(fd: c_int, bytes: []const u8) error{WriteFailed}!void {
         }
         done += @intCast(n);
     }
+}
+
+/// Writes what `fd` takes of `bytes` at once and returns how many that was. It never waits.
+pub fn offer(fd: c_int, bytes: []const u8) usize {
+    const flags = c.fcntl(fd, c.F.GETFL, @as(c_int, 0));
+    if (flags < 0) return 0;
+    const waits_not: c_int = @bitCast(c.O{ .NONBLOCK = true });
+    if (c.fcntl(fd, c.F.SETFL, flags | waits_not) < 0) return 0;
+    defer _ = c.fcntl(fd, c.F.SETFL, flags);
+    const n = c.write(fd, bytes.ptr, bytes.len);
+    return if (n > 0) @intCast(n) else 0;
 }
 
 /// Reads once. Returns the bytes read, an empty slice at the end of the stream, or null when the

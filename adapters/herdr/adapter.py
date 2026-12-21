@@ -13,6 +13,15 @@ def placement(env):
     return {"surface": NAME, "pane": pane} if pane else None
 
 
+def inherited(env):
+    """The variables herdr gives a program in one of its panes, for whoever starts a terminal that
+    is in none of them. herdr's own hook reports a session to the pane these name."""
+    names = [name for name in env if name.startswith("HERDR_")]
+    if env.get("TERM_PROGRAM") == NAME:
+        names += [name for name in ("TERM_PROGRAM", "TERM_PROGRAM_VERSION") if name in env]
+    return sorted(names)
+
+
 def _binary(env):
     # HERDR_BIN_PATH names the server's own binary, which can be gone after an upgrade
     for path in (env.get("HERDR_BIN_PATH"), shutil.which("herdr", path=env.get("PATH")),

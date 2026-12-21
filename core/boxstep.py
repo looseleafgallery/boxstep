@@ -30,6 +30,7 @@ Usage:
   boxstep line HANDLE N@V go|no|answer|discuss|drop --json [-- WORDS]
                                  the one line that says so to thread N as its version V put it, and
                                  the session to type it into; from a terminal only, and it types nothing
+  boxstep inherited --json       the environment's variables that say which pane a caller is in
   boxstep pin HANDLE [N]         pins an agent, or its thread N; from a terminal only
   boxstep unpin HANDLE [N]       ends that pin
   boxstep seen HANDLE N          the operator saw how pinned thread N came out: its pin ends
@@ -1246,6 +1247,14 @@ def cmd_overview():
     return 0
 
 
+def cmd_inherited():
+    """The variables of the caller's environment that a surface sets for its own panes, as each
+    surface's adapter names them. The terminal host starts its programs without them."""
+    names = {name for mod in adapters() for name in getattr(mod, "inherited", lambda env: [])(os.environ)}
+    print(json.dumps({"version": 1, "names": sorted(names)}))
+    return 0
+
+
 CARD_VERSION = 1
 LINE_VERSION = 1
 # A card's fields that `card` gives a place of their own, or that are the store's own.
@@ -1423,6 +1432,8 @@ def main(argv):
         return cmd_ready()
     if argv == ["overview", "--json"]:
         return cmd_overview()
+    if argv == ["inherited", "--json"]:
+        return cmd_inherited()
     if argv[:1] == ["card"] and len(argv) == 4 and argv[3] == "--json":
         return cmd_card(argv[1], argv[2])
     if argv[:1] == ["line"]:

@@ -529,6 +529,15 @@ class CommandTest(unittest.TestCase):
         return subprocess.run([sys.executable, os.path.join(HERE, "boxstep.py"), *args], input=stdin,
                               capture_output=True, text=True, env=dict(self.env, **env))
 
+    def test_inherited_names_the_variables_each_surface_says_are_its_own(self):
+        fake = os.path.join(self.tmp.name, "adapters")
+        for name, body in (("surf", "def inherited(env):\n    return [n for n in env if n.startswith('SURF_')]\n"), ("plain", "")):
+            os.makedirs(os.path.join(fake, name))
+            with open(os.path.join(fake, name, "adapter.py"), "w") as f:
+                f.write("NAME = %r\n%s" % (name, body))
+        out = self.boxstep("inherited", "--json", BOXSTEP_ADAPTERS=fake, SURF_PANE="p1", SURF_ENV="1")
+        self.assertEqual((out.returncode, json.loads(out.stdout)), (0, {"version": 1, "names": ["SURF_ENV", "SURF_PANE"]}))
+
     def hook(self, **payload):
         return self.boxstep("hook", "claude-code", stdin=json.dumps(payload))
 

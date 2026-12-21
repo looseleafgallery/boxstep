@@ -1,6 +1,6 @@
 # Terminal host handoff
 
-Updated 2026-12-21T21:25Z.
+Updated 2026-12-21T23:20Z.
 
 ## State
 
@@ -178,6 +178,18 @@ Stages 1 to 5 and 7 of [`docs/terminal-host.md`](../docs/terminal-host.md).
   an agent, and one whose session is in no terminal here, has no first row, and its first
   line says `no session` or `not here`), `holds N`, the footer (BOX-16), colour (BOX-19).
   `core/ui.py`'s own agent view, with its tabs, is untouched: it is what `boxstep ui` shows.
+- What a program asks its terminal (2026-12-21T23:20Z), 0.8.1. The host answered nothing, so fish 4 waited ten
+  seconds in every new terminal; the tests only ran `/bin/sh`. `screen.zig` (`answer`) now keeps
+  the reply to `ESC [ c`, `ESC [ 5 n` and `ESC [ 6 n`, and `onTerminal` types it back.
+  All that is typed to a program goes through `Term.give`, which never waits: what the program
+  does not take is owed to it (`Term.owed`) and goes as it reads. Before, a key to a program that
+  read nothing, once its queue of about a thousand bytes was full, stopped the whole host.
+  The
+  secondary attributes, the version and the kitty keyboard query are not answered; a program that
+  asks those asks `ESC [ c` last, so as not to wait. And a host started inside another surface no
+  longer hands its terminals that surface's variables (`leaveOuter`, `boxstep inherited --json`).
+  The session id of a harness it was started from is kept: dropping it would let a host an agent
+  started answer for the operator.
 - The card of BOX-15 (2026-12-21T21:25Z). The host draws a thread's card itself; `Host.card` is a
   `Carded` and no longer a terminal. `src/card.zig` is the screen: its text wrapped, where he
   is in it, what is open at its end, its footer, and what each key does (`key` gives back an
@@ -314,6 +326,7 @@ presentation phase is where they get looked at properly.
 - `nothing sent: <why>` can be longer than a narrow window and ends in `…` there.
 - An answer sent while the agent's prompt box holds a draft is added to that draft, so its hook
   records nothing. The card then offers the answer again after 5 seconds of a quiet agent.
+- What a program has not yet taken of what was typed to it is lost at an upgrade, and past 16 MB.
 - What was typed on a card and not sent, and what was sent and not yet recorded, are not
   carried across an upgrade.
 - A host started from inside an agent's session passes that session on to `boxstep line`, which
