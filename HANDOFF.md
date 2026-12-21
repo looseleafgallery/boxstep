@@ -1,6 +1,6 @@
 # boxstep handoff
 
-Updated 2026-12-15T20:07Z.
+Updated 2026-12-21T15:19Z.
 
 ## State
 
@@ -16,12 +16,16 @@ Updated 2026-12-15T20:07Z.
   `/` to find. Right on a thread opens its card, which is still `core/ui.py`, run for that one
   thread (`boxstep ui --kind threads --thread`), until BOX-15. Not built: `holds N`, which the
   operator will come back to. Detail: `host/HANDOFF.md`, `core/HANDOFF.md`.
+- **BOX-13, the agent's view** (2026-12-21T15:19Z): right on an agent in the agents list draws that
+  agent's view, the same list component with other rows: `go to agent →`, its open threads,
+  and the shells of its workspace under `terminals`. alt+`v` goes up to it from a terminal.
+  Not built: `start agent →` for an agent with no session, which is BOX-17's by the
+  operator's ruling. `core/ui.py`'s tabbed agent view is untouched. Detail: `host/HANDOFF.md`.
 - **BOX-18, the keys** (2026-12-15T01:24Z): one map, in `host/src/keys.zig`. Every key of boxstep's is
   pressed with alt held or after alt+`/`; ctrl-b is the program's again, and with it went the
   detach key, the workspace keys and the terminal numbers. Ten of the fourteen act (threads,
-  agents, back, the terminals, next, go to, pin, a shell, look back, the keys page); `a`, `x`,
-  `r` and `v` are taken and wait for BOX-17 and BOX-13. The lists are still `boxstep ui` in a
-  terminal. Detail: `host/HANDOFF.md`.
+  agents, back, the terminals, next, go to, pin, a shell, look back, the keys page); `a`, `x`
+  and `r` are taken and wait for BOX-17 (`v` acts since BOX-13). Detail: `host/HANDOFF.md`.
 - **The move off herdr has begun** (2026-12-12T00:38Z). The operator decided boxstep will host
   its own terminals: a long-running host process that owns the pseudo-terminals and draws them,
   a thin client, and the store as it is, with workspaces (a folder, its agents and the operator's

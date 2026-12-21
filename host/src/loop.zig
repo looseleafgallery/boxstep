@@ -105,6 +105,8 @@ const Term = struct {
     /// then it is not counted as `ready`: the store may be about to say it `asked`, and a
     /// count must not go up and back.
     settled: bool = true,
+    /// A shell: the agent whose view he came into it from, which is where up goes from it.
+    via: list_zig.Id = .{},
 
     /// What a key the operator pressed does to an agent's status, when no hook will say.
     ///
@@ -134,8 +136,9 @@ const Term = struct {
 const paste_start = "\x1b[200~";
 const paste_stop = "\x1b[201~";
 
-/// The lists the host draws over the terminal in view.
-const List = enum { threads, agents };
+/// The lists the host draws over the terminal in view. The last is one agent's view: the same
+/// list, with that agent's rows (`Host.viewed`).
+const List = enum { threads, agents, agent };
 
 /// What boxstep draws over the terminal in view, the topmost of it. Under any of them a bare
 /// key is boxstep's.
@@ -415,7 +418,9 @@ const Host = struct {
     listed: ?List = null,
     /// What he has done in each list. It is kept while he is in a row he went into; a list he
     /// opens afresh starts on its first row.
-    list_state: [2]list_zig.State = .{ .{}, .{} },
+    list_state: [3]list_zig.State = .{ .{}, .{}, .{} },
+    /// The agent the view is of, as its row in the agents list names it.
+    viewed: list_zig.Id = .{},
     /// A terminal a host of the version before ran a list in: hung up on once this host is in
     /// its place (`serve`).
     leftover: ?*Term = null,
@@ -942,9 +947,10 @@ const Host = struct {
                 self.keys_page = true;
                 self.dirty = true;
             },
+            .up => self.goUp(),
             // Taken, so the map is boxstep's whole; what each does is not built yet: the new
-            // agent list, the close and the rename of BOX-17, the agent's view of BOX-13.
-            .agent, .close, .rename, .up => {},
+            // agent list, the close and the rename of BOX-17.
+            .agent, .close, .rename => {},
         }
     }
 
@@ -1154,6 +1160,7 @@ const Host = struct {
         return switch (kind) {
             .threads => self.threadsModel(arena),
             .agents => self.agentsModel(arena),
+            .agent => self.viewModel(arena),
         };
     }
 
@@ -1222,14 +1229,13 @@ const Host = struct {
         for (agents) |agent| {
             if (n == found.len) break;
             const term = self.termOf(agent);
-            const doing: Word = if (term) |held_in| self.wordOf(held_in) else if (agent.asked > 0) .asked else .none;
-            const since: f64 = if (doing == .asked) agent.asked_since orelse 0 else if (term) |held_in| @floatFromInt(held_in.since) else 0;
+            const doing = self.doingOf(agent, term);
             found[n] = self.agentRow(arena, .{
                 .name = agent.handle,
                 .handle = agent.handle,
                 .term = term,
-                .doing = doing,
-                .since = since,
+                .doing = doing.word,
+                .since = doing.since,
                 .pinned_at = agent.pinned_at,
                 .task = if (term) |held_in| held_in.screen.title[0..held_in.screen.title_len] else if (agent.session == null) "no session" else "not here",
                 .place = if (term) |held_in| held_in.workspace.name.slice() else agent.workspace orelse "",
@@ -1310,7 +1316,7 @@ const Host = struct {
                 .name = agent.name,
                 .can_pin = agent.handle.len > 0,
                 .pinned = pinned,
-                .can_open = agent.term != null,
+                .can_open = true,
             },
         };
     }
@@ -1330,8 +1336,11 @@ const Host = struct {
             .down => list_zig.move(arena.allocator(), model, state, 1),
             .page_up => list_zig.move(arena.allocator(), model, state, -page),
             .page_down => list_zig.move(arena.allocator(), model, state, page),
-            // Left clears what was typed to find; with nothing typed it leaves the list.
-            .out => if (!list_zig.out(state)) self.leaveList(),
+            // Left clears what was typed to find; with nothing typed it leaves the list, and
+            // an agent's view for the list it is under.
+            .out => if (!list_zig.out(state)) {
+                if (kind == .agent) self.leaveView() else self.leaveList();
+            },
             .in => {
                 const row = list_zig.current(arena.allocator(), model, state) orelse return;
                 list_zig.enter(state);
@@ -1342,15 +1351,17 @@ const Host = struct {
                 if (state.finding) return list_zig.typeIn(arena.allocator(), model, state, bytes);
                 if (bytes.len != 1) return;
                 switch (keys_zig.inList(bytes[0]) orelse return) {
-                    .find => list_zig.find(state),
+                    // INVARIANT: BOX-16 AC9. There is no find in an agent's view.
+                    .find => if (kind != .agent) list_zig.find(state),
                     .pin => self.pin(),
                 }
             },
         }
     }
 
-    /// Right or enter on a row. A thread's card opens; an agent's terminal comes into view, and
-    /// so does a workspace's. An agent with no terminal here has nowhere to go.
+    /// Right or enter on a row. A thread's card opens; an agent's view is drawn; a workspace's
+    /// terminal comes into view. In an agent's view the first row is its terminal, and a
+    /// shell's row is that shell.
     fn goIn(self: *Host, kind: List, arena: std.mem.Allocator, model: list_zig.Model, row: list_zig.Row) void {
         switch (row.id.tag) {
             .thread => {
@@ -1361,14 +1372,219 @@ const Host = struct {
                 if (self.openCard(thread.agent, thread.number, kind) and outcome) self.change(.seen, thread.agent, thread.number);
             },
             .agent => {
-                if (row.id.also == 0) return;
-                for (self.terms, 0..) |term, i| {
-                    if (term.pty.id == row.id.also) return self.view(i);
-                }
+                list_zig.acted(&self.list_state[@backingInt(kind)]); // back out of the view is this row
+                self.showView(row.id);
+            },
+            .action => {
+                const term = self.agentOfId(self.viewed).term orelse return;
+                self.view(std.mem.indexOfScalar(*Term, self.terms, term) orelse return);
+            },
+            .terminal => {
+                const term = self.termWith(row.id.also) orelse return;
+                term.via = self.viewed;
+                self.view(std.mem.indexOfScalar(*Term, self.terms, term) orelse return);
             },
             .workspace => if (self.workspaceNamed(row.id.text())) |ws| self.viewWorkspace(ws),
-            .none, .action => {},
+            .none => {},
         }
+    }
+
+    // ---- an agent's view
+
+    /// One agent as the store and the host know it now. Either may not: an agent with no
+    /// session here has no terminal, and a session the store has not named has no fact.
+    const Agent = struct { fact: ?AgentFact = null, term: ?*Term = null };
+
+    fn termWith(self: *const Host, id: u64) ?*Term {
+        for (self.terms) |term| {
+            if (id != 0 and term.pty.id == id) return term;
+        }
+        return null;
+    }
+
+    /// The agent a row of the agents list stands for: by its name when the store gave it one,
+    /// else by the terminal its session is in.
+    fn agentOfId(self: *const Host, id: list_zig.Id) Agent {
+        if (id.tag != .agent) return .{};
+        if (id.len == 0) {
+            const term = self.termWith(id.also) orelse return .{};
+            return if (term.session_len == 0) .{} else .{ .fact = self.agentOf(term), .term = term };
+        }
+        const facts = self.facts orelse return .{};
+        for (facts.value.agents) |agent| {
+            if (std.mem.eql(u8, agent.handle, id.key[0..id.len])) return .{ .fact = agent, .term = self.termOf(agent) };
+        }
+        return .{};
+    }
+
+    /// The workspace an agent is in, when this host has it.
+    fn placeOf(self: *const Host, who: Agent) ?*Workspace {
+        if (who.term) |term| return term.workspace;
+        const fact = who.fact orelse return null;
+        return self.workspaceNamed(fact.workspace orelse return null);
+    }
+
+    const Doing = struct { word: Word, since: f64 };
+
+    /// What an agent is doing and since when, as its row says it in the list and in its view.
+    fn doingOf(self: *const Host, fact: ?AgentFact, term: ?*const Term) Doing {
+        const asked = if (fact) |agent| agent.asked > 0 else false;
+        const word: Word = if (term) |held_in| self.wordOf(held_in) else if (asked) .asked else .none;
+        const since: f64 = if (word == .asked and fact != null) fact.?.asked_since orelse 0 else if (term) |held_in| @floatFromInt(held_in.since) else 0;
+        return .{ .word = word, .since = since };
+    }
+
+    /// The name on the view's first line: the agent's, or its program's until the store names it.
+    fn viewedName(self: *const Host) []const u8 {
+        const who = self.agentOfId(self.viewed);
+        if (who.fact) |fact| return fact.handle;
+        if (who.term) |term| return term.name[0..term.name_len];
+        return self.viewed.key[0..self.viewed.len];
+    }
+
+    /// An agent's view: the way in to it, its open threads, and the shells of its workspace.
+    /// INVARIANT: BOX-13 AC11. A closed thread is not here, but a pinned outcome not yet seen.
+    fn viewModel(self: *const Host, arena: std.mem.Allocator) list_zig.Model {
+        const who = self.agentOfId(self.viewed);
+        const handle: []const u8 = if (who.fact) |fact| fact.handle else "";
+        const place: []const u8 = if (who.term) |term| term.workspace.name.slice() else if (who.fact) |fact| fact.workspace orelse "" else "";
+        // With no terminal here there is no way in, and the first line says which it lacks.
+        const lacks: []const u8 = if (who.term != null or who.fact == null) "" else if (who.fact.?.session == null) "no session" else "not here";
+        var model: list_zig.Model = .{
+            .title = self.viewedName(),
+            .title_right = if (lacks.len == 0) place else if (place.len == 0) lacks else std.fmt.allocPrint(arena, "{s}   {s}", .{ place, lacks }) catch lacks,
+            .sections = &.{},
+            .empty = if (lacks.len > 0) std.fmt.allocPrint(arena, "{s}, and no open threads", .{lacks}) catch lacks else self.emptyText("no longer listed"),
+        };
+        const threads: []const ThreadFact = if (self.facts) |facts| facts.value.threads else &.{};
+        const found = arena.alloc(Listed, 1 + threads.len + self.terms.len) catch return model;
+        const at = wall();
+        var n: usize = 0;
+        if (who.term) |term| {
+            const doing = self.doingOf(who.fact, term);
+            found[n] = .{
+                .section = 0,
+                .thing = .{ .pinned = false, .order = 0, .said = "", .about = "" },
+                .row = .{
+                    .id = list_zig.Id.of(.action, "go", 0),
+                    .who = "go to agent \u{2192}",
+                    .what = term.screen.title[0..term.screen.title_len],
+                    .when = if (doing.word == .none) "" else ago(arena, @tagName(doing.word), doing.since, at),
+                    .can_pin = handle.len > 0,
+                    .pinned = who.fact != null and who.fact.?.pinned_at != null,
+                    .can_open = true,
+                },
+            };
+            n += 1;
+        }
+        for (threads) |thread| {
+            if (handle.len == 0 or !std.mem.eql(u8, thread.agent, handle)) continue;
+            const state = std.meta.stringToEnum(enum { asked, ruled, blocked, done, dropped }, thread.state) orelse continue;
+            if ((state == .done or state == .dropped) and !thread.ready) continue;
+            found[n] = .{
+                .section = switch (state) {
+                    .asked => 1,
+                    .done, .dropped => 2,
+                    .ruled => 3,
+                    .blocked => 4,
+                },
+                // Oldest first and nothing else: here a pin is a fact on the row, not a place.
+                .thing = .{ .pinned = false, .order = thread.since, .whose = thread.agent, .number = std.fmt.parseInt(u64, thread.number, 10) catch 0, .said = "", .about = "" },
+                .row = .{
+                    .id = list_zig.Id.of(.thread, std.fmt.allocPrint(arena, "{s}#{s}", .{ thread.agent, thread.number }) catch continue, 0),
+                    .who = std.fmt.allocPrint(arena, "#{s}", .{thread.number}) catch continue,
+                    .kind = thread.kind,
+                    .what = thread.title,
+                    .when = ago(arena, if (state == .blocked) "asked" else thread.state, thread.since, at),
+                    .can_pin = true,
+                    .pinned = thread.pinned_at != null,
+                    .can_open = true,
+                    .asks = state == .asked,
+                },
+            };
+            n += 1;
+        }
+        // INVARIANT: BOX-17 AC5. Every shell of its workspace is a row here, so none is without a way in.
+        if (self.placeOf(who)) |ws| {
+            for (self.terms) |term| {
+                if (term.workspace != ws or term.session_len > 0 or term.card) continue;
+                found[n] = .{
+                    .section = 5,
+                    .thing = .{ .pinned = false, .order = @floatFromInt(term.pty.id), .said = "", .about = "" },
+                    .row = .{
+                        .id = list_zig.Id.of(.terminal, "", term.pty.id),
+                        .who = std.fmt.allocPrint(arena, "{s} \u{2192}", .{term.name[0..term.name_len]}) catch continue,
+                        .can_open = true,
+                    },
+                };
+                n += 1;
+            }
+        }
+        std.mem.sort(Listed, found[0..n], {}, Listed.before);
+        const rows = arena.alloc(list_zig.Row, n) catch return model;
+        var counted: [6]usize = @splat(0);
+        for (found[0..n], rows) |one, *row| {
+            row.* = one.row;
+            counted[one.section] += 1;
+        }
+        // An outcome not yet seen follows the threads that ask, in their section.
+        const names = [_][]const u8{ "", "ready for you", "ruled, not done", "held up", "terminals" };
+        const sizes = [_]usize{ counted[0], counted[1] + counted[2], counted[3], counted[4], counted[5] };
+        const sections = arena.alloc(list_zig.Section, names.len) catch return model;
+        var from: usize = 0;
+        for (names, sizes, sections) |name, size, *section| {
+            section.* = .{ .name = name, .rows = rows[from..][0..size] };
+            from += size;
+        }
+        model.sections = sections;
+        return model;
+    }
+
+    /// Draws an agent's view over the terminal in view, on its first row.
+    fn showView(self: *Host, who: list_zig.Id) void {
+        self.viewed = who;
+        self.list_state[@backingInt(List.agent)] = .{};
+        self.showList(.agent);
+    }
+
+    /// Left from the view: up to the agents list, on this agent's row. What was typed to find
+    /// there is as he left it.
+    fn leaveView(self: *Host) void {
+        const state = &self.list_state[@backingInt(List.agents)];
+        state.cursor = self.viewed;
+        state.fresh = false;
+        state.moved = true;
+        state.came_from = null;
+        self.showList(.agents);
+    }
+
+    /// alt+v: up from a terminal. From an agent's, to its view, on the first row. From a
+    /// shell, to the view of the agent he came to it through, or else of its workspace's first
+    /// agent, on that shell's row; with no agent there, to its workspace's row in the agents
+    /// list. Only a terminal has an up: in a list, a view or a card it does nothing.
+    fn goUp(self: *Host) void {
+        const term = self.terms[self.active];
+        if (self.listed != null or term.card) return;
+        // Left from the view is the agents list as if opened now, not as he last left it.
+        self.list_state[@backingInt(List.agents)] = .{};
+        if (term.session_len > 0)
+            return self.showView(list_zig.Id.of(.agent, if (self.agentOf(term)) |agent| agent.handle else "", term.pty.id));
+        // INVARIANT: BOX-17 AC9. Out through the view he went in by, while that agent is still of this workspace.
+        var who: ?list_zig.Id = if (self.placeOf(self.agentOfId(term.via))) |ws| (if (ws == term.workspace) term.via else null) else null;
+        if (who == null) {
+            for (self.terms) |other| {
+                if (other.workspace != term.workspace or other.session_len == 0 or other.card) continue;
+                who = list_zig.Id.of(.agent, if (self.agentOf(other)) |agent| agent.handle else "", other.pty.id);
+                break;
+            }
+        }
+        if (who) |agent| {
+            self.showView(agent);
+            self.list_state[@backingInt(List.agent)] = .{ .cursor = list_zig.Id.of(.terminal, "", term.pty.id), .fresh = false };
+            return;
+        }
+        self.list_state[@backingInt(List.agents)] = .{ .cursor = list_zig.Id.of(.workspace, term.workspace.name.slice(), 0), .fresh = false };
+        self.showList(.agents);
     }
 
     /// Pins the thing a row stands for, or ends its pin.
@@ -1376,6 +1592,8 @@ const Host = struct {
         if (!row.can_pin) return;
         switch (row.id.tag) {
             .agent => self.change(if (row.pinned) .unpin else .pin, row.id.text(), ""),
+            // INVARIANT: BOX-13 AC17. On the way in, the key that pins is the agent's.
+            .action => self.change(if (row.pinned) .unpin else .pin, self.viewed.text(), ""),
             .thread => {
                 const thread = self.threadOf(row.id.text()) orelse return;
                 if (!row.pinned) return self.change(.pin, thread.agent, thread.number);
@@ -2058,7 +2276,7 @@ const Host = struct {
         handover.putNumber(&out, 0);
         // From here on the file is pairs of a name and a value, so that a later version adds
         // names and no positions: `term.<id>.<what>`.
-        handover.putNumber(&out, @intCast(self.terms.len * 2 + 6));
+        handover.putNumber(&out, @intCast(self.terms.len * 2 + 8));
         // What the store last said, so the row does not go to `?` and back.
         handover.put(&out, "overview");
         handover.put(&out, if (self.facts_failed) "" else self.facts_text);
@@ -2066,6 +2284,10 @@ const Host = struct {
         // to it from, and where back goes. Where the cursor was in a list is not carried.
         handover.put(&out, "list");
         handover.put(&out, if (self.listed) |kind| @tagName(kind) else "");
+        handover.put(&out, "viewed");
+        handover.put(&out, self.viewed.key[0..self.viewed.len]);
+        handover.put(&out, "viewed_term");
+        handover.putNumber(&out, @intCast(self.viewed.also));
         handover.put(&out, "card");
         handover.putNumber(&out, if (self.card) |term| @intCast(term.pty.id) else 0);
         handover.put(&out, "card_from");
@@ -2178,6 +2400,8 @@ const Host = struct {
         }
         // Fields a host of the version before did not write: the file may stop here.
         var on: u64 = 0;
+        var viewed_name: []const u8 = "";
+        var viewed_term: u64 = 0;
         if (r.number(i64)) |_| {
             // A host up to 0.5.0 ran its list as `boxstep ui` in a terminal. That list is drawn
             // in its place, over the terminal it opened over, and its terminal is hung up on.
@@ -2210,7 +2434,15 @@ const Host = struct {
                     self.card_from = std.meta.stringToEnum(List, text);
                     continue;
                 }
+                if (std.mem.eql(u8, key, "viewed")) {
+                    viewed_name = text;
+                    continue;
+                }
                 const value = std.fmt.parseInt(i64, text, 10) catch continue;
+                if (std.mem.eql(u8, key, "viewed_term")) {
+                    viewed_term = @intCast(@max(value, 0));
+                    continue;
+                }
                 if (std.mem.eql(u8, key, "card")) {
                     for (self.terms) |term| {
                         if (term.pty.id != value) continue;
@@ -2247,6 +2479,12 @@ const Host = struct {
             if (self.terms[self.active] == self.leftover) self.active = i;
         }
         if (self.card == null) self.card_from = null;
+        // A view is of an agent: one handed over with none named is the list it is under.
+        if (viewed_name.len > 0 or viewed_term != 0) self.viewed = list_zig.Id.of(.agent, viewed_name, viewed_term);
+        if (self.viewed.tag == .none) {
+            if (self.listed == .agent) self.listed = .agents;
+            if (self.card_from == .agent) self.card_from = .agents;
+        }
         if (self.terms.len > 0 and !self.terms[self.active].card) self.on = self.terms[self.active];
         if (self.before == self.on or (self.before != null and self.before.?.card)) self.before = null;
         if (client_fd >= 0) {
@@ -2331,6 +2569,11 @@ const Host = struct {
             out.fmt("{{\"view\": {d}, ", .{self.terms[self.active].pty.id});
         } else out.add("{\"view\": null, ");
         if (self.listed) |kind| out.fmt("\"list\": \"{s}\", ", .{@tagName(kind)}) else out.add("\"list\": null, ");
+        if (self.listed == .agent) {
+            out.add("\"agent\": ");
+            jsonString(out, self.viewedName());
+            out.add(", ");
+        } else out.add("\"agent\": null, ");
         if (self.card) |term| out.fmt("\"card\": {d}, ", .{term.pty.id}) else out.add("\"card\": null, ");
         out.add("\"workspaces\": [");
         for (self.workspaces, 0..) |ws, i| {
@@ -2421,8 +2664,9 @@ const Host = struct {
             };
             n += 1;
         }
-        // A list is named where the workspace is; a card is a thread's, and reads as the threads list does.
-        const where = if (self.listed) |kind| @tagName(kind) else if (active.card) "threads" else active.workspace.name.slice();
+        // A list is named where the workspace is, and an agent's view by its agent; a card is a
+        // thread's, and reads as the threads list does.
+        const where = if (self.listed) |kind| (if (kind == .agent) self.viewedName() else @tagName(kind)) else if (active.card) "threads" else active.workspace.name.slice();
         _ = row_zig.draw(row, where, cells[0..n], right);
     }
 
@@ -2632,7 +2876,7 @@ test "an agent the host holds no terminal of: asked by its threads, or no sessio
     try std.testing.expectEqual(@as(usize, 1), pinned.len);
     try std.testing.expectEqualStrings("qa", pinned[0].who);
     try std.testing.expectEqualStrings("not here", pinned[0].what);
-    try std.testing.expect(pinned[0].pinned and pinned[0].can_pin and !pinned[0].can_open);
+    try std.testing.expect(pinned[0].pinned and pinned[0].can_pin and pinned[0].can_open); // its view opens
     const ready = model.sections[1].rows;
     try std.testing.expectEqual(@as(usize, 2), ready.len);
     try std.testing.expectEqualStrings("dev", ready[0].who); // its oldest thread has asked longest
@@ -2645,6 +2889,70 @@ test "an agent the host holds no terminal of: asked by its threads, or no sessio
     try std.testing.expectEqualStrings("shop", rest[0].who);
     try std.testing.expectEqualStrings("", rest[0].when); // it has no word, so no time
     try std.testing.expectEqual(@as(usize, 0), model.sections[3].rows.len);
+}
+
+test "an agent's view: those that ask oldest first, then an outcome not yet seen; none that closed; what it lacks on the first line" {
+    var host = try testHost(
+        \\{"version": 1, "pins": 2, "agents": [
+        \\ {"handle": "docs", "session": null, "asked": 2, "asked_since": 200, "workspace": "docs-site"},
+        \\ {"handle": "qa", "session": "q1", "asked": 1, "asked_since": 1}
+        \\], "threads": [
+        \\ {"agent": "docs", "number": "5", "kind": "go", "state": "done", "title": "e", "since": 10, "pinned_at": 5, "pin": "thread", "ready": true},
+        \\ {"agent": "docs", "number": "2", "state": "asked", "title": "b", "since": 300, "ready": true},
+        \\ {"agent": "docs", "number": "1", "state": "asked", "title": "a", "since": 200, "ready": true, "pinned_at": 900, "pin": "thread"},
+        \\ {"agent": "docs", "number": "3", "kind": "go", "state": "ruled", "title": "c", "since": 50},
+        \\ {"agent": "docs", "number": "4", "state": "blocked", "title": "d", "since": 60},
+        \\ {"agent": "docs", "number": "6", "state": "done", "title": "f", "since": 70},
+        \\ {"agent": "qa", "number": "1", "state": "asked", "title": "another's", "since": 1, "ready": true}
+        \\]}
+    );
+    defer host.facts.?.deinit();
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    host.viewed = list_zig.Id.of(.agent, "docs", 0);
+    const model = host.viewModel(arena.allocator());
+    try std.testing.expectEqualStrings("docs", model.title);
+    try std.testing.expectEqualStrings("docs-site   no session", model.title_right);
+    try std.testing.expectEqual(@as(usize, 5), model.sections.len);
+    try std.testing.expectEqual(@as(usize, 0), model.sections[0].rows.len); // no terminal here: no way in
+    const ready = model.sections[1].rows;
+    try std.testing.expectEqualStrings("ready for you", model.sections[1].name);
+    try std.testing.expectEqual(@as(usize, 3), ready.len);
+    try std.testing.expectEqualStrings("#1", ready[0].who); // a pin does not move it: oldest first
+    try std.testing.expectEqualStrings("#2", ready[1].who);
+    try std.testing.expectEqualStrings("#5", ready[2].who); // the outcome follows those that ask
+    try std.testing.expect(ready[0].pinned and ready[0].asks and !ready[1].pinned and ready[2].pinned and !ready[2].asks);
+    try std.testing.expectEqualStrings("docs#5", ready[2].id.text()); // the thread the threads list's row is
+    try std.testing.expect(std.mem.startsWith(u8, ready[2].when, "done "));
+    try std.testing.expectEqualStrings("ruled, not done", model.sections[2].name);
+    try std.testing.expectEqual(@as(usize, 1), model.sections[2].rows.len);
+    try std.testing.expectEqualStrings("go", model.sections[2].rows[0].kind);
+    try std.testing.expectEqualStrings("held up", model.sections[3].name);
+    try std.testing.expectEqualStrings("#4", model.sections[3].rows[0].who);
+    try std.testing.expect(std.mem.startsWith(u8, model.sections[3].rows[0].when, "asked "));
+    try std.testing.expectEqual(@as(usize, 0), model.sections[4].rows.len); // its workspace is not in this host
+
+    host.viewed = list_zig.Id.of(.agent, "qa", 0);
+    const other = host.viewModel(arena.allocator());
+    try std.testing.expectEqualStrings("not here", other.title_right);
+    try std.testing.expectEqual(@as(usize, 1), other.sections[1].rows.len);
+
+    host.viewed = list_zig.Id.of(.agent, "gone", 0);
+    const none = host.viewModel(arena.allocator());
+    try std.testing.expectEqualStrings("gone", none.title);
+    try std.testing.expectEqualStrings("no longer listed", none.empty);
+    for (none.sections) |section| try std.testing.expectEqual(@as(usize, 0), section.rows.len);
+}
+
+test "an agent with no session and nothing open says so" {
+    var host = try testHost(
+        \\{"version": 1, "pins": 0, "threads": [], "agents": [{"handle": "shop", "session": null, "asked": 0, "workspace": "errands"}]}
+    );
+    defer host.facts.?.deinit();
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    host.viewed = list_zig.Id.of(.agent, "shop", 0);
+    try std.testing.expectEqualStrings("no session, and no open threads", host.viewModel(arena.allocator()).empty);
 }
 
 /// What a host of 0.5.0 wrote for a host that takes over, with these three numbers and pairs last.
@@ -2720,6 +3028,25 @@ test "taking over from a host with a card open, and from one with a list drawn" 
     try std.testing.expect(other.card == null and other.leftover == null);
     try std.testing.expectEqual(@as(u64, 1), other.on.?.pty.id);
     try std.testing.expectEqual(@as(u64, 2), other.before.?.pty.id);
+}
+
+test "taking over from a host with an agent's view drawn: the view of that agent, or the list when none is named" {
+    var out: render.Out = .{ .alloc = std.testing.allocator };
+    defer out.deinit();
+    resumeFile(&out, 1, 0, 0, &.{ .{ "list", "agent" }, .{ "viewed", "dev" }, .{ "viewed_term", "2" }, .{ "on", "1" } });
+    var host: Host = .{ .state = try sys.Path.from("{s}", .{"/nonexistent"}) };
+    _ = try host.takeOver(out.slice());
+    try std.testing.expectEqual(List.agent, host.listed.?);
+    try std.testing.expectEqualStrings("dev", host.viewed.text());
+    try std.testing.expectEqual(@as(u64, 2), host.viewed.also);
+    try std.testing.expectEqual(list_zig.Id.Tag.agent, host.viewed.tag);
+
+    var bare: render.Out = .{ .alloc = std.testing.allocator };
+    defer bare.deinit();
+    resumeFile(&bare, 1, 0, 0, &.{ .{ "list", "agent" }, .{ "on", "1" } });
+    var other: Host = .{ .state = try sys.Path.from("{s}", .{"/nonexistent"}) };
+    _ = try other.takeOver(bare.slice());
+    try std.testing.expectEqual(List.agents, other.listed.?);
 }
 
 /// Runs the host until its last terminal closes. Returns that terminal's program's exit code.
