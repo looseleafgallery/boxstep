@@ -302,10 +302,12 @@ def record_outcome(state, number, text, now, session=None):
             "text": text.strip()}
 
 
-def drop(state, number, now, by="agent", reason=None, session=None):
+def drop(state, number, now, by="agent", reason=None, session=None, said=None):
+    """A thread withdrawn or dropped. `said` is the operator's line as typed, as a ruling keeps
+    its own; a drop that was not typed has none."""
     thread = _open_thread(state, number)
     return {"event": "ThreadDropped", "thread": thread["number"], "at": now, "by": by,
-            "reason": (reason or "").strip() or None, "session": session}
+            "reason": (reason or "").strip() or None, "session": session, "said": said}
 
 
 def choice_of(thread, verb, text):

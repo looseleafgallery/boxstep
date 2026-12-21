@@ -26,6 +26,10 @@ Usage:
   boxstep waiting                how many threads wait on the operator, over every instance
   boxstep ready --json           what is ready for the operator, and what is pinned
   boxstep overview --json        every thread and agent the operator is shown, as facts
+  boxstep card HANDLE N --json   one thread, whole, as facts
+  boxstep line HANDLE N@V go|no|answer|discuss|drop --json [-- WORDS]
+                                 the one line that says so to thread N as its version V put it, and
+                                 the session to type it into; from a terminal only, and it types nothing
   boxstep pin HANDLE [N]         pins an agent, or its thread N; from a terminal only
   boxstep unpin HANDLE [N]       ends that pin
   boxstep seen HANDLE N          the operator saw how pinned thread N came out: its pin ends
@@ -405,7 +409,7 @@ def observe(idx, sid, text):
             # the answer was to a wording that has since changed
             print("boxstep: nothing recorded: #%s is at version %d now; you saw version %d." % (number, at, version))
         elif verb == "drop":
-            events.append(threads.drop(state, number, now, "operator", said, sid))
+            events.append(threads.drop(state, number, now, "operator", said, sid, line))
         elif state["threads"][number]["state"] != "proposed":
             # the first ruling stands, and the session is told, so nobody thinks it changed
             ruling = state["threads"][number]["ruling"] or {}
@@ -628,6 +632,8 @@ TELL = {
     "discuss": "discuss #%s: explain it again from scratch, as if I had not seen it.",
     "drop": "drop #%s: dropped from the view.",
 }
+# The reason a drop carries when the operator gave none, on the line `line` makes.
+DROPPED = "dropped from the card."
 
 
 def send(mods, handle, text):
@@ -652,31 +658,47 @@ def rule_from_view(mods, row, version, answer):
     handle, number = row.get("handle") or "", str(row.get("number") or "")
     if not number.isdigit() or not threads.HANDLE.fullmatch(handle) or not isinstance(version, int):
         return "nothing sent: this row names no thread"
+    answer = " ".join(str(answer or "").split())
+    try:
+        line = answer_line(handle, number, version, answer if answer in ("go", "no") else "answer", answer)
+    except threads.Refused as e:
+        return "nothing sent: %s" % e
+    why = send(mods, handle, line)
+    return "nothing sent: %s" % why if why else "sent to %s: %s" % (handle, line)
+
+
+def answer_line(handle, number, version, verb, text):
+    """The one line that says `verb` (go, no, answer, discuss or drop) to a thread at the version
+    the operator was shown, for the session that holds it. Raises threads.Refused, and then
+    nothing is to be typed, for a thread or an answer that can't take it.
+    INVARIANT: I5. A line made for the operator rules only the version he saw, and answers one thread."""
     name = "%s#%s" % (handle, number)
     thread = state_of(handle)["threads"].get(number)
     if not thread or not threads.is_open(thread):
-        return "nothing sent: %s is closed" % name
-    if thread["state"] != "proposed":
-        return "nothing sent: %s is already ruled %s" % (name, json.dumps((thread["ruling"] or {}).get("choice")))
+        raise threads.Refused("%s is closed" % name)
+    if verb in ("go", "no", "answer") and thread["state"] != "proposed":
+        raise threads.Refused("%s is already ruled %s" % (name, json.dumps((thread["ruling"] or {}).get("choice"))))
     at = threads.current(thread)["n"]
     if at != version:
-        return "nothing sent: %s is at version %d now; you saw version %d. Read it again" % (name, at, version)
-    answer = " ".join(str(answer or "").split())
-    odd = next((ch for ch in answer if unicodedata.category(ch).startswith("C")), None)
-    if odd:  # the line is typed into a pane, where such a character can act as a key
-        return "nothing sent: the answer holds a control character (U+%04X); type it without" % ord(odd)
-    verb = answer if answer in ("go", "no") else "answer"
-    try:
-        threads.choice_of(thread, verb, answer)
-    except threads.Refused as e:
-        return "nothing sent: %s" % e
-    if verb == "answer" and threads.current(thread)["card"].get("kind") == "go":
-        return "nothing sent: %s is a go item: answer go or no" % name
-    line = "%s %s@%d" % (verb, number, version) if verb != "answer" else "%s@%d: %s" % (number, version, answer)
-    if answers.line_answers(line) != [(number, verb, "" if verb != "answer" else answer, version)]:
-        return "nothing sent: that would read as more than one answer; say it without `,` or `;` before a number and colon"
-    why = send(mods, handle, line)
-    return "nothing sent: %s" % why if why else "sent to %s: %s" % (handle, line)
+        raise threads.Refused("%s is at version %d now; you saw version %d. Read it again" % (name, at, version))
+    text = " ".join(str(text or "").split())
+    odd = next((ch for ch in text if unicodedata.category(ch).startswith("C")), None)
+    if odd:  # the line is typed into a terminal, where such a character can act as a key
+        raise threads.Refused("the answer holds a control character (U+%04X); type it without" % ord(odd))
+    if verb == "discuss":
+        text = text or (TELL["discuss"] % number).split(": ", 1)[1]
+        line, reads_as = "discuss #%s: %s" % (number, text), (number, "discuss", text, None)
+    elif verb == "drop":
+        text = text or DROPPED
+        line, reads_as = "drop #%s@%d: %s" % (number, version, text), (number, "drop", text, version)
+    elif verb == "answer":
+        threads.choice_of(thread, verb, text)
+        line, reads_as = "%s@%d: %s" % (number, version, text), (number, verb, text, version)
+    else:
+        line, reads_as = "%s %s@%d" % (verb, number, version), (number, verb, "", version)
+    if answers.line_answers(line) != [reads_as]:
+        raise threads.Refused("that would read as more than one answer; say it without `,` or `;` before a number and colon")
+    return line
 
 
 def recorded(row, version, answer):
@@ -1130,52 +1152,185 @@ def overview():
     pins = idx.get("pins") or {}
     today = _midnight()
     out = {"version": OVERVIEW_VERSION, "pins": len(pins), "threads": [], "agents": []}
+    logs = _logs(idx)
+    held_up = _held_up(logs)
     for handle in sorted(idx["instances"]):
         instance = idx["instances"][handle]
         held = index.writer(idx, handle)
         pinned = threads._seconds(index.pin_at(idx, handle))
-        events = threads.load(handle) if threads.HANDLE.fullmatch(handle or "") else []
-        unblocked = {ev.get("thread"): ev.get("at") for ev in events if ev.get("event") == "ThreadUnblocked"}
         asked, oldest = 0, None
-        for thread in sorted(threads.replay(events)["threads"].values(), key=lambda t: int(t["number"])):
-            own = threads._seconds(index.pin_at(idx, "%s#%s" % (handle, thread["number"])))
+        for thread, row in _thread_rows(idx, handle, logs[handle], held_up):
             closed = None if threads.is_open(thread) else threads._seconds(thread["closed_at"])
-            if not threads.is_open(thread) and own is None and not (closed is not None and closed >= today):
+            if not threads.is_open(thread) and row["pin"] != "thread" and not (closed is not None and closed >= today):
                 continue  # closed before today, and not a pinned outcome still to be seen
-            current = threads.current(thread)
-            card = current["card"]
-            proposed = threads._seconds(thread["versions"][0].get("created_at")) or 0
-            version_at = threads._seconds(current.get("created_at")) or proposed
-            waits = thread["state"] == "proposed" and not threads.is_blocked(thread)
-            if waits:
-                # Since it last began to ask: a thread that stopped waiting on another is new again.
-                state, since = "asked", max(version_at, threads._seconds(unblocked.get(thread["number"])) or 0)
+            if row["state"] == "asked":
                 asked += 1
-                oldest = since if oldest is None else min(oldest, since)
-            elif thread["state"] == "proposed":
-                state, since = "blocked", version_at
-            elif thread["state"] == "decided":
-                state, since = "ruled", threads._seconds((thread["ruling"] or {}).get("at")) or version_at
-            else:
-                state, since = thread["state"], closed or version_at
-            head = card.get("action") if card.get("kind") == "go" and card.get("action") else card.get("question") or card.get("action")
-            out["threads"].append({
-                "agent": handle, "number": thread["number"], "kind": "go" if card.get("kind") == "go" else "ask",
-                "title": " ".join(str(head or "").split()), "state": state, "since": since, "proposed": proposed,
-                # A thread that asks is pinned when it is, or when its agent is. An outcome is
-                # ready only for a thread pinned itself: an agent's pin is not for every thread
-                # it ever closed.
-                "pinned_at": own if own is not None else pinned if waits else None,
-                "pin": "thread" if own is not None else "agent" if waits and pinned is not None else None,
-                "ready": waits or (closed is not None and own is not None), "session": held})
+                oldest = row["since"] if oldest is None else min(oldest, row["since"])
+            out["threads"].append(row)
         if held or pinned is not None or not index.hidden(idx, handle):
             out["agents"].append({"handle": handle, "role": instance.get("role"), "session": held, "pinned_at": pinned,
                                   "asked": asked, "asked_since": oldest, "workspace": instance.get("workspace")})
     return out
 
 
+def _logs(idx):
+    """{handle: (its events, the state they add up to)} for every instance."""
+    found = {}
+    for handle in idx["instances"]:
+        events = threads.load(handle) if threads.HANDLE.fullmatch(handle or "") else []
+        found[handle] = (events, threads.replay(events))
+    return found
+
+
+def _named(ref, handle):
+    """(agent, number) of the thread a `waits_on` names, read from `handle`'s instance, or None."""
+    m = REF.fullmatch(ref) if isinstance(ref, str) else None
+    return (m.group(1) or handle, m.group(2)) if m else None
+
+
+def _held_up(logs):
+    """{(agent, number): the open threads that wait on that thread, as [{"agent", "number"}]}."""
+    found = {}
+    for handle in sorted(logs):
+        for thread in sorted(logs[handle][1]["threads"].values(), key=lambda t: int(t["number"])):
+            on = threads.is_open(thread) and _named(thread["blocked_by"] or threads.current(thread)["card"].get("waits_on"), handle)
+            if on:
+                found.setdefault(on, []).append({"agent": handle, "number": thread["number"]})
+    return found
+
+
+def _thread_rows(idx, handle, log, held_up):
+    """(thread, its row of `overview`) for every thread of an instance, in number order."""
+    events, state = log
+    held = index.writer(idx, handle)
+    pinned = threads._seconds(index.pin_at(idx, handle))
+    unblocked = {ev.get("thread"): ev.get("at") for ev in events if ev.get("event") == "ThreadUnblocked"}
+    revs = {}
+    for ev in events:
+        revs[ev.get("thread")] = revs.get(ev.get("thread"), 0) + 1
+    for thread in sorted(state["threads"].values(), key=lambda t: int(t["number"])):
+        own = threads._seconds(index.pin_at(idx, "%s#%s" % (handle, thread["number"])))
+        closed = None if threads.is_open(thread) else threads._seconds(thread["closed_at"])
+        current = threads.current(thread)
+        card = current["card"]
+        proposed = threads._seconds(thread["versions"][0].get("created_at")) or 0
+        version_at = threads._seconds(current.get("created_at")) or proposed
+        waits = thread["state"] == "proposed" and not threads.is_blocked(thread)
+        if waits:
+            # Since it last began to ask: a thread that stopped waiting on another is new again.
+            state_, since = "asked", max(version_at, threads._seconds(unblocked.get(thread["number"])) or 0)
+        elif thread["state"] == "proposed":
+            state_, since = "blocked", version_at
+        elif thread["state"] == "decided":
+            state_, since = "ruled", threads._seconds((thread["ruling"] or {}).get("at")) or version_at
+        else:
+            state_, since = thread["state"], closed or version_at
+        head = card.get("action") if card.get("kind") == "go" and card.get("action") else card.get("question") or card.get("action")
+        yield thread, {
+            "agent": handle, "number": thread["number"], "kind": "go" if card.get("kind") == "go" else "ask",
+            "title": " ".join(str(head or "").split()), "state": state_, "since": since, "proposed": proposed,
+            # A thread that asks is pinned when it is, or when its agent is. An outcome is
+            # ready only for a thread pinned itself: an agent's pin is not for every thread
+            # it ever closed.
+            "pinned_at": own if own is not None else pinned if waits else None,
+            "pin": "thread" if own is not None else "agent" if waits and pinned is not None else None,
+            "ready": waits or (closed is not None and own is not None), "session": held,
+            # It stands in for an event, ThreadChanged: a reader that holds more of a thread than
+            # its row reads it again when `rev` moves.
+            "rev": revs.get(thread["number"], 0), "version": current["n"],
+            "holds_up": held_up.get((handle, thread["number"]), [])}
+
+
 def cmd_overview():
     print(json.dumps(overview()))
+    return 0
+
+
+CARD_VERSION = 1
+LINE_VERSION = 1
+# A card's fields that `card` gives a place of their own, or that are the store's own.
+CARD_PLACED = ("id", "kind", "question", "action", "options", "created_at", "status", "agent", "answer_with", "waits_on")
+
+
+def card(handle, number):
+    """One thread, whole, as facts: its row of `overview`, then what the agent wrote and what
+    became of it. None when there is no such thread. How it is laid out is the screen's.
+    A query: it reads the store and never writes."""
+    idx = index.read()
+    if handle not in idx["instances"]:
+        return None
+    logs = _logs(idx)
+    found = next((pair for pair in _thread_rows(idx, handle, logs[handle], _held_up(logs)) if pair[0]["number"] == number), None)
+    if not found:
+        return None
+    thread, row = found
+    written = threads.current(thread)["card"]
+    on = thread["blocked_by"] or written.get("waits_on")
+    named = _named(on, handle) or (None, None)
+    ruling = thread["ruling"]
+    options = written.get("options") if isinstance(written.get("options"), list) else []
+    # The line a drop was typed as is on its event, beside the replay: a thread's shape is as it was.
+    dropped = [ev for ev in logs[handle][0] if ev.get("event") == "ThreadDropped" and ev.get("thread") == number]
+    return {
+        "version": CARD_VERSION, "thread": row,
+        "options": [{"key": None if o.get("key") is None else str(o["key"]),
+                     "label": None if o.get("label") is None else str(o["label"])} for o in options if isinstance(o, dict)],
+        "text": [{"name": name, "text": value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)}
+                 for name, value in written.items()
+                 if name not in CARD_PLACED and not name.startswith("_") and value not in (None, "", [], {})],
+        "context": [{"at": threads._seconds(c.get("at")), "text": c.get("text")} for c in thread["context"]],
+        "ruling": ruling and {"at": threads._seconds(ruling.get("at")), "version": ruling.get("version"),
+                              "choice": ruling.get("choice"), "note": ruling.get("note"), "said": ruling.get("said")},
+        "dropped": {"by": thread["dropped_by"], "reason": thread["drop_reason"],
+                    "said": dropped[-1].get("said") if dropped else None} if thread["state"] == "dropped" else None,
+        "waits_on": {"text": str(on), "agent": named[0], "number": named[1]} if on else None,
+        "outcome": thread["outcome"]}
+
+
+def cmd_card(handle, number):
+    if not threads.HANDLE.fullmatch(handle) or not ingest.NUMBER.fullmatch(number):
+        print("boxstep: card takes an agent's handle and a thread's number", file=sys.stderr)
+        return 2
+    doc = card(handle, number)
+    if not doc:
+        print("boxstep: there is no thread %s#%s" % (handle, number), file=sys.stderr)
+        return 1
+    print(json.dumps(doc))
+    return 0
+
+
+LINE_VERBS = ("go", "no", "answer", "discuss", "drop")
+
+
+def cmd_line(argv):
+    """The operator's, from a terminal or through a surface's key: it types nothing itself, and
+    whoever shows the thread types the line into the session it names."""
+    text = None
+    if "--" in argv:
+        text = " ".join(argv[argv.index("--") + 1:])
+        argv = argv[:argv.index("--")]
+    ref = re.fullmatch(r"(%s)@(%s)" % (ingest.NUMBER.pattern, ingest.NUMBER.pattern), argv[1]) if len(argv) == 4 else None
+    if not ref or argv[3] != "--json" or not threads.HANDLE.fullmatch(argv[0]) or argv[2] not in LINE_VERBS \
+            or (text is not None and argv[2] in ("go", "no")):
+        print("boxstep: line takes <handle> <number>@<version>, then go, no, answer, discuss or drop, then --json; "
+              "after --, the words of an answer, a discuss or a drop", file=sys.stderr)
+        return 2
+    handle, number, version, verb = argv[0], ref.group(1), int(ref.group(2)), argv[2]
+    sid, _ = first(adapters(), "caller_session", os.environ)
+    if sid:
+        return refused("an answer is the operator's, made from a terminal, not from a session")
+    idx = index.read()
+    if handle not in idx["instances"]:
+        print("boxstep: there is no agent called %s" % handle, file=sys.stderr)
+        return 1
+    holder = index.writer(idx, handle)
+    try:
+        line = answer_line(handle, number, version, verb, text)
+    except threads.Refused as e:
+        return refused(e)
+    if not holder:
+        return refused("no session holds %s, so there is nowhere to type it" % handle)
+    print(json.dumps({"version": LINE_VERSION, "line": line, "session": holder}))
     return 0
 
 
@@ -1268,6 +1423,10 @@ def main(argv):
         return cmd_ready()
     if argv == ["overview", "--json"]:
         return cmd_overview()
+    if argv[:1] == ["card"] and len(argv) == 4 and argv[3] == "--json":
+        return cmd_card(argv[1], argv[2])
+    if argv[:1] == ["line"]:
+        return cmd_line(argv[1:])
     if (argv[:1] in (["pin"], ["unpin"]) and len(argv) in (2, 3)) or (argv[:1] == ["seen"] and len(argv) == 3):
         return cmd_pin(*argv)
     print(__doc__.strip(), file=sys.stderr)

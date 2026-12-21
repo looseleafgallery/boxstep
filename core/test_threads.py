@@ -1178,6 +1178,174 @@ def panes(env):
         self.boxstep("pin", "ops")  # a pin shows it again
         self.assertEqual([a["handle"] for a in self.overview()["agents"]], ["dev", "ops"])
 
+    # ── one thread, whole, and the line that answers it ──
+
+    def row(self, number, agent="dev"):
+        return next(t for t in self.overview()["threads"] if (t["agent"], t["number"]) == (agent, str(number)))
+
+    def card(self, handle, number):
+        res = self.boxstep("card", handle, str(number), "--json")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        return json.loads(res.stdout)
+
+    def line(self, *args, **kw):
+        return self.boxstep("line", *args, **kw)
+
+    def typed(self, *args):
+        res = self.line(*args)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        return json.loads(res.stdout)
+
+    def test_an_overview_row_says_its_version_what_it_holds_up_and_counts_its_changes(self):
+        self.three_threads()
+        self.assertEqual([(t["rev"], t["version"], t["holds_up"]) for t in self.overview()["threads"]], [(1, 1, [])] * 3)
+        self.boxstep("propose", "--thread", "1", stdin='{"question": "Ship it now?"}', session="s1")
+        self.boxstep("blocked", "3", "--by", "1", session="s1")
+        self.start("o1", role="ops")
+        self.boxstep("propose", stdin='{"question": "Scale?", "waits_on": "dev #1"}', session="o1")
+        self.assertEqual([(t["agent"], t["number"], t["rev"], t["version"], t["holds_up"]) for t in self.overview()["threads"]],
+                         [("dev", "1", 2, 2, [{"agent": "dev", "number": "3"}, {"agent": "ops", "number": "1"}]),
+                          ("dev", "2", 1, 1, []), ("dev", "3", 2, 1, []), ("ops", "1", 1, 1, [])])
+        before = self.row(2)
+        self.boxstep("context", "2", stdin="the tests pass", session="s1")
+        self.assertEqual(self.row(2), dict(before, rev=2))  # context changes nothing else of a row
+        self.boxstep("drop", "3", stdin="", session="s1")  # a closed thread waits on nothing
+        self.assertEqual(self.row(1)["holds_up"], [{"agent": "ops", "number": "1"}])
+
+    def test_a_card_is_one_thread_whole_as_facts_and_writes_nothing(self):
+        self.start("s1")
+        self.boxstep("propose", session="s1", stdin=json.dumps({
+            "question": "Which  key?", "options": [{"key": "a", "label": "The token."}, {"key": "b"}, "c"],
+            "recommendation": "b: it matches the plan.", "blocks_count": 2, "answer_with": "1: b", "_inbox_source": "x"}))
+        self.boxstep("context", "1", stdin="measured: 3 ms", session="s1")
+        self.boxstep("propose", stdin='{"kind": "go", "action": "push"}', session="s1")
+        self.boxstep("blocked", "2", "--by", "1", session="s1")
+        self.boxstep("propose", stdin='{"question": "Ready?", "waits_on": "the security review"}', session="s1")
+        before = self.events("dev")
+        doc = self.card("dev", 1)
+        self.assertEqual((doc["version"], doc["thread"]), (1, self.row(1)))
+        self.assertEqual((doc["thread"]["title"], doc["thread"]["holds_up"]), ("Which key?", [{"agent": "dev", "number": "2"}]))
+        self.assertEqual(doc["options"], [{"key": "a", "label": "The token."}, {"key": "b", "label": None}])
+        self.assertEqual(doc["text"], [{"name": "recommendation", "text": "b: it matches the plan."},
+                                       {"name": "blocks_count", "text": "2"}])
+        self.assertEqual([c["text"] for c in doc["context"]], ["measured: 3 ms"])
+        self.assertIsInstance(doc["context"][0]["at"], float)
+        self.assertEqual((doc["ruling"], doc["dropped"], doc["waits_on"], doc["outcome"]), (None, None, None, None))
+        self.assertEqual(self.card("dev", 2)["waits_on"], {"text": "1", "agent": "dev", "number": "1"})
+        self.assertEqual(self.card("dev", 3)["waits_on"], {"text": "the security review", "agent": None, "number": None})
+        self.assertEqual(self.events("dev"), before)
+        self.say("s1", "1@1: b, fine")
+        doc = self.card("dev", 1)
+        self.assertEqual((doc["thread"]["state"], doc["thread"]["rev"]), ("ruled", 3))
+        self.assertIsInstance(doc["ruling"].pop("at"), float)
+        self.assertEqual(doc["ruling"], {"version": 1, "choice": "b", "note": "fine", "said": "1@1: b, fine"})
+        self.boxstep("outcome", "1", stdin="keyed by account", session="s1")
+        self.backdate("dev", "OutcomeRecorded", "1", 49 * 3600)  # gone from the overview, and its card is still there
+        self.assertEqual([t["number"] for t in self.overview()["threads"]], ["2", "3"])
+        doc = self.card("dev", 1)
+        self.assertEqual((doc["thread"]["state"], doc["outcome"]), ("done", "keyed by account"))
+        for args, code in ((("card", "dev", "9", "--json"), 1), (("card", "nobody", "1", "--json"), 1),
+                           (("card", "dev", "x", "--json"), 2), (("card", "dev", "1"), 2)):
+            res = self.boxstep(*args)
+            self.assertEqual((res.returncode, res.stdout), (code, ""), args)
+
+    def test_a_drop_keeps_the_line_it_was_typed_as_and_a_drop_that_was_not_typed_has_none(self):
+        self.three_threads()
+        self.say("s1", "drop #2@1: not needed")
+        self.boxstep("drop", "3", stdin="withdrawn", session="s1")
+        self.assertEqual(self.card("dev", 2)["dropped"], {"by": "operator", "reason": "not needed", "said": "drop #2@1: not needed"})
+        self.assertEqual(self.card("dev", 3)["dropped"], {"by": "agent", "reason": "withdrawn", "said": None})
+        path = os.path.join(threads.folder("dev", os.path.join(self.env["XDG_STATE_HOME"], "boxstep")), "events.jsonl")
+        with open(path) as f:
+            events = [json.loads(line) for line in f.read().splitlines()]
+        with open(path, "w") as f:  # as a drop was logged before the line was kept
+            f.write("".join(json.dumps({k: v for k, v in e.items() if k != "said"}) + "\n" for e in events))
+        self.assertEqual(self.card("dev", 2)["dropped"], {"by": "operator", "reason": "not needed", "said": None})
+
+    def test_a_line_is_the_one_line_to_type_and_the_session_that_holds_the_thread(self):
+        self.held_in_a_pane()
+        self.boxstep("propose", stdin='{"question": "Which?", "options": [{"key": "a"}, {"key": "b"}]}', session="s1")  # 4
+        before = self.events("dev")
+        made = [self.typed(*args) for args in (
+            ("dev", "2@1", "go", "--json"), ("dev", "2@1", "no", "--json"),
+            ("dev", "4@1", "answer", "--json", "--", "  b,  fine. "),
+            ("dev", "1@1", "discuss", "--json"), ("dev", "1@1", "discuss", "--json", "--", "why not a?"),
+            ("dev", "1@1", "answer", "--json", "--", "wait", "for the audit"), ("dev", "3@1", "drop", "--json"))]
+        self.assertEqual({(d["version"], d["session"]) for d in made}, {(1, "s1")})
+        go, no, answer, explain, discuss, free, drop = [d["line"] for d in made]
+        self.assertEqual((go, no, answer, free), ("go 2@1", "no 2@1", "4@1: b, fine.", "1@1: wait for the audit"))
+        self.assertEqual((explain, discuss, drop), ("discuss #1: explain it again from scratch, as if I had not seen it.",
+                                                    "discuss #1: why not a?", "drop #3@1: dropped from the card."))
+        self.assertEqual((self.events("dev"), self.sent()), (before, []))  # it writes nothing and types nothing
+        for line in (explain, discuss):
+            self.assertEqual(self.say("s1", line), "")
+        self.assertEqual(self.events("dev"), before)  # a discuss records nothing
+        for line in (go, answer, free, drop):  # typed into the session, each is recorded by its hook
+            self.assertEqual(self.say("s1", line), "")
+        two, four, one = self.thread(2)["ruling"], self.thread(4)["ruling"], self.thread(1)["ruling"]
+        self.assertEqual((two["choice"], two["version"], two["said"]), ("go", 1, "go 2@1"))
+        self.assertEqual((four["choice"], four["note"]), ("b", "fine."))
+        self.assertEqual(one["choice"], "wait for the audit")
+        self.assertEqual(self.card("dev", 3)["dropped"], {"by": "operator", "reason": "dropped from the card.", "said": drop})
+
+    def test_a_line_is_refused_for_a_thread_that_can_not_take_it_and_then_nothing_is_printed(self):
+        self.three_threads()
+        self.boxstep("propose", "--thread", "1", stdin='{"question": "Ship it today?"}', session="s1")
+        self.say("s1", "go 3")
+        self.boxstep("drop", "2", stdin="", session="s1")
+        self.boxstep("propose", stdin='{"kind": "go", "action": "merge"}', session="s1")  # 4
+        before = self.events("dev")
+        for args, why in (
+                (("dev", "1@1", "answer", "--json", "--", "yes"), "dev#1 is at version 2 now; you saw version 1. Read it again"),
+                (("dev", "1@1", "discuss", "--json"), "dev#1 is at version 2 now; you saw version 1"),
+                (("dev", "1@3", "drop", "--json"), "dev#1 is at version 2 now; you saw version 3"),
+                (("dev", "3@1", "no", "--json"), 'dev#3 is already ruled "go"'),
+                (("dev", "2@1", "go", "--json"), "dev#2 is closed"),
+                (("dev", "9@1", "go", "--json"), "dev#9 is closed"),
+                (("dev", "4@1", "answer", "--json", "--", "sure"), "#4 is a go item: answer go 4 or no 4"),
+                (("dev", "1@2", "answer", "--json"), "#1: there is no answer after the colon"),
+                (("dev", "1@2", "answer", "--json", "--", "   "), "#1: there is no answer after the colon"),
+                (("dev", "1@2", "answer", "--json", "--", "b, fi\x1bne"), "the answer holds a control character (U+001B)"),
+                (("dev", "1@2", "discuss", "--json", "--", "why\u202e not"), "the answer holds a control character (U+202E)")):
+            res = self.line(*args)
+            self.assertEqual((res.returncode, res.stdout), (3, ""), args)
+            self.assertIn("refused, nothing written: " + why, res.stderr)
+        for args in (("dev", "3@1", "discuss", "--json"), ("dev", "3@1", "drop", "--json")):  # a ruled thread is still open
+            self.assertEqual(self.line(*args).returncode, 0, args)
+        for args in (("dev", "4", "go", "--json"), ("dev", "4@0", "go", "--json"), ("dev", "4@1", "shout", "--json"),
+                     ("dev", "4@1", "go"), ("dev", "4@1", "go", "--json", "--", "now"), ("../x", "4@1", "go", "--json"), ()):
+            res = self.line(*args)
+            self.assertEqual((res.returncode, res.stdout), (2, ""), args)
+        self.assertEqual(self.line("nobody", "1@1", "go", "--json").returncode, 1)
+        self.assertEqual(self.events("dev"), before)
+
+    def test_a_discuss_or_a_drop_whose_words_would_answer_another_thread_is_refused(self):
+        self.three_threads()
+        for args in (("dev", "1@1", "discuss", "--json", "--", "why not a, drop 3: it is stale"),
+                     ("dev", "1@1", "discuss", "--json", "--", "why not a; 2: seems cheaper"),
+                     ("dev", "3@1", "drop", "--json", "--", "stale, 1: yes"),
+                     ("dev", "1@1", "answer", "--json", "--", "a, 3: go on")):
+            res = self.line(*args)
+            self.assertEqual((res.returncode, res.stdout), (3, ""), args)
+            self.assertIn("that would read as more than one answer", res.stderr)
+        before = self.events("dev")
+        line = self.typed("dev", "1@1", "discuss", "--json", "--", "should we go 3 instead?")["line"]
+        self.assertEqual((line, self.say("s1", line), self.events("dev")), ("discuss #1: should we go 3 instead?", "", before))
+        self.say("s1", "discuss #1: why not a, drop 3: it is stale")  # what the first of them would have done
+        self.assertEqual(self.thread(3)["state"], "dropped")
+
+    def test_a_line_is_the_operators_and_needs_a_session_that_holds_the_thread(self):
+        self.three_threads()
+        res = self.line("dev", "2@1", "go", "--json", session="s1")
+        self.assertEqual((res.returncode, res.stdout), (3, ""))
+        self.assertIn("from a terminal, not from a session", res.stderr)
+        self.boxstep("hook", "claude-code", stdin=json.dumps({"hook_event_name": "SessionEnd", "session_id": "s1", "reason": "other"}))
+        res = self.line("dev", "2@1", "go", "--json")
+        self.assertEqual((res.returncode, res.stdout), (3, ""))
+        self.assertIn("no session holds dev", res.stderr)
+        self.start("s2")
+        self.assertEqual(self.typed("dev", "2@1", "go", "--json"), {"version": 1, "line": "go 2@1", "session": "s2"})
+
 
 if __name__ == "__main__":
     unittest.main()
