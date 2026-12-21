@@ -33,6 +33,11 @@ class SurfaceTest(unittest.TestCase):
         self.assertEqual(adapter.placement({"HERDR_PANE_ID": "w2:p11"}), {"surface": "herdr", "pane": "w2:p11"})
         self.assertIsNone(adapter.placement({}))
 
+    def test_the_variables_herdr_set_are_named_and_no_others(self):
+        env = {"HERDR_PANE_ID": "w2:p11", "HERDR_ENV": "1", "TERM_PROGRAM": "herdr", "TERM_PROGRAM_VERSION": "0.9.5", "PATH": "/bin"}
+        self.assertEqual(adapter.inherited(env), ["HERDR_ENV", "HERDR_PANE_ID", "TERM_PROGRAM", "TERM_PROGRAM_VERSION"])
+        self.assertEqual(adapter.inherited({"TERM_PROGRAM": "ghostty", "MULTIPLEXER": "herdr"}), [])
+
     def herdr(self, script):
         import stat
         import tempfile

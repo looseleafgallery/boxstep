@@ -127,6 +127,10 @@ pub const Screen = struct {
     title_len: usize = 0,
     /// The last character printed, for the sequence that repeats it.
     last_char: u21 = 0,
+    /// What the program is owed for the questions it printed: the host types it back and empties
+    /// this. A question that finds no room goes unanswered.
+    reply: [256]u8 = undefined,
+    reply_len: usize = 0,
 
     pub fn init(alloc: std.mem.Allocator, rows: u16, cols: u16) !Screen {
         const r = @max(rows, 1);
@@ -591,8 +595,24 @@ pub const Screen = struct {
             's' => self.save(),
             'u' => self.restore(),
             'm' => self.setAttr(csi),
+            'c' => if (csi.get(0, 0) == 0) self.answer("\x1b[?62;22c", .{}), // a VT220 with colour
+            'n' => switch (csi.get(0, 0)) {
+                5 => self.answer("\x1b[0n", .{}), // nothing is wrong
+                6 => {
+                    const from: u16 = if (cur.origin) self.top else 0;
+                    self.answer("\x1b[{d};{d}R", .{ cur.row -| from + 1, cur.col + 1 });
+                },
+                else => {},
+            },
             else => {},
         }
+    }
+
+    /// INVARIANT: an answer holds nothing the program chose but where its cursor is, and no
+    /// newline: it arrives as typing, wherever the question came from.
+    fn answer(self: *Screen, comptime fmt: []const u8, args: anytype) void {
+        const said = std.fmt.bufPrint(self.reply[self.reply_len..], fmt, args) catch return;
+        self.reply_len += said.len;
     }
 
     fn setMode(self: *Screen, mode: u16, on: bool) void {
@@ -973,6 +993,21 @@ test "modes and the title are remembered" {
     try testing.expectEqual(5, t.screen.cursor_shape);
     t.feed("\x1b[?25h\x1b[?1000l");
     try testing.expect(t.screen.modes.cursor_visible and !t.screen.modes.mouse_press);
+}
+
+test "the questions a program asks its terminal are answered, and no others" {
+    var t = try Term.init(10, 20);
+    defer t.deinit();
+    t.feed("\x1b[c\x1b[0c\x1b[5n\x1b[3;7H\x1b[6n");
+    try testing.expectEqualStrings("\x1b[?62;22c\x1b[?62;22c\x1b[0n\x1b[3;7R", t.screen.reply[0..t.screen.reply_len]);
+    t.screen.reply_len = 0;
+    t.feed("\x1b[2;8r\x1b[?6h\x1b[2;1H\x1b[6n"); // in origin mode a row counts from the region's top
+    try testing.expectEqualStrings("\x1b[2;1R", t.screen.reply[0..t.screen.reply_len]);
+    t.screen.reply_len = 0;
+    t.feed("\x1b[>c\x1b[=c\x1b[?6n\x1b[1c\x1b[7n\x1b[?u\x1b[>0q");
+    try testing.expectEqual(0, t.screen.reply_len);
+    for (0..200) |_| t.feed("\x1b[c");
+    try testing.expect(t.screen.reply_len <= t.screen.reply.len and t.screen.reply_len % 9 == 0); // whole answers
 }
 
 test "origin mode counts rows from the region's top" {

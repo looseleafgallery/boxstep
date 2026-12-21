@@ -1,9 +1,11 @@
 # Inbox handoff
 
-Updated 2026-12-21T21:25Z.
+Updated 2026-12-21T23:20Z.
 
 ## State
 
+- `boxstep inherited --json` (2026-12-21T23:20Z) names the caller's variables that belong to a surface's own
+  panes, from each adapter's optional `inherited(env)`. The host drops them as it starts.
 - A thread whole, and the line that answers it (2026-12-21T20:17Z), for the card the host will
   draw (BOX-15). `boxstep-host` reads both since 0.8.0. `boxstep ui --kind threads --thread`,
   which a host up to 0.7.0 runs instead, stays until no running host is older.

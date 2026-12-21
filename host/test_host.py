@@ -184,6 +184,96 @@ class HostTest(unittest.TestCase):
         w.type(b"echo sum-$((40 + 2))\n")
         w.until("sum-42")
 
+    def script(self, name, text):
+        path = os.path.join(self.tmp, name)
+        with open(path, "w") as f:
+            f.write(text)
+        return path
+
+    def test_what_a_program_asks_its_terminal_is_answered(self):
+        ask = self.script("ask.py", """import os, select, sys, termios, tty
+old = termios.tcgetattr(0)
+tty.setraw(0)
+os.write(1, b"\\x1b[5;9H\\x1b[6n\\x1b[5n\\x1b[c")
+got = b""
+while not got.endswith(b"c") and select.select([0], [], [], 5)[0]:
+    got += os.read(0, 100)
+termios.tcsetattr(0, termios.TCSADRAIN, old)
+print("got", ascii(got.decode()))
+""")
+        w = self.window()
+        w.until("ready$")
+        w.type(b"%s %s\n" % (sys.executable.encode(), ask.encode()))
+        w.until(r"got '\x1b[5;9R\x1b[0n\x1b[?62;22c'")
+
+    def test_a_program_that_asks_and_never_reads_does_not_stop_the_host(self):
+        flood = self.script("flood.py", """import os, time, tty
+tty.setraw(0)
+for _ in range(400):
+    os.write(1, b"\\x1b[c" * 1000)
+os.write(1, b"asked")
+time.sleep(60)
+""")
+        w = self.window()
+        w.until("ready$")
+        w.type(b"%s %s\n" % (sys.executable.encode(), flood.encode()))
+        w.until("asked")
+        w.type(b"keys it does not read either" * 200)
+        w.type(ALT + b"c")
+        w.until("[sh]")
+        w.type(b"echo sum-$((40 + 2))\n")
+        w.until("sum-42")
+
+    def test_a_paste_longer_than_a_program_takes_at_once_arrives_whole(self):
+        slow = self.script("slow.py", """import os, sys, time, tty
+tty.setraw(0)
+os.write(1, b"ready to read")
+time.sleep(1)
+got = b""
+while not got.endswith(b"!"):
+    got += os.read(0, 700)
+want = b"".join(b"%06d " % n for n in range(30000)) + b"!"
+os.write(1, b"\\r\\nwhole" if got == want else b"\\r\\nbroken at %d of %d" % (len(got), len(want)))
+time.sleep(60)
+""")
+        w = self.window()
+        w.until("ready$")
+        w.type(b"%s %s\n" % (sys.executable.encode(), slow.encode()))
+        w.until("ready to read")
+        text = b"".join(b"%06d " % n for n in range(30000)) + b"!"
+        for at in range(0, len(text), 512):
+            w.type(text[at:at + 512])
+        w.until("whole", wait=30)
+
+    @unittest.skipUnless(shutil.which("fish"), "fish is not installed")
+    def test_fish_starts_at_once(self):  # it waits ten seconds for a terminal that does not answer
+        self.env["SHELL"] = shutil.which("fish")
+        w = self.window()
+        w.type(b"echo sum-(math 40 + 2)\r")
+        rows = w.until("\nsum-42", wait=6)
+        self.assertNotIn("Primary Device Attribute", "\n".join(rows))
+
+    def test_a_terminal_has_none_of_the_variables_of_the_pane_the_host_was_started_in(self):
+        surf = os.path.join(self.tmp, "adapters", "surf")
+        os.makedirs(surf)
+        with open(os.path.join(surf, "adapter.py"), "w") as f:
+            f.write("NAME = 'surf'\ndef inherited(env):\n    return [n for n in env if n.startswith('SURF_')]\n")
+        self.env.update(BOXSTEP_ADAPTERS=os.path.dirname(surf), SURF_PANE="p1", SURF_ENV="1", KEPT="yes")
+        w = self.window()
+        w.until("ready$")
+        w.type(b"echo [$SURF_PANE$SURF_ENV$KEPT]\n")
+        w.until("\n[yes]")
+
+    def test_a_host_starts_with_a_boxstep_that_never_answers(self):
+        os.unlink(os.path.join(self.bin, "boxstep"))
+        with open(os.path.join(self.bin, "boxstep"), "w") as f:
+            f.write("#!/bin/sh\nexec sleep 30\n")
+        os.chmod(f.name, 0o755)
+        w = self.window()
+        w.until("ready$", wait=6)
+        with open(os.path.join(self.tmp, "boxstep", "host.log")) as f:
+            self.assertIn("boxstep inherited --json did not finish, and was killed", f.read())
+
     def test_the_shell_is_told_which_terminal_it_is_in(self):
         w = self.window()
         w.until("ready$")
