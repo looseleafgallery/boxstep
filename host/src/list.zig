@@ -24,7 +24,7 @@ pub const Id = struct {
     /// in which the store first names the agent.
     also: u64 = 0,
 
-    pub const Tag = enum(u8) { none, thread, agent, workspace, action };
+    pub const Tag = enum(u8) { none, thread, agent, workspace, action, terminal };
 
     pub fn of(tag: Tag, key: []const u8, also: u64) Id {
         var id: Id = .{ .tag = tag, .also = also };
@@ -76,6 +76,8 @@ pub const Section = struct {
 
 pub const Model = struct {
     title: []const u8,
+    /// What the first line says at its right edge, or nothing.
+    title_right: []const u8 = "",
     sections: []const Section,
     /// What it says when it has no rows at all.
     empty: []const u8 = "",
@@ -323,6 +325,9 @@ pub fn draw(alloc: std.mem.Allocator, cells: []Cell, cols: usize, model: Model, 
     if (cols == 0 or cells.len < cols) return;
     const rows = cells.len / cols;
     put(cells, cols, 0, 1, model.title, .{}, cols);
+    // The right of the first line gives way whole when the two do not fit: the name is never cut for it.
+    const right_w = row_zig.cols(model.title_right);
+    if (right_w > 0 and 1 + row_zig.cols(model.title) + 2 + right_w + 1 <= cols) put(cells, cols, 0, cols - 1 - right_w, model.title_right, .{}, cols);
     for (0..cols) |col| put(cells, cols, 1, col, rule, .{}, cols);
     var y: usize = 2;
     if (state.finding or state.filter_len > 0) {
@@ -478,6 +483,13 @@ fn xs(comptime n: usize) []const u8 {
     return all;
 }
 
+/// An agent's view's first line at 80 columns: its name, and its workspace ending a column from the edge.
+const view_first = made: {
+    var all: []const u8 = " qa";
+    for (0..67) |_| all = all ++ " ";
+    break :made all ++ "looseleaf";
+};
+
 const ruled80 = made: {
     var all: []const u8 = "";
     for (0..80) |_| all = all ++ rule;
@@ -505,6 +517,45 @@ test "the threads list: a name, a rule, sections in order, a blank line between,
         " closed today",
         "   dev #1        ask  Token bucket or sliding window?         done 2h",
     }, try drawn(&arena, 22, 80, threads_model, &state));
+}
+
+const view_model: Model = .{ .title = "qa", .title_right = "looseleaf", .sections = &.{
+    .{ .rows = &.{.{ .id = Id.of(.action, "go", 0), .who = "go to agent \u{2192}", .what = "Run the upload suite", .when = "paused 2m", .can_pin = true, .can_open = true }} },
+    .{ .name = "ready for you", .rows = &.{
+        .{ .id = Id.of(.thread, "qa#4", 0), .who = "#4", .kind = "go", .what = "Delete the stale test fixtures", .when = "asked 3h", .can_pin = true, .can_open = true, .asks = true },
+    } },
+    .{ .name = "ruled, not done", .rows = &.{} },
+    .{ .name = "terminals", .rows = &.{.{ .id = Id.of(.terminal, "", 7), .who = "zsh \u{2192}", .can_open = true }} },
+} };
+
+test "an agent's view is the same list: its name and its place, the way in, then its threads in the list's columns" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    var state: State = .{};
+    try expectLines(&.{
+        view_first,
+        ruled80,
+        " > go to agent \u{2192}       Run the upload suite            paused 2m",
+        "",
+        " ready for you",
+        "   #4              go  Delete the stale test fixtures  asked 3h",
+        "",
+        " terminals",
+        "   zsh \u{2192}",
+    }, try drawn(&arena, 22, 80, view_model, &state));
+    move(arena.allocator(), view_model, &state, 2);
+    try t.expectEqual(Id.Tag.terminal, current(arena.allocator(), view_model, &state).?.id.tag);
+    try t.expect(!facts(arena.allocator(), view_model, &state).can_pin);
+}
+
+test "the right of the first line is drawn whole or not at all" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    var state: State = .{};
+    var model = view_model;
+    model.title_right = "docs-site   no session";
+    try t.expectEqualStrings(" qa   docs-site   no session", (try drawn(&arena, 6, 29, model, &state))[0]);
+    try t.expectEqualStrings(" qa", (try drawn(&arena, 6, 27, model, &state))[0]);
 }
 
 test "the agents list is the same list with other rows" {
