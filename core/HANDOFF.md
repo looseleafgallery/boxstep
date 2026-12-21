@@ -1,8 +1,35 @@
 # Inbox handoff
 
-Updated 2026-12-15T19:43Z.
+Updated 2026-12-21T20:17Z.
 
 ## State
+
+- A thread whole, and the line that answers it (2026-12-21T20:17Z), for the card the host will
+  draw (BOX-15). Nothing reads either yet: the host still runs `boxstep ui --kind threads
+  --thread`, which stays until a host that draws the card is the one running.
+  - `boxstep card <handle> <n> --json` (`card`, `cmd_card`): the thread's row of the overview,
+    then its options, the other fields the agent wrote, its context, ruling, drop, what it waits
+    on and its outcome. Facts only: the screen wraps and places. It reads with `index.read()`
+    and replays every log once, as the overview does; it is not built on `thread_rows`, which
+    asks surfaces and can write the index.
+  - `boxstep line <handle> <n>@<v> <verb> --json [-- <words>]` (`cmd_line`): the line to type
+    and the session to type it into, `{"version", "line", "session"}`. It types and writes
+    nothing; the ruling is still recorded only by the prompt hook of the session that holds the
+    thread. Refused from inside a session, and when the instance has no writer.
+  - `answer_line` holds the checks for every line typed for the operator. `rule_from_view`
+    calls it, so the old view and `line` can't drift; its messages are as they were. New with
+    it: a discuss or a drop may carry the operator's words, so both get the control-character
+    check and the check that the line reads as that one answer. Without it
+    `discuss #1: why not a, drop 3: it is stale` would drop thread 3. A typed line itself is
+    read as before: this bounds what boxstep makes, not what the operator types.
+  - `overview` rows gain `rev` (events in the log that name the thread), `version` and
+    `holds_up`. `rev` is the stand-in for `ThreadChanged`: added context changes no other field
+    of a row. `overview` and `card` share `_thread_rows`, so a card's `thread` is its row.
+  - `ThreadDropped` gains `said`, the operator's line as typed (`threads.drop`). It is read
+    from the event beside the replay, so a thread's own shape did not change; an older drop
+    reads as null.
+  - Not done: a card's options are `key` and `label` only. Cards written with `id` or
+    `consequence` on an option (some agents' lists have them) show neither, as in `ui.py`.
 
 - One thread's card (2026-12-15T19:43Z), for the host's lists (BOX-14). `boxstep ui --kind threads --thread
   <handle>#<n>` opens on that thread's card and ends when the card is left (`open_only` and

@@ -1,6 +1,6 @@
 # boxstep handoff
 
-Updated 2026-12-21T15:19Z.
+Updated 2026-12-21T20:17Z.
 
 ## State
 
@@ -21,6 +21,11 @@ Updated 2026-12-21T15:19Z.
   and the shells of its workspace under `terminals`. alt+`v` goes up to it from a terminal.
   Not built: `start agent →` for an agent with no session, which is BOX-17's by the
   operator's ruling. `core/ui.py`'s tabbed agent view is untouched. Detail: `host/HANDOFF.md`.
+- **BOX-15, the card, has begun in the core** (2026-12-21T20:17Z): `boxstep card` gives one thread
+  whole, as facts, and `boxstep line` the one line that answers it and the session to type it
+  into; `overview` rows say their version, what they hold up and a count that moves with every
+  change. The host does not read them yet: it still runs `core/ui.py` for a card. The host's
+  own card, and then the end of `--thread`, follow as separate changes. Detail: `core/HANDOFF.md`.
 - **BOX-18, the keys** (2026-12-15T01:24Z): one map, in `host/src/keys.zig`. Every key of boxstep's is
   pressed with alt held or after alt+`/`; ctrl-b is the program's again, and with it went the
   detach key, the workspace keys and the terminal numbers. Ten of the fourteen act (threads,
