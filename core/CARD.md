@@ -231,16 +231,41 @@ shows. The view opens on its first row. `k` pins or unpins the agent on the firs
 thread on a thread's row, and does nothing on a terminal's; there is no find. Left or escape
 goes up to the agents list, on this agent's row, with what was typed to find there as it was.
 A card opened from the view comes back to it, as to a list. With no row at all it says
-`no session, and no open threads`. A thread's card is
-`boxstep ui --kind threads --thread <handle>#<number>`, run by the host in a terminal of the
-workspace in view and found on the PATH the host started with, until the host draws the card
-itself: the status row says `threads`, it is open only while in view, and there is one at
-most. Opening the card of an outcome that is pinned and not yet seen runs `boxstep seen` for
-it. When the card ends, the list it was opened from is drawn again with the cursor on its
-row, or on the next row that asks when that thread no longer does; alt+`b` from a card goes
-to the terminal the operator left, and going anywhere else closes the card too. When
-`boxstep` is not on that PATH, or the card exits with an error, the status row says so in a
-sentence until the next key. While a window is
+`no session, and no open threads`. A thread's card is drawn by the host over the terminal in
+view, as a list is, and there is a card or a list, never both: the status row says
+`threads`. Its first line is `<agent> #<number>`, `go` or `ask`, and at its right the
+thread's state and how long (`asked 14m ago`, `you ruled <1m ago`). Under a rule come the
+title, a decision's options by their keys, what the agent wrote (`context` as it is, another
+field after its name), what was added since, and last a line for each fact there is:
+`holds up`, `held by`, `version` past the first, `recorded` (the operator's line as the store
+has it), `sent`, `outcome` and `reason`. Nothing is cut: lines wrap, at 77 columns at most.
+Up and down move a line, page up and page down a screenful, and right or enter the next
+screenful while lines are left below. The row above the status row names the keys that work
+now. Only at the card's end, and only while the thread is `asked` and the terminal that
+holds its agent's session is in this host and not `blocked`, are three more offered: right
+or enter answers, `c` discusses, `d` drops. A go is answered by `g` or `n` and nothing
+else. An ask is answered, and a discuss worded, on a line that takes the rows it needs:
+enter sends it, up or escape leaves it, and what was typed is kept until it is sent or the
+host ends or is upgraded. Enter on an empty answer does nothing, and on an empty discuss asks for the fixed
+request. A drop is asked in a box that opens on `back`. `k` pins or unpins the thread
+wherever the card is, but for one that is closed and not pinned. A paste is text for the line
+that is open, and nothing when none is. To send, the host runs `boxstep line` for the version on
+the card and types the line it gives, with its enter, into the terminal that holds the session
+it names; when `boxstep` refuses, has not answered in 5 seconds, or that terminal is gone or
+`blocked`, nothing is typed and the status row says `nothing sent: <why>` until the next key.
+Only the agent's prompt hook records it. Until the store shows that, the card says `sent`
+with the line and a list's cursor counts the thread as answered; when the agent has not been
+working for 5 seconds and the thread still asks, the answer is offered again. After a discuss
+the agent's terminal comes into view. The card is what `boxstep card` says, asked when it is
+opened and again when the thread's row in `overview --json` differs; a new version is shown
+from its top, with a sentence on the status row. When it can't be read the card says
+`not known: host.log says why`, and `host.log` gets `boxstep card <handle> <number> --json
+<how it ended>: <the last line it printed>`. A card that shows the outcome of a thread that is
+pinned and not yet seen makes it seen: the host runs `boxstep seen`, and the status row says
+so. Left or escape goes back to the list the card was opened from, with the cursor on its
+row, or on the next row that asks when that thread no longer does; opened from the status row
+over a terminal, it goes back to that terminal, as alt+`b` always does. Going anywhere else
+closes the card too. While a window is
 attached the host runs `boxstep overview --json` every two seconds, at once after a change it
 asked for, and when an agent's status changes: that output is the only way the host learns
 what the store holds. When it can't be read (it exits non-zero, can't be run, prints
@@ -258,8 +283,8 @@ prints the screen it leaves, a row to a line without the spaces at its end, then
 of JSON; it exits 1 with a line on stderr when the host refuses or none runs. The calls:
 `list` gives `{"view": <the id of the terminal in view, or null>, "list": <`threads` or
 `agents`, the list drawn over it, or `agent` for an agent's view, or null>, "agent": <the
-name of the agent whose view is drawn, or null>, "card": <the id of the terminal showing a
-thread's card, or null>, "workspaces": [{"name",
+name of the agent whose view is drawn, or null>, "card": <the thread whose card is drawn, as
+`<handle>#<number>`, or null>, "workspaces": [{"name",
 "folder", "terminals": [{"id", "pid", "name", "title", "session", "status", "guessed"}]}]}`,
 where `session` is the agent session the host was told the terminal holds, or null, `status`
 is what that agent was last said to be doing (`working`, `blocked` on a question of its own,
@@ -304,7 +329,7 @@ terminals' names giving way for it; one longer than the window ends in `…`. Wh
 length, as far as one letter, and then terminals are left off; the right edge is kept whole. `upgrade`
 makes the running host become the `boxstep-host` that was asked, in the same process: every
 terminal keeps running with its screen and scrollback, the workspaces, sessions and statuses
-stay, the list that is drawn, the card that is open and where back goes stay (not where a list's cursor was or what was typed to find: it is on its first row again), what the store last said and which agents were looked at stay, a window that is attached stays attached, and the answer, from the new host, is
+stay, the list or card that is drawn and where back goes stay (not where a list's cursor was or what was typed to find: it is on its first row again; nor what was typed on a card or sent from one and not yet recorded), what the store last said and which agents were looked at stay, a window that is attached stays attached, and the answer, from the new host, is
 `{"upgraded": true, "version"}`. It is refused, and nothing changes, when the new program
 can't read what the running host wrote down for it. A workspace goes when
 its last terminal does. `BOXSTEP_HOST_BIN` names the `boxstep-host` that `boxstep` calls,

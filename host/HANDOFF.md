@@ -1,6 +1,6 @@
 # Terminal host handoff
 
-Updated 2026-12-21T15:19Z.
+Updated 2026-12-21T21:25Z.
 
 ## State
 
@@ -178,6 +178,24 @@ Stages 1 to 5 and 7 of [`docs/terminal-host.md`](../docs/terminal-host.md).
   an agent, and one whose session is in no terminal here, has no first row, and its first
   line says `no session` or `not here`), `holds N`, the footer (BOX-16), colour (BOX-19).
   `core/ui.py`'s own agent view, with its tabs, is untouched: it is what `boxstep ui` shows.
+- The card of BOX-15 (2026-12-21T21:25Z). The host draws a thread's card itself; `Host.card` is a
+  `Carded` and no longer a terminal. `src/card.zig` is the screen: its text wrapped, where he
+  is in it, what is open at its end, its footer, and what each key does (`key` gives back an
+  `Act`). It is made of `src/line.zig` (a line to type on), `src/box.zig` (a box with two
+  buttons) and `src/wrap.zig`, and none of them know the host or the store. `row.zig` has
+  `entries`, the one way a line of keys is drawn, for BOX-16 to use. In `loop.zig`,
+  `cardModel` and `cardParts` fill the card from `boxstep card`; `answer` runs `boxstep line`,
+  and `typeLine` is the only place that types for the operator. The runs of `boxstep` are one
+  array with a slot for each kind (`Host.jobs`): the overview, a change, the card, a line.
+  Decided while building: the line and its enter are one write (measured on one real Claude
+  Code session with short lines; a long one was not tried); `sent` is a fact and never a lock
+  (`Sent`, `settleSent`); a line made after he left the card still goes, unless he is in that
+  very terminal; when a new version or a ruling closes the line he is typing on, letters do
+  nothing until he presses an arrow, enter or escape. A host up to 0.7.0 with a card open is
+  taken over from by hanging up on the terminal it ran in and drawing the list he came from.
+  `ctl list` gives `card` as `<handle>#<n>`. `boxstep-host version` is 0.8.0. The host no
+  longer runs `boxstep ui --thread`; it stays in the core until no running host is older.
+  Not built here: the footers of the lists (BOX-16), colour (BOX-19).
 - The keys of BOX-18 (2026-12-15T01:24Z). `src/keys.zig` is the whole map: `held` reads a key with alt
   held or after alt+`/`, `bare` a key inside a screen the host draws (enter is right, escape
   is left, for every such screen). ctrl-b is gone: `leader`, `command`, the detach key, `w`
@@ -293,8 +311,13 @@ presentation phase is where they get looked at properly.
   the row only when the store has answered once more, since it may turn out to have asked.
 - alt+`k`, and `k` in a list, do nothing while an earlier change is being made and until the
   store has answered after it (`Host.unheard`): about a quarter of a second.
-- The sentences a card's failures put on the row are longer than 60 columns and end in `…`
-  there; their words are BOX-17's to set.
+- `nothing sent: <why>` can be longer than a narrow window and ends in `…` there.
+- An answer sent while the agent's prompt box holds a draft is added to that draft, so its hook
+  records nothing. The card then offers the answer again after 5 seconds of a quiet agent.
+- What was typed on a card and not sent, and what was sent and not yet recorded, are not
+  carried across an upgrade.
+- A host started from inside an agent's session passes that session on to `boxstep line`, which
+  then refuses, as it does `boxstep pin`. Start the host from a shell of your own.
 - The row follows the store by asking every two seconds, a Python process each time, as the
   count did; `boxstep overview --json` replays every instance's log.
 
@@ -353,7 +376,6 @@ presentation phase is where they get looked at properly.
   says when a thread changes.
 - The count and the lists need `boxstep` on the PATH the host started with. A host started
   from a shell without it shows `?`, and alt+`i` and alt+`1` say so.
-- A list quit by ctrl-c exits with an error, and the status row says it ended with one.
 
 ## Tested
 

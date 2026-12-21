@@ -67,6 +67,23 @@ pub fn of(char: u21) u2 {
     return 1;
 }
 
+/// The characters that say how text is laid out, or whose shape is anyone's guess, and that a
+/// terminal may act on: the format characters, the separators and the ones for private use.
+const unseen = [_]Range{
+    .{ 0x00ad, 0x00ad },   .{ 0x0600, 0x0605 },     .{ 0x061c, 0x061c },   .{ 0x06dd, 0x06dd },
+    .{ 0x070f, 0x070f },   .{ 0x0890, 0x0891 },     .{ 0x08e2, 0x08e2 },   .{ 0x180e, 0x180e },
+    .{ 0x200b, 0x200f },   .{ 0x2028, 0x202e },     .{ 0x2060, 0x206f },   .{ 0xe000, 0xf8ff },
+    .{ 0xfeff, 0xfeff },   .{ 0xfff0, 0xfffb },     .{ 0x110bd, 0x110bd }, .{ 0x110cd, 0x110cd },
+    .{ 0x13430, 0x1343f }, .{ 0x1bca0, 0x1bca3 },   .{ 0x1d173, 0x1d17a }, .{ 0xe0000, 0xe0fff },
+    .{ 0xf0000, 0xffffd }, .{ 0x100000, 0x10fffd },
+};
+
+/// Whether boxstep puts this character on a screen of its own. What a program prints in its
+/// terminal is not asked.
+pub fn shows(char: u21) bool {
+    return char >= 0x20 and !(char >= 0x7f and char < 0xa0) and !in(&unseen, char);
+}
+
 test "widths" {
     try std.testing.expectEqual(1, of('a'));
     try std.testing.expectEqual(1, of(0xe9)); // é
@@ -79,7 +96,7 @@ test "widths" {
 }
 
 test "the tables are sorted and do not overlap" {
-    for ([_][]const Range{ &zero, &wide }) |table| {
+    for ([_][]const Range{ &zero, &wide, &unseen }) |table| {
         for (table[1..], table[0 .. table.len - 1]) |next, before| {
             try std.testing.expect(next[0] > before[1]);
         }

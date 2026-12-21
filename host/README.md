@@ -58,7 +58,7 @@ in Terminal, "Use Option as Meta key"). The map is `BOX-18`'s, and `src/keys.zig
 | alt+`q`, alt+`e` | the terminal before, the next one, in this workspace |
 | alt+`n` | the next thing that is ready, on the status row; after the last, the count again |
 | alt+right | go to the thing the row shows. With nothing on show the key is the program's |
-| alt+`k` | pin, or unpin, the agent whose terminal is in view; in a list, the row under the cursor |
+| alt+`k` | pin, or unpin, the agent whose terminal is in view; in a list, the row under the cursor; on a card, its thread |
 | alt+`c` | a new shell in this workspace, brought into view |
 | alt+up | look back through what has scrolled away, half a window up; again, another. Then up and down a line, page up and page down half a window, left or escape to leave. Nothing reaches the program meanwhile. Not over a list or a card |
 | alt+`?` or alt+`/` `?` | the keys page. Any key leaves it |
@@ -70,7 +70,7 @@ In a list the bare keys are boxstep's (`BOX-14`):
 | Keys | What they do |
 |---|---|
 | up, down, page up, page down | move the cursor a row, or half a window of rows |
-| right, enter | into the row: a thread's card (`boxstep ui --kind threads --thread <handle>#<n>` in a terminal, until the host draws the card), an agent's view, a workspace's terminal |
+| right, enter | into the row: a thread's card, an agent's view, a workspace's terminal |
 | left, escape | clear what was typed to find; with nothing typed, leave the list |
 | `k` | pin, or unpin, the row under the cursor |
 | `/` | find: what is typed narrows the rows. A paste is text for that line, or nothing |
@@ -78,6 +78,22 @@ In a list the bare keys are boxstep's (`BOX-14`):
 An agent's view (`BOX-13`) is the same list: `go to agent →` first, then its open threads,
 then its workspace's shells under `terminals`. The keys are the list's, but `/`: there is no
 find, and left goes up to the agents list, on that agent's row.
+
+A thread's card (`BOX-15`) names its own keys on the row above the status row, and a key not
+named there does nothing:
+
+| Keys | What they do |
+|---|---|
+| up, down, page up, page down | move a line, or a screenful |
+| right, enter | the next screenful; at the end, answer |
+| `g`, `n` | on a go's question: go, no |
+| `c`, `d` | at the end: discuss it, drop it |
+| `k` | pin, or unpin, the thread |
+| left, escape | back to where you came from |
+
+On a line you type on, the arrows and letters are the line's: enter sends, up or escape
+leaves it with what you typed kept. An answer can be given while the agent's session is in a
+terminal here and it is not paused at a question of its own.
 
 alt+`p`, alt+`t` and alt+left are never taken. There is no key to detach: close the window.
 Run `attach` again, from any terminal, and you are back where you were.

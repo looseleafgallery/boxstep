@@ -1,12 +1,12 @@
 # Inbox handoff
 
-Updated 2026-12-21T20:17Z.
+Updated 2026-12-21T21:25Z.
 
 ## State
 
 - A thread whole, and the line that answers it (2026-12-21T20:17Z), for the card the host will
-  draw (BOX-15). Nothing reads either yet: the host still runs `boxstep ui --kind threads
-  --thread`, which stays until a host that draws the card is the one running.
+  draw (BOX-15). `boxstep-host` reads both since 0.8.0. `boxstep ui --kind threads --thread`,
+  which a host up to 0.7.0 runs instead, stays until no running host is older.
   - `boxstep card <handle> <n> --json` (`card`, `cmd_card`): the thread's row of the overview,
     then its options, the other fields the agent wrote, its context, ruling, drop, what it waits
     on and its outcome. Facts only: the screen wraps and places. It reads with `index.read()`

@@ -5,7 +5,7 @@ const std = @import("std");
 const screen_zig = @import("screen.zig");
 const Cell = screen_zig.Cell;
 const Attr = screen_zig.Attr;
-const width = @import("width.zig");
+const wrap = @import("wrap.zig");
 
 pub const ready_mark = "\u{25cf}"; // ●
 pub const moving_mark = "\u{25cb}"; // ○
@@ -45,7 +45,7 @@ const least_about = 8;
 pub fn cols(text: []const u8) usize {
     var n: usize = 0;
     var it = (std.unicode.Utf8View.init(text) catch return 0).iterator();
-    while (it.nextCodepoint()) |char| n += width.of(char);
+    while (it.nextCodepoint()) |char| n += wrap.colsOf(char);
     return n;
 }
 
@@ -125,21 +125,32 @@ pub fn draw(row: []Cell, workspace: []const u8, terms: []const Term, right: Righ
 /// INVARIANT: BOX-17 AC59. A part is never cut: what does not fit is left off whole, from the end.
 pub fn line(row: []Cell, parts: []const []const u8) void {
     @memset(row, Cell{ .attr = strip });
-    var col: usize = 1;
+    entries(row, 1, parts, strip);
+}
+
+/// The blanks between two entries of a line of keys.
+pub const between = 3;
+
+/// Writes a line of keys from column `from`: the footer of a drawn screen, or a line in the
+/// row's place. INVARIANT: BOX-16 AC16. No word is cut: an entry that does not fit is left off
+/// whole, and so are those after it.
+pub fn entries(row: []Cell, from: usize, parts: []const []const u8, attr: Attr) void {
+    var col = from;
     for (parts, 0..) |part, i| {
-        const gap: usize = if (i == 0) 0 else 3;
+        const gap: usize = if (i == 0) 0 else between;
         if (i > 0 and col + gap + cols(part) + 1 > row.len) break;
-        col = put(row, col + gap, part, strip, row.len);
+        col = put(row, col + gap, part, attr, row.len);
     }
 }
 
 /// Writes text into a row from `col`, stopping at the row's end or after `most` columns.
-/// Returns the column after it.
+/// Returns the column after it. INVARIANT: what an agent or a program wrote goes through here, so
+/// no control or format character reaches a cell.
 pub fn put(row: []Cell, col: usize, text: []const u8, attr: Attr, most: usize) usize {
     var at = col;
     var it = (std.unicode.Utf8View.init(text) catch return at).iterator();
     while (it.nextCodepoint()) |char| {
-        const n: usize = width.of(char);
+        const n = wrap.colsOf(char);
         if (n == 0) continue;
         if (at + n > row.len or at + n - col > most) break;
         row[at] = .{ .char = char, .part = if (n == 2) .head else .single, .attr = attr };
@@ -260,4 +271,12 @@ test "a title with under eight columns of room is left out, and the left gives n
         " looseleaf  ○ dev [● reviewer] ● qa  zsh    ◆ qa #4 asked  1/6",
         try shown(63, "looseleaf", &looseleaf, .{ .said = "◆ qa #4 asked", .about = "Delete the stale test fixtures", .place = "  1/6", .count = false }),
     );
+}
+
+test "no control or format character reaches a cell, from any screen boxstep draws" {
+    var row: [20]Cell = @splat(.{});
+    const end = put(&row, 0, "a\x1b[2Jb\u{202e}c\u{2066}d\u{ad}e\u{61c}f", .{}, 20);
+    var buf: [80]u8 = undefined;
+    try std.testing.expectEqualStrings("a[2Jbcdef", screen_zig.cellsText(&row, &buf));
+    try std.testing.expectEqual(end, cols("a\x1b[2Jb\u{202e}c\u{2066}d\u{ad}e\u{61c}f"));
 }

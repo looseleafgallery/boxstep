@@ -142,6 +142,19 @@ pub fn inList(byte: u8) ?InList {
     };
 }
 
+/// A card's own letters, while no line on it is open.
+/// INVARIANT: BOX-15 AC10. The key that pins is the letter that pins with alt held.
+pub const OnCard = enum { pin, discuss, drop };
+
+pub fn onCard(byte: u8) ?OnCard {
+    return switch (byte) {
+        'k' => .pin,
+        'c' => .discuss,
+        'd' => .drop,
+        else => null,
+    };
+}
+
 /// How many bytes the one key at the start of `bytes` is: a character, or an escape sequence.
 pub fn length(bytes: []const u8) usize {
     if (bytes.len == 0) return 0;
