@@ -130,6 +130,18 @@ pub fn bare(bytes: []const u8) Typed {
     return .{ .key = .other, .len = length(bytes) };
 }
 
+/// A list's own letters, while it is not typing on its find line.
+/// INVARIANT: BOX-14 AC13. The key that pins is the letter that pins with alt held.
+pub const InList = enum { pin, find };
+
+pub fn inList(byte: u8) ?InList {
+    return switch (byte) {
+        'k' => .pin,
+        '/' => .find,
+        else => null,
+    };
+}
+
 /// How many bytes the one key at the start of `bytes` is: a character, or an escape sequence.
 pub fn length(bytes: []const u8) usize {
     if (bytes.len == 0) return 0;
@@ -212,6 +224,16 @@ test "a bare key in a drawn screen: enter is right, escape is left" {
     try std.testing.expectEqual(Typed{ .key = .page_down, .len = 4 }, bare("\x1b[6~"));
     try std.testing.expectEqual(Typed{ .key = .other, .len = 1 }, bare("q")); // a letter is no key of a screen's by default
     try std.testing.expectEqual(Typed{ .key = .other, .len = 6 }, bare("\x1b[1;3D"));
+}
+
+test "a list's letters: the one that pins is the map's, and find" {
+    try std.testing.expectEqual(InList.pin, inList('k').?);
+    try std.testing.expectEqual(Key.pin, held("\x1bk", false).?.key);
+    try std.testing.expectEqual(InList.find, inList('/').?);
+    var byte: u8 = 0x20;
+    while (byte < 0x7f) : (byte += 1) {
+        if (byte != 'k' and byte != '/') try std.testing.expect(inList(byte) == null);
+    }
 }
 
 test "one key's bytes" {

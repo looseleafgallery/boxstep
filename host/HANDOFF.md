@@ -1,6 +1,6 @@
 # Terminal host handoff
 
-Updated 2026-12-15T01:24Z.
+Updated 2026-12-15T20:07Z.
 
 ## State
 
@@ -123,6 +123,39 @@ Stages 1 to 5 and 7 of [`docs/terminal-host.md`](../docs/terminal-host.md).
   0.4.0. Not built: the colours of BOX-19 (the row is in the weights it had); a thread on
   show opens the threads view as built, since there is no card yet (BOX-15).
 
+- The lists of BOX-14 (2026-12-15T20:07Z). The host draws both lists itself; it no longer runs `boxstep ui`
+  for them. `src/list.zig` is the one list: a name, a rule, sections of rows, a cursor kept by
+  what its row is, find, a long list's `more below`, a narrow one's cut title. It does not
+  know what it lists: `threadsModel` and `agentsModel` in `loop.zig` fill it from what
+  `boxstep overview --json` last said and from the host's own terminals and workspaces, and
+  sort each section with `Thing.before`, the status row's order. The threads list has
+  `◆ pinned`, `ready for you`, `ruled, not done`, `held up` (a thread that waits on another,
+  the operator's ruling; its row reads `asked`) and `closed today`. The agents list has
+  `◆ pinned`, `ready for you`, `the rest` and `no agent`. A list is drawn over the terminal
+  in view, which stays the one in view (`Host.listed`, `list_state`); `Host.over` says what
+  is drawn over a terminal, and `bring` marks a terminal looked at only when nothing is. In a
+  list the bare keys are boxstep's (`listKey`): the arrows, enter, escape, `k` to pin the row
+  (alt+`k` does the same there; on a thread pinned only through its agent it ends the agent's
+  pin, the operator's ruling) and `/` to find. A paste into a list is text for find, or
+  nothing. Right on an agent goes to its terminal, on a workspace to its terminal, and on a
+  thread opens its card: `boxstep ui --kind threads --thread <handle>#<n>` in a terminal
+  (`openCard`, `Term.card`, `Host.card`), a stand-in until BOX-15 draws the card. Leaving the
+  card comes back to the list with the cursor on its row, or on the next row that asks when
+  that thread stopped asking meanwhile (`list.zig`, `came_from`). alt+right on a thread the
+  status row shows opens the same card. `ctl list` says `list` and `card` where it said
+  `threads` and `agents`. `host.resume` gains `card`, `card_from` and `on`, and `list` now
+  names the list that is drawn; a host of 0.5.0 with a list open is taken over from by drawing
+  that list and hanging up on the terminal it ran in (`leftover`). Where the cursor was is not
+  carried across an upgrade. `boxstep-host version` is 0.6.0. Not built here: `holds N`
+  (AC15, the operator will come back to it), the row `new agent →` (BOX-17), an agent's own
+  view (BOX-13: right on an agent is its terminal, and nothing comes back from there to the
+  list but opening it again), the footer of keys (BOX-16: its row is left empty above the
+  status row), colour (BOX-19: dim is drawn, as an attribute).
+  The status row's order and what it counts are as BOX-12 built them, from
+  `boxstep overview --json`: every thread and agent, as facts, of which the row counts and
+  steps the rows that are `ready`. The order is total (`Thing.before`): pinned, then the time,
+  a thread before an agent of the same time, then whose and which. A thread's time is since it
+  came into its state, so one asked again or no longer held up is stepped as new.
 - The keys of BOX-18 (2026-12-15T01:24Z). `src/keys.zig` is the whole map: `held` reads a key with alt
   held or after alt+`/`, `bare` a key inside a screen the host draws (enter is right, escape
   is left, for every such screen). ctrl-b is gone: `leader`, `command`, the detach key, `w`
@@ -208,8 +241,8 @@ presentation phase is where they get looked at properly.
   fast enough to arrive together, escape and then a letter of the map (`keys.zig`, `letter`)
   or `/` is taken as that key; split across two reads, alt and a key goes to the program as
   escape and the key. No timer is used, so a bare escape is never late.
-- No key moves between workspaces: the agents list does (alt+`1`, enter on an agent). A
-  workspace with no agent in it is reached through that list's `:terminals`, or `ctl`.
+- No key moves between workspaces: the agents list does (alt+`1`, enter on an agent, or on
+  a workspace with no agent in it under `no agent`).
 - No key leaves the host: closing the window does.
 - alt+`b`, `c`, `i`, `1`, `a`, `x`, `r`, `v`, `?` and alt+up no longer reach the program in a
   terminal (a shell's alt+`b`, word back, among them). Which of them Claude Code uses was not
@@ -219,12 +252,25 @@ presentation phase is where they get looked at properly.
 - A just-stopped agent is not counted as `ready` until the store has answered once more, so
   the count does not go up and back when it turns out to have asked.
 - While a thing is on show the row's list is frozen: what became ready meanwhile shows when
-  the row folds.
-- alt+`k` does nothing while an earlier change is still being made.
-- The sentences the threads view's failures put on the row are longer than 60 columns and end
-  in `…` there; their words are BOX-17's to set.
+  the row folds. A list that is drawn then is not asked for again either, until the row folds.
+- A list's times are whole minutes, hours and days, and `<1m` under a minute; they change when
+  the store is next heard from, every two seconds.
+- An agent whose session is in no terminal of this host reads `not here`, and right on its row
+  does nothing: there is no terminal to show. An agent's own view is BOX-13's.
+- A list keeps its cursor and what was typed to find only while the operator is in a card he
+  opened from it. Opened again by its key, or after an upgrade, it starts on its first row.
+- With bracketed paste off in the emulator a paste into a list arrives as typing: the host
+  asks for it to be on while a list is drawn, and can do no more. A paste is otherwise never
+  keys, whatever is drawn and whether the prefix was pressed, but its start mark has to arrive
+  in one read: one split across two is read as keys (its end mark may be split).
+- An agent that has just stopped reads `ready` in the agents list at once, and is counted on
+  the row only when the store has answered once more, since it may turn out to have asked.
+- alt+`k`, and `k` in a list, do nothing while an earlier change is being made and until the
+  store has answered after it (`Host.unheard`): about a quarter of a second.
+- The sentences a card's failures put on the row are longer than 60 columns and end in `…`
+  there; their words are BOX-17's to set.
 - The row follows the store by asking every two seconds, a Python process each time, as the
-  count did; `boxstep ready --json` replays every instance's log.
+  count did; `boxstep overview --json` replays every instance's log.
 
 - The `workspaces` record in `index.json` is never trimmed, and no command lists or reopens
   them: `boxstep agents --json` shows a workspace only through its rows.

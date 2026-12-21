@@ -1,9 +1,26 @@
 # Inbox handoff
 
-Updated 2026-12-14T19:36Z.
+Updated 2026-12-15T19:43Z.
 
 ## State
 
+- One thread's card (2026-12-15T19:43Z), for the host's lists (BOX-14). `boxstep ui --kind threads --thread
+  <handle>#<n>` opens on that thread's card and ends when the card is left (`open_only` and
+  `run` in `ui.py`; `thread_rows` takes `also`, so a thread that closed more than a day ago is
+  still found). It is what the host runs when the operator goes into a thread, until the host
+  draws the card itself (BOX-15), which is when this flag goes.
+- The overview (2026-12-15T15:53Z), for the lists the host draws (BOX-14). `boxstep overview --json`
+  (`overview`, `cmd_overview`) gives every thread and agent the operator is shown, as facts:
+  what a thread is (`asked`, `blocked`, `ruled`, `done`, `dropped`), since when, whose pin holds
+  it, and whether it is ready. It never says where a screen puts a thing: the threads list and
+  an agent's view section the same thread differently. Open threads, threads closed since
+  midnight local time (the operator's ruling for `closed today`), and pinned outcomes however
+  old. `boxstep ready --json` is now built from it, the rows where `ready` is true, in the shape
+  it always had; `core/test_threads.py` holds the two to each other. `since` for a thread that
+  asks is the later of its current version and its last `ThreadUnblocked`, read from the log
+  beside the replay, so a thread's own shape did not change. Nothing reads the overview yet:
+  the host's poll moves to it with the lists. Measured on the operator's store, 2026-12-15: 15
+  thread rows and 9 agents, 7 KB, 56 to 64 ms a call, the same as `ready`.
 - Pins, and what is ready (2026-12-14T19:36Z), for the host's status row (BOX-12). `index.json` holds
   `pins`: the operator's pin on an agent (its handle) or on a thread (`<handle>#<n>`), through
   `index.pinned` and `index.pin_at`. `boxstep pin`, `unpin` and `seen` change it, and are

@@ -956,6 +956,15 @@ class Threads(unittest.TestCase):
             self.assertIsNone(state.detail)
             self.assertEqual(ui.screen(state, NOW, 100, 20)[0][0], ":threads  1 waiting on you, 2 ruled or blocked")
 
+    def test_one_thread_alone_opens_on_its_card_and_only_when_it_is_listed(self):
+        state = self.some()
+        self.assertTrue(ui.open_only(state, ("dev", "3")))
+        self.assertEqual(ui.screen(state, NOW, 100, 20)[0], (":threads  dev#3", "head"))
+        self.assertIsNone(keys(state, "LEFT"))
+        self.assertIsNone(state.detail)  # where `run` ends, when it was started for that one thread
+        self.assertFalse(ui.open_only(state, ("dev", "99")))
+        self.assertIsNone(state.detail)
+
     def test_enter_in_an_open_thread_goes_to_its_agents_pane_or_says_why_not(self):
         state = self.some()
         result = keys(state, "ENTER", "ENTER")
@@ -1498,6 +1507,37 @@ esac
         self.assertEqual(code, 0)
         self.assertIn(":threads  0 waiting on you", out)
         self.assertIn("nothing waits on you", out)
+
+    def one_thread(self):
+        """An environment whose store holds one thread, dev#1."""
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        env = {"HOME": tmp.name, "PATH": "/usr/bin:/bin", "TERM": "xterm-256color",
+               "XDG_STATE_HOME": os.path.join(tmp.name, "state"), "XDG_CACHE_HOME": os.path.join(tmp.name, "cache")}
+        for args, said, more in ((("hook", "claude-code"), '{"hook_event_name": "SessionStart", "session_id": "s1", "source": "startup", "agent_type": "dev"}', {}),
+                                 (("propose",), '{"question": "Ship it?"}', {"CLAUDE_CODE_SESSION_ID": "s1"})):
+            done = subprocess.run([sys.executable, os.path.join(HERE, "boxstep.py"), *args], input=said, capture_output=True,
+                                  text=True, env=dict(env, **more))
+            self.assertEqual(done.returncode, 0, done.stderr)
+        return env
+
+    def test_thread_is_one_threads_card_and_it_ends_when_the_card_is_left(self):
+        code, out = self.run_ui("--kind", "threads", "--thread", "dev#1", send=b"h", env=self.one_thread(), shown=b":threads  dev#1")
+        self.assertEqual(code, 0)
+        self.assertIn("Ship it?", out)
+        self.assertNotIn("waiting on you", out)  # the list was never under it
+
+    def test_thread_for_a_thread_there_is_none_of_says_so_and_takes_no_key(self):
+        code, out = self.run_ui("--kind", "threads", "--thread", "dev#9", env=self.one_thread())
+        self.assertEqual(code, 1)
+        self.assertIn("boxstep: there is no thread dev#9", out)
+
+    def test_thread_goes_with_the_threads_kind_alone_and_a_whole_name(self):
+        for args in (("--kind", "agents", "--thread", "dev#1"), ("--kind", "threads", "--thread", "1"),
+                     ("--kind", "threads", "--thread", "dev#1", "--filter"), ("--thread", "dev#1")):
+            res = subprocess.run([sys.executable, os.path.join(HERE, "boxstep.py"), "ui", *args], capture_output=True, text=True,
+                                 env={"HOME": "/nonexistent", "PATH": "/usr/bin:/bin", "XDG_STATE_HOME": "/nonexistent-state"})
+            self.assertEqual((res.returncode, res.stderr), (2, "boxstep: --thread takes <handle>#<number>, and goes with --kind threads alone\n"), args)
 
     def test_a_kind_there_is_none_of_is_refused_before_the_screen_is_taken(self):
         res = subprocess.run([sys.executable, os.path.join(HERE, "boxstep.py"), "ui", "--kind", "pods"],

@@ -1176,8 +1176,19 @@ def watch(check, late, wait=WATCH_S, clock=time.time, sleep=time.sleep):
         sleep(0.2)
 
 
+NOT_LISTED = 4  # what `run` returns when it was asked for one thread's card and the thread is not listed
+
+
+def open_only(state, key):
+    """Opens on one thread's card, for a caller that shows nothing else. False when it is not listed."""
+    if not any(thread_key(row) == key for row in state.data["threads"]):
+        return False
+    state.detail = {"type": "thread", "key": key, "scroll": 0, "unfold": False}
+    return True
+
+
 def run(stdscr, load, focus, read, copy, tell, rule, kind="agents", paint_once=False, new=None, close=None, hide=None,
-        roles=None, start=None, link=None, unlink=None, beside=None, quick=False, desk=None, message=""):
+        roles=None, start=None, link=None, unlink=None, beside=None, quick=False, desk=None, message="", thread=None):
     curses.curs_set(0)
     try:
         curses.use_default_colors()
@@ -1217,7 +1228,11 @@ def run(stdscr, load, focus, read, copy, tell, rule, kind="agents", paint_once=F
         stdscr.refresh()
 
     reload()
+    if thread and not open_only(state, thread):
+        return NOT_LISTED
     while True:
+        if thread and state.detail is None:  # the card was left: there is no list under it here
+            return 0
         paint()
         if paint_once:
             return 0
@@ -1302,9 +1317,9 @@ def run(stdscr, load, focus, read, copy, tell, rule, kind="agents", paint_once=F
 
 
 def main(load, focus, read, copy, tell, rule, kind="agents", paint_once=False, new=None, close=None, hide=None,
-         roles=None, start=None, link=None, unlink=None, beside=None, quick=False, desk=None, message=""):
+         roles=None, start=None, link=None, unlink=None, beside=None, quick=False, desk=None, message="", thread=None):
     if kind not in KINDS:
         raise ValueError("no kind called %s; there is: %s" % (kind, ", ".join(KINDS)))
     locale.setlocale(locale.LC_ALL, "")  # so the terminal's characters are read whole
     return curses.wrapper(run, load, focus, read, copy, tell, rule, kind, paint_once, new, close, hide, roles, start,
-                          link, unlink, beside, quick, desk, message)
+                          link, unlink, beside, quick, desk, message, thread)

@@ -9,6 +9,8 @@ Usage:
                               the full-screen view of a kind: agents, or the threads that wait on the operator;
                               with --filter it opens on its filter line, ready to type; with --here it
                               opens on the view of the agent whose pane, or linked terminal, you are in
+  boxstep ui --kind threads --thread HANDLE#N
+                              one thread's card and nothing else: it ends when the card is left
   boxstep hook ADAPTER        a harness adapter's hook entry: its hook input on stdin
   boxstep item-hash HANDLE N [--version V]
                               the hash of thread N's headline in HANDLE's instance
@@ -23,6 +25,7 @@ Usage:
   boxstep threads --json         every instance's threads
   boxstep waiting                how many threads wait on the operator, over every instance
   boxstep ready --json           what is ready for the operator, and what is pinned
+  boxstep overview --json        every thread and agent the operator is shown, as facts
   boxstep pin HANDLE [N]         pins an agent, or its thread N; from a terminal only
   boxstep unpin HANDLE [N]       ends that pin
   boxstep seen HANDLE N          the operator saw how pinned thread N came out: its pin ends
@@ -781,9 +784,10 @@ def agent_here(mods):
     return index.links(index.read(), surface.NAME).get(at.get("id"))
 
 
-def cmd_ui(kind, paint_once, quick=False, here=False):
+def cmd_ui(kind, paint_once, quick=False, here=False, thread=None):
     """The full-screen view. It reads through agent_rows (agents and terminals) and thread_rows, and goes to a pane or
-    reads its screen through the surface adapter that showed it."""
+    reads its screen through the surface adapter that showed it. With `thread`, a (handle, number), it is that
+    thread's card and nothing else: it ends when the card is left."""
     import ui
     mods = adapters()
 
@@ -842,7 +846,7 @@ def cmd_ui(kind, paint_once, quick=False, here=False):
 
     def load(kind):
         if kind == "threads":
-            return thread_rows(mods)
+            return thread_rows(mods, also=thread)
         rows = agent_rows(mods)
         return dict(rows, threads=thread_rows(mods, agents=rows)["threads"]) if kind == "desk" else rows
 
@@ -854,23 +858,28 @@ def cmd_ui(kind, paint_once, quick=False, here=False):
 
     desk = agent_here(mods) if here else None
     try:
-        return ui.main(load, focus, read, copy_text,
+        code = ui.main(load, focus, read, copy_text,
                        lambda row, verb: tell(mods, row, verb),
                        lambda row, version, answer: rule_and_watch(mods, row, version, answer), kind, paint_once, new, close, hide,
                        lambda: harness_roles(mods), lambda role, folder: start_agent(mods, role, folder),
                        link=link, unlink=unlink, beside=beside, quick=quick, desk=desk,
-                       message="this pane belongs to no agent; pick one" if here and not desk else "")
+                       message="this pane belongs to no agent; pick one" if here and not desk else "", thread=thread)
     except ValueError as e:
         print("boxstep: %s" % e, file=sys.stderr)
         return 2
+    if code == ui.NOT_LISTED:
+        print("boxstep: there is no thread %s#%s" % thread, file=sys.stderr)
+        return 1
+    return code
 
 
 # What a thread waits on: another thread's number, or `<handle>#<m>` (`outward #4` is read too).
 REF = re.compile(r"\s*(?:(%s)(?:\s*#|\s+))?#?(\d+)\s*" % threads.HANDLE.pattern)
 
 
-def thread_rows(mods, now=None, agents=None):
-    """Every open thread of every instance, and those closed in the last 24 hours, one row each:
+def thread_rows(mods, now=None, agents=None, also=None):
+    """Every open thread of every instance, those closed in the last 24 hours, and the one named by
+    `also`, a (handle, number), however long ago it closed, one row each:
     first those that wait on the operator, ranked by how many open threads each one holds up and
     then oldest first; then those ruled with no outcome yet; then those that wait on something
     else; then the closed, newest first. Each row carries the pane of the session that holds its
@@ -883,7 +892,8 @@ def thread_rows(mods, now=None, agents=None):
     for handle in sorted(idx["instances"]):
         for thread in state_of(handle)["threads"].values():
             closed = None if threads.is_open(thread) else threads._seconds(thread["closed_at"])
-            if threads.is_open(thread) or (closed is not None and closed >= now - threads.CLOSED_SHOWN_S):
+            if threads.is_open(thread) or (closed is not None and closed >= now - threads.CLOSED_SHOWN_S) \
+                    or (handle, thread["number"]) == also:
                 found.append((handle, thread))
     blocks = {}
     for handle, thread in found:
@@ -1100,38 +1110,86 @@ def cmd_waiting():
 
 
 READY_VERSION = 1
+OVERVIEW_VERSION = 1
 
 
-def cmd_ready():
-    """What is ready for the operator, as the store knows it, and what is pinned. A query: it
-    reads the store and never writes. What an agent's session is doing is not in the store, so
-    whoever shows this adds the agents that are paused or have finished."""
+def _midnight():
+    """When today began, local time, in seconds since 1970. From the local date, so it is right on
+    the days the clocks change."""
+    t = time.localtime()
+    return time.mktime((t.tm_year, t.tm_mon, t.tm_mday, 0, 0, 0, 0, 0, -1))
+
+
+def overview():
+    """Every thread and agent the operator is shown, as facts, and what is pinned. It says what a
+    thread is and since when; where a screen puts it is the screen's. What an agent's session is
+    doing is not in the store, so whoever shows this adds that.
+    A query: it reads the store and never writes. It stands in for an event, StoreChanged: until
+    the store says when it changed, whoever shows this asks again."""
     idx = index.read()
     pins = idx.get("pins") or {}
-    out = {"version": READY_VERSION, "pins": len(pins), "threads": [], "agents": []}
+    today = _midnight()
+    out = {"version": OVERVIEW_VERSION, "pins": len(pins), "threads": [], "agents": []}
     for handle in sorted(idx["instances"]):
+        instance = idx["instances"][handle]
         held = index.writer(idx, handle)
         pinned = threads._seconds(index.pin_at(idx, handle))
-        asked = 0
-        for thread in sorted(state_of(handle)["threads"].values(), key=lambda t: int(t["number"])):
+        events = threads.load(handle) if threads.HANDLE.fullmatch(handle or "") else []
+        unblocked = {ev.get("thread"): ev.get("at") for ev in events if ev.get("event") == "ThreadUnblocked"}
+        asked, oldest = 0, None
+        for thread in sorted(threads.replay(events)["threads"].values(), key=lambda t: int(t["number"])):
             own = threads._seconds(index.pin_at(idx, "%s#%s" % (handle, thread["number"])))
+            closed = None if threads.is_open(thread) else threads._seconds(thread["closed_at"])
+            if not threads.is_open(thread) and own is None and not (closed is not None and closed >= today):
+                continue  # closed before today, and not a pinned outcome still to be seen
+            current = threads.current(thread)
+            card = current["card"]
+            proposed = threads._seconds(thread["versions"][0].get("created_at")) or 0
+            version_at = threads._seconds(current.get("created_at")) or proposed
             waits = thread["state"] == "proposed" and not threads.is_blocked(thread)
-            asked += waits
-            if not waits and (threads.is_open(thread) or own is None):
-                continue
-            card = threads.current(thread)["card"]
+            if waits:
+                # Since it last began to ask: a thread that stopped waiting on another is new again.
+                state, since = "asked", max(version_at, threads._seconds(unblocked.get(thread["number"])) or 0)
+                asked += 1
+                oldest = since if oldest is None else min(oldest, since)
+            elif thread["state"] == "proposed":
+                state, since = "blocked", version_at
+            elif thread["state"] == "decided":
+                state, since = "ruled", threads._seconds((thread["ruling"] or {}).get("at")) or version_at
+            else:
+                state, since = thread["state"], closed or version_at
             head = card.get("action") if card.get("kind") == "go" and card.get("action") else card.get("question") or card.get("action")
             out["threads"].append({
-                "agent": handle, "number": thread["number"], "state": "asked" if waits else thread["state"],
-                "title": " ".join(str(head or "").split()),
+                "agent": handle, "number": thread["number"], "kind": "go" if card.get("kind") == "go" else "ask",
+                "title": " ".join(str(head or "").split()), "state": state, "since": since, "proposed": proposed,
                 # A thread that asks is pinned when it is, or when its agent is. An outcome is
                 # ready only for a thread pinned itself: an agent's pin is not for every thread
                 # it ever closed.
                 "pinned_at": own if own is not None else pinned if waits else None,
-                "since": threads._seconds(thread["versions"][0].get("created_at")) or 0, "session": held})
-        if held or pinned is not None:
-            out["agents"].append({"handle": handle, "session": held, "pinned_at": pinned, "asked": asked})
-    print(json.dumps(out))
+                "pin": "thread" if own is not None else "agent" if waits and pinned is not None else None,
+                "ready": waits or (closed is not None and own is not None), "session": held})
+        if held or pinned is not None or not index.hidden(idx, handle):
+            out["agents"].append({"handle": handle, "role": instance.get("role"), "session": held, "pinned_at": pinned,
+                                  "asked": asked, "asked_since": oldest, "workspace": instance.get("workspace")})
+    return out
+
+
+def cmd_overview():
+    print(json.dumps(overview()))
+    return 0
+
+
+def cmd_ready():
+    """What is ready for the operator, as the store knows it, and what is pinned: the part of
+    `overview` that is ready, in the shape this command has always had."""
+    doc = overview()
+    print(json.dumps({
+        "version": READY_VERSION, "pins": doc["pins"],
+        "threads": [{"agent": t["agent"], "number": t["number"], "state": t["state"], "title": t["title"],
+                     "pinned_at": t["pinned_at"], "since": t["proposed"], "session": t["session"]}
+                    for t in doc["threads"] if t["ready"]],
+        "agents": [{"handle": a["handle"], "session": a["session"], "pinned_at": a["pinned_at"], "asked": a["asked"]}
+                   for a in doc["agents"] if a["session"] or a["pinned_at"] is not None]}))
     return 0
 
 
@@ -1183,6 +1241,13 @@ def main(argv):
         return cmd_role(argv[1], argv[2])
     if argv[:1] == ["ui"]:
         rest = [a for a in argv[1:] if a not in ("--paint-once", "--filter", "--here")]
+        if "--thread" in rest[:-1]:
+            ref = re.fullmatch(r"(%s)#(%s)" % (threads.HANDLE.pattern, ingest.NUMBER.pattern), rest[rest.index("--thread") + 1])
+            del rest[rest.index("--thread"):rest.index("--thread") + 2]
+            if not ref or rest != ["--kind", "threads"] or "--filter" in argv or "--here" in argv:
+                print("boxstep: --thread takes <handle>#<number>, and goes with --kind threads alone", file=sys.stderr)
+                return 2
+            return cmd_ui("threads", "--paint-once" in argv, thread=ref.groups())
         if rest == [] or (len(rest) == 2 and rest[0] == "--kind"):
             if "--here" in argv and rest and rest[1] != "agents":
                 print("boxstep: --here opens an agent's view, so it goes with --kind agents", file=sys.stderr)
@@ -1201,6 +1266,8 @@ def main(argv):
         return cmd_waiting()
     if argv == ["ready", "--json"]:
         return cmd_ready()
+    if argv == ["overview", "--json"]:
+        return cmd_overview()
     if (argv[:1] in (["pin"], ["unpin"]) and len(argv) in (2, 3)) or (argv[:1] == ["seen"] and len(argv) == 3):
         return cmd_pin(*argv)
     print(__doc__.strip(), file=sys.stderr)

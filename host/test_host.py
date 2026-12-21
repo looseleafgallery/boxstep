@@ -201,7 +201,7 @@ class HostTest(unittest.TestCase):
         rows = w.until("^Bd^Bc^Bt^B[^Bwa^B^Bb ikq?/1")
         self.assertTrue(rows[-1].startswith(" work [sh]") and "sh] sh" not in rows[-1], rows[-1])  # still attached, one terminal
         self.assertEqual(self.ids(), [1])
-        self.assertIsNone(self.threads_view())
+        self.assertIsNone(self.listed())
 
     def test_closing_the_window_leaves_the_shell_running(self):
         first = self.window()
@@ -836,7 +836,7 @@ class HostTest(unittest.TestCase):
         rows = w.until("started-16")
         self.assertTrue(rows[-1].startswith(" api [sh]"), rows[-1])
 
-    # ---- the threads view and what waits on the operator
+    # ---- the lists, a thread's card, and what waits on the operator
 
     def boxstep(self, *args, stdin=None, session=None):
         env = dict(self.env, **({"CLAUDE_CODE_SESSION_ID": session} if session else {}))
@@ -874,9 +874,13 @@ class HostTest(unittest.TestCase):
                 window.seen += os.read(window.fd, 65536)
         return window.screen()
 
-    def threads_view(self):
-        """The id of the terminal running the threads view, as `ctl list` says, or None."""
-        return self.ctl("list")["threads"]
+    def listed(self):
+        """The list the host draws over the terminal in view, as `ctl list` says: its name, or None."""
+        return self.ctl("list")["list"]
+
+    def card(self):
+        """The id of the terminal showing a thread's card, as `ctl list` says, or None."""
+        return self.ctl("list")["card"]
 
     def test_the_row_counts_what_is_ready_the_same_in_every_workspace(self):
         self.store()
@@ -929,7 +933,7 @@ class HostTest(unittest.TestCase):
         w.type(ALT + b"i")
         w.until("Ship the first thing?")
 
-    def test_leaving_the_threads_view_returns_to_the_terminal_it_opened_over(self):
+    def test_leaving_the_threads_list_returns_to_the_terminal_it_was_drawn_over(self):
         self.store()
         w = self.window()
         w.until("ready$")
@@ -941,7 +945,7 @@ class HostTest(unittest.TestCase):
         w.type(b"echo mark-$BOXSTEP_TERMINAL-$((3 + 4))\n")
         w.until("mark-3-7")
         before = w.until(edge(" other  sh [sh]", "3"))
-        for leave in (b"q", ALT + b"i", PREFIX + b"i", ALT + b"b"):  # BOX-18 AC9; BOX-17 AC15
+        for leave in (LEFT, b"\x1b", ALT + b"i", PREFIX + b"i", ALT + b"b"):  # BOX-14 AC28; BOX-18 AC9; BOX-17 AC15
             w.type(ALT + b"i")
             w.until("Ship the first thing?")
             w.type(leave)
@@ -949,8 +953,9 @@ class HostTest(unittest.TestCase):
             self.assertEqual(rows[:-1], before[:-1])
             self.assertEqual(rows[-1], before[-1])
             self.assertEqual(self.ctl("list")["view"], 3)
+            self.assertIsNone(self.listed())
 
-    def test_there_is_never_more_than_one_threads_view(self):
+    def test_a_list_is_drawn_by_the_host_and_no_terminal_runs_it(self):
         self.store()
         w = self.window()
         w.until("ready$")
@@ -960,22 +965,19 @@ class HostTest(unittest.TestCase):
             w.type(ALT + b"e")
             w.type(ALT + b"i")
             w.until("Ship the first thing?")
-            views = [t for ws in self.ctl("list")["workspaces"] for t in ws["terminals"] if t["name"] == "boxstep"]
-            self.assertLessEqual(len(views), 1, views)
-            self.assertEqual(self.threads_view(), self.ctl("list")["view"])
+            self.assertEqual(self.listed(), "threads")
+            self.assertEqual(self.ids(), [1, 2])  # no terminal was opened for it
             w.type(ALT + b"i")
             self.until_gone(w, "Ship the first thing?")
-        w.type(ALT + b"i")
-        w.until("Ship the first thing?")
-        w.type(b"q")
-        self.until_gone(w, "Ship the first thing?")
-        end = time.time() + 5
-        while self.ids() != [1, 2] and time.time() < end:
-            time.sleep(0.05)
-        self.assertEqual(self.ids(), [1, 2])
-        self.assertIsNone(self.threads_view())
+            self.assertIsNone(self.listed())
+        w.type(ALT + b"i" + ALT + b"?")  # the keys page is drawn over a list as over a terminal
+        w.until("hold alt (option)")
+        w.type(b"k")  # any key leaves it, for the list, and is no key of the list's
+        rows = self.until_gone(w, "hold alt (option)")
+        self.assertIn(" > dev #1", "\n".join(rows))
+        self.assertEqual((self.listed(), self.ready()["pins"]), ("threads", 0))
 
-    def test_going_anywhere_else_from_the_threads_view_closes_it(self):
+    def test_going_anywhere_else_from_a_list_or_a_card_leaves_it(self):
         self.store()
         w = self.window()
         w.until("ready$")
@@ -984,34 +986,48 @@ class HostTest(unittest.TestCase):
         w.type(ALT + b"c")  # BOX-17 AC27: a new shell from any screen
         rows = w.until(" work  sh [sh]")
         self.assertNotIn("Ship the first thing?", "\n".join(rows))
-        self.assertIsNone(self.threads_view())
-        end = time.time() + 5
-        while self.ids() != [1, 3] and time.time() < end:
-            time.sleep(0.05)
-        self.assertEqual(self.ids(), [1, 3])
+        self.assertIsNone(self.listed())
+        self.assertEqual(self.ids(), [1, 2])
+        w.type(ALT + b"i")
+        w.until("Ship the first thing?")
+        w.type(RIGHT)
+        w.until("a answers it from here")
+        w.type(ALT + b"c")  # and from a card, which is hung up on
+        w.until(" work  sh  sh [sh]")
+        self.assertEqual((self.listed(), self.card()), (None, None))
+        self.gone([1, 2, 4])
 
-    def test_the_threads_views_own_keys_work_in_the_host(self):
+    def test_right_on_a_thread_opens_its_card_and_leaving_it_comes_back_to_its_row(self):
         self.store()
         w = self.window()
         w.until("ready$")
         w.type(ALT + b"i")
-        w.until("Ship the first thing?")
-        # The rows, as the view ranks them: dev#1 (it holds up dev#4), then dev#2, then ops#1.
-        # j j k lands on the second row only when both keys arrive: without j it would be the
-        # first, without k the third.
-        w.type(b"jjk\r")
+        rows = w.until("Ship the first thing?")
+        self.assertIn(" > dev #1", "\n".join(rows))  # BOX-14 AC24: a list opens on its first row
+        w.type(DOWN)
+        w.until(" > dev #2")
+        w.type(RIGHT)  # AC27
         rows = w.until("a answers it from here")
         self.assertTrue(rows[0].startswith(":threads  dev#2"), rows[0])
         shown = "\n".join(rows)
         self.assertIn("Ship the second thing?", shown)
         self.assertNotIn("Ship the first thing?", shown)
         self.assertNotIn("Scale the ops thing?", shown)
+        self.assertEqual(self.card(), self.ctl("list")["view"])
+        self.assertTrue(rows[-1].startswith(" threads"), rows[-1])
+        w.type(LEFT)  # the card's own key: it ends, and the list is as he left it (AC29)
+        rows = w.until(" > dev #2")
+        self.assertIn("Ship the first thing?", "\n".join(rows))
+        self.assertEqual((self.listed(), self.card()), ("threads", None))
+        self.gone([1])
+        w.type(b"\r")  # enter does what right does
+        w.until("a answers it from here")
         w.type(b"q")
-        self.until_gone(w, "a answers it from here")
-        self.assertIsNone(self.threads_view())
+        w.until(" > dev #2")
 
-    def test_ctrl_b_reaches_the_threads_lists_terminal(self):
-        # The view ignores a ctrl-b, so a stand-in for it shows what its terminal receives.
+    def test_ctrl_b_is_no_key_of_a_lists_and_reaches_a_cards_terminal(self):
+        # The card ignores a ctrl-b, so a stand-in for it shows what its terminal receives.
+        self.store()
         stand_in = os.path.join(self.tmp, "stand-in")
         os.mkdir(stand_in)
         with open(os.path.join(stand_in, "boxstep"), "w") as f:
@@ -1021,15 +1037,19 @@ class HostTest(unittest.TestCase):
         w = self.window()
         w.until("ready$")
         w.type(ALT + b"i")
+        w.until("Ship the first thing?")
+        w.type(b"\x02")  # in a list it is no key, and there is no program for it to reach
+        w.type(RIGHT)
         end = time.time() + 5
-        while self.threads_view() is None and time.time() < end:
+        while self.card() is None and time.time() < end:
             time.sleep(0.05)
-        self.assertEqual(self.threads_view(), self.ctl("list")["view"])
+        self.assertEqual(self.card(), self.ctl("list")["view"])
         w.type(b"\x02arrived\r")
-        w.until("^Barrived")
-        self.assertEqual(self.threads_view(), self.ctl("list")["view"])  # and the host did nothing with it
+        rows = w.until("^Barrived")
+        self.assertNotIn("^B^B", "\n".join(rows))
+        self.assertEqual(self.card(), self.ctl("list")["view"])  # and the host did nothing with it
 
-    def test_looking_back_is_not_started_over_the_threads_view(self):
+    def test_looking_back_is_not_started_over_a_list(self):
         self.store()
         w = self.window()
         w.until("ready$")
@@ -1040,7 +1060,7 @@ class HostTest(unittest.TestCase):
         w.type(ALT_UP)
         time.sleep(0.3)
         self.assertNotIn("looking back", w.screen()[-1])
-        w.type(b"q")  # reaches the view, which quits
+        w.type(LEFT)
         rows = w.until("under-11")
         self.assertTrue(rows[-1].startswith(" work [sh]"), rows[-1])
 
@@ -1051,14 +1071,14 @@ class HostTest(unittest.TestCase):
         except FileNotFoundError:
             return ""
 
-    def counted(self, ready="exec %s ready --json" % CORE):
-        """Puts a `boxstep` first on the PATH that notes each `boxstep ready` the host starts,
+    def counted(self, ready="exec %s overview --json" % CORE):
+        """Puts a `boxstep` first on the PATH that notes each `boxstep overview` the host starts,
         then runs `ready` (by default this checkout's). Returns how many have started so far."""
         wrap = os.path.join(self.tmp, "counted")
         os.mkdir(wrap)
         runs = os.path.join(self.tmp, "runs")
         with open(os.path.join(wrap, "boxstep"), "w") as f:
-            f.write('#!/bin/sh\nif [ "$1" = ready ]; then echo x >> %s; %s; fi\nexec %s "$@"\n' % (runs, ready, CORE))
+            f.write('#!/bin/sh\nif [ "$1" = overview ]; then echo x >> %s; %s; fi\nexec %s "$@"\n' % (runs, ready, CORE))
         os.chmod(os.path.join(wrap, "boxstep"), 0o755)
         self.env["PATH"] = wrap + ":" + self.env["PATH"]
 
@@ -1079,13 +1099,13 @@ class HostTest(unittest.TestCase):
             time.sleep(0.05)
 
     def after_runs(self, started, more, wait):
-        """Waits until `more` further runs of `boxstep ready` have started: every run before the
+        """Waits until `more` further runs of `boxstep overview` have started: every run before the
         last of them has finished."""
         goal = started() + more
         end = time.time() + wait
         while started() < goal:
             if time.time() > end:
-                self.fail("only %d runs of boxstep ready started, not %d" % (started(), goal))
+                self.fail("only %d runs of boxstep overview started, not %d" % (started(), goal))
             time.sleep(0.05)
 
     def test_a_count_that_cannot_be_read_from_an_index_of_another_version_is_shown_and_logged(self):
@@ -1100,11 +1120,11 @@ class HostTest(unittest.TestCase):
         with open(path, "w") as f:
             json.dump(doc, f)
         w.until(edge(" work [sh]", "?"), wait=5)
-        why = "boxstep ready --json exited 1: ValueError: index.json is not a version 1 index"
+        why = "boxstep overview --json exited 1: ValueError: index.json is not a version 1 index"
         self.logged(why)
         self.after_runs(started, 2, wait=10)  # one more run failed the same way, and has ended
         log = self.host_log()
-        self.assertEqual(log.count("boxstep ready"), 1, "host.log ends:\n" + log[-400:])
+        self.assertEqual(log.count("boxstep overview"), 1, "host.log ends:\n" + log[-400:])
 
     def test_a_count_that_does_not_finish_is_killed_shown_and_logged_once(self):
         self.store()
@@ -1112,11 +1132,11 @@ class HostTest(unittest.TestCase):
         w = self.window()
         w.until("ready$")
         w.until(edge(" work [sh]", "?"))  # not known is never shown as nothing ready
-        why = "boxstep ready --json did not finish, and was killed: half a count"
+        why = "boxstep overview --json did not finish, and was killed: half a count"
         self.logged(why)
         self.after_runs(started, 2, wait=40)  # a second run timed out the same way, and has ended
         log = self.host_log()
-        self.assertEqual(log.count("boxstep ready"), 1, "host.log ends:\n" + log[-400:])
+        self.assertEqual(log.count("boxstep overview"), 1, "host.log ends:\n" + log[-400:])
         self.assertTrue(w.screen()[-1].endswith(" ?"), w.screen()[-1])
 
     def test_a_count_that_cannot_be_read_from_a_broken_log_line_is_shown_and_logged(self):
@@ -1131,82 +1151,123 @@ class HostTest(unittest.TestCase):
             f.writelines(lines)
         w.until(edge(" work [sh]", "?"), wait=5)
         end = time.time() + 5
-        while "boxstep ready" not in self.host_log() and time.time() < end:
+        while "boxstep overview" not in self.host_log() and time.time() < end:
             time.sleep(0.05)
-        self.assertIn("boxstep ready --json exited 1: ", self.host_log())
+        self.assertIn("boxstep overview --json exited 1: ", self.host_log())
 
-    def test_when_the_threads_view_cannot_start_the_operator_is_told_and_stays_put(self):
+    def test_with_no_boxstep_a_list_says_it_is_not_known_and_never_that_there_is_nothing(self):
         self.env["PATH"] = "/usr/bin:/bin"  # no boxstep there
         w = self.window()
         w.until("ready$")
         w.type(b"echo stay-$((5 + 6))\n")
         w.until("stay-11")
         w.type(ALT + b"i")
-        rows = w.until("needs boxstep")
-        self.assertIn("stay-11", "\n".join(rows[:-1]))
-        self.assertIn("the threads view needs boxstep on the host's PATH", rows[-1])
-        self.assertEqual(self.ctl("list")["view"], 1)
-        self.assertIsNone(self.threads_view())
-        w.type(b"echo on-$((6 + 6))\n")  # the next key clears it
-        rows = w.until("on-12")
-        self.assertNotIn("needs boxstep", rows[-1])
+        rows = w.until("not known: host.log says why")
+        self.assertNotIn("no threads", "\n".join(rows))
+        self.assertTrue(rows[-1].endswith(" ?"), rows[-1])
+        w.type(RIGHT)  # there is no row to go into
+        w.type(LEFT)
+        w.until("stay-11")
+        self.assertEqual((self.ctl("list")["view"], self.listed()), (1, None))
 
-    def test_a_threads_view_that_fails_says_so_and_returns_to_where_it_opened(self):
+    def test_a_card_that_cannot_start_says_so_and_he_stays_on_the_list(self):
+        self.store()
+        self.env["PATH"] = self.bin + ":/usr/bin:/bin"  # the only boxstep there is this test's
+        w = self.window()
+        w.until("ready$")
+        w.type(ALT + b"i")
+        w.until("Ship the first thing?")
+        os.remove(os.path.join(self.bin, "boxstep"))  # gone since the host last asked it
+        w.type(RIGHT)
+        rows = w.until("needs boxstep")
+        self.assertIn("a thread's card needs boxstep on the host's PATH", rows[-1])
+        self.assertIn(" > dev #1", "\n".join(rows[:-1]))
+        self.assertEqual((self.listed(), self.card()), ("threads", None))
+        self.assertEqual(self.ids(), [1])
+
+    def test_a_pinned_outcome_whose_card_cannot_start_is_not_seen(self):
+        self.hook("s1", "dev", "SessionStart", source="startup")
+        n = self.propose("s1", {"kind": "go", "action": "Delete the stale test fixtures"})
+        self.boxstep("pin", "dev", n)
+        self.hook("s1", "dev", "UserPromptSubmit", prompt="go %s" % n)
+        self.boxstep("outcome", n, stdin="deleted", session="s1")
+        mine = os.path.join(self.tmp, "mine")
+        os.mkdir(mine)
+        os.symlink(CORE, os.path.join(mine, "boxstep"))
+        self.env["PATH"] = mine + ":/usr/bin:/bin"
+        w = self.window()
+        w.until(edge(" work [sh]", "◆1"))
+        w.type(ALT + b"i")
+        w.until(" > dev #1")
+        os.remove(os.path.join(mine, "boxstep"))  # gone since the host last asked it
+        w.type(RIGHT)
+        w.until("needs boxstep")
+        os.symlink(CORE, os.path.join(mine, "boxstep"))
+        time.sleep(2.5)  # long enough for a change to have been made, had one been asked for
+        self.assertEqual(self.ready()["pins"], 1)  # BOX-14 AC12: he has not opened it
+
+    def test_a_card_that_fails_says_so_and_returns_to_the_list(self):
+        self.store()
         broken = os.path.join(self.tmp, "broken")
         os.mkdir(broken)
         with open(os.path.join(broken, "boxstep"), "w") as f:
-            f.write("#!/bin/sh\nexit 1\n")
+            f.write('#!/bin/sh\nif [ "$1" = ui ]; then exit 1; fi\nexec %s "$@"\n' % CORE)
         os.chmod(os.path.join(broken, "boxstep"), 0o755)
         self.env["PATH"] = broken + ":/usr/bin:/bin"
         w = self.window()
         w.until("ready$")
-        w.type(b"echo stay-$((7 + 7))\n")
-        w.until("stay-14")
         w.type(ALT + b"i")
+        w.until("Ship the first thing?")
+        w.type(RIGHT)
         rows = w.until("ended with an error")
-        self.assertIn("stay-14", "\n".join(rows[:-1]))
-        self.assertEqual(self.ctl("list")["view"], 1)
-        w.type(b" ")  # the next key clears the sentence
-        w.until(edge(" work [sh]", "?"))  # a boxstep that fails gives no count, and does not look like none
+        self.assertIn("the card ended with an error: boxstep ui --kind threads shows it", rows[-1])
+        self.assertIn(" > dev #1", "\n".join(rows[:-1]))
+        self.assertEqual((self.listed(), self.card()), ("threads", None))
+        w.type(DOWN)  # the next key clears the sentence, and still does what it does
+        w.until(edge(" threads", "3"))
+        w.until(" > dev #2")
 
-    def test_the_count_and_the_threads_view_survive_an_upgrade(self):
+    def test_the_count_a_list_and_a_card_survive_an_upgrade(self):
         self.store()
         w = self.window()
         w.until("ready$")
         w.type(b"echo under-$((4 + 5))\n")
         w.until("under-9")
         w.type(ALT + b"i")
-        rows = w.until("Ship the first thing?")
+        w.until("Ship the first thing?")
         w.until(edge(" threads", "3"))
-        view = self.threads_view()
         self.assertEqual(self.ctl("upgrade")["upgraded"], True)
-        self.assertEqual(self.threads_view(), view)
+        self.assertEqual(self.listed(), "threads")
         rows = w.until(edge(" threads", "3"))
         self.assertIn("Ship the first thing?", "\n".join(rows))
-        w.type(b"q")
+        w.type(RIGHT)
+        w.until("a answers it from here")
+        card = self.card()
+        self.assertEqual(self.ctl("upgrade")["upgraded"], True)
+        self.assertEqual((self.card(), self.ctl("list")["view"]), (card, card))
+        w.type(LEFT)  # the card's own key still ends it, and the list he came from is under it
+        w.until(" > dev #1")
+        self.assertEqual(self.listed(), "threads")
+        w.type(LEFT)
         w.until("under-9")
         w.until(edge(" work [sh]", "3"))
-        w.type(ALT + b"i")
-        w.until("Ship the first thing?")
-        w.type(ALT + b"i")
-        w.until("under-9")
 
-    def test_a_threads_view_killed_from_outside_leaves_no_view_and_the_terminal_in_view_again(self):
+    def test_a_card_killed_from_outside_leaves_no_card_and_the_list_again(self):
         self.store()
         w = self.window()
         w.until("ready$")
-        w.type(b"echo stay-$((8 + 9))\n")
-        w.until("stay-17")
         w.type(ALT + b"i")
         w.until("Ship the first thing?")
-        pid = [t for ws in self.ctl("list")["workspaces"] for t in ws["terminals"] if t["id"] == self.threads_view()][0]["pid"]
+        w.type(RIGHT)
+        w.until("a answers it from here")
+        pid = [t for ws in self.ctl("list")["workspaces"] for t in ws["terminals"] if t["id"] == self.card()][0]["pid"]
         os.killpg(pid, signal.SIGKILL)
-        rows = self.until_gone(w, "Ship the first thing?")
-        self.assertIn("stay-17", "\n".join(rows))
-        self.assertIsNone(self.threads_view())
+        rows = self.until_gone(w, "a answers it from here")
+        self.assertIn(" > dev #1", "\n".join(rows))
+        self.assertEqual((self.listed(), self.card()), ("threads", None))
         self.assertEqual(self.ids(), [1])
-        w.type(ALT + b"i")  # and the key still works afterwards
-        w.until("Ship the first thing?")
+        w.type(RIGHT)  # and the key still works afterwards
+        w.until("a answers it from here")
 
     def test_the_count_is_still_there_after_detaching_and_attaching_again(self):
         self.store()
@@ -1303,6 +1364,14 @@ class HostTest(unittest.TestCase):
         w.until(edge(" work [● dev]", "◆1  3"))
         self.assertEqual(self.ready(), before)  # AC16: stepping changed nothing
 
+    def test_a_pinned_thread_that_is_ruled_is_in_the_overview_and_not_in_the_count(self):
+        self.store()
+        self.assertEqual(self.boxstep("pin", "dev", "3"), "dev #3 pinned\n")  # the ruled one
+        w = self.window()
+        w.until(edge(" work [sh]", "\u25c6  3"))  # something is pinned, and none of the three ready things is it
+        w.type(ALT + b"n")  # and it is not stepped to
+        w.until(edge(" work [sh]", "dev #1 asked  Ship the first thing?  1/3"))
+
     def test_any_other_key_folds_the_row_and_still_does_what_it_does(self):
         self.store()
         w = self.window()
@@ -1334,11 +1403,13 @@ class HostTest(unittest.TestCase):
         self.assertEqual(self.ctl("list")["view"], 2)
         w.type(ALT + b"n")
         w.until(edge(" other [● ops]", "dev #1 asked  Ship the first thing?  1/4"))
-        w.type(ALT + b"f")  # as some emulators send option+right. A thread opens: the view as built
-        rows = w.until("Ship the second thing?")
-        self.assertEqual(self.threads_view(), self.ctl("list")["view"])
-        w.type(b"q")
-        self.until_gone(w, "Ship the second thing?")
+        w.type(ALT + b"f")  # as some emulators send option+right. A thread opens: its card
+        rows = w.until("a answers it from here")
+        self.assertTrue(rows[0].startswith(":threads  dev#1"), rows[0])
+        self.assertEqual(self.card(), self.ctl("list")["view"])
+        w.type(b"q")  # and out of it is where he was
+        w.until(edge(" other [\u25cf ops]", "4"))
+        self.assertIsNone(self.card())
 
     def test_alt_k_pins_and_unpins_the_agent_in_view_and_a_pin_stands(self):
         w = self.dev()
@@ -1512,11 +1583,20 @@ class HostTest(unittest.TestCase):
         w.until("Ship the first thing?")
         w.type(ALT + b"b")  # BOX-17 AC15
         w.until(edge(" work  sh [sh]", "3"))
-        self.assertIsNone(self.threads_view())
+        self.assertIsNone(self.listed())
         w.type(ALT + b"b")  # BOX-17 AC14: reading the list did not change where back goes
         w.until(edge(" work [sh] sh", "3"))
         w.type(ALT + b"b")
         w.until(edge(" work  sh [sh]", "3"))
+        w.type(ALT + b"i")
+        w.until("Ship the first thing?")
+        w.type(RIGHT)
+        w.until("a answers it from here")
+        w.type(ALT + b"b")  # from a card too: the terminal he left, and not the list
+        w.until(edge(" work  sh [sh]", "3"))
+        self.assertEqual((self.listed(), self.card()), (None, None))
+        w.type(ALT + b"b")
+        w.until(edge(" work [sh] sh", "3"))
         self.gone([1, 2])
 
     def test_alt_1_shows_the_agents_list_and_it_is_the_way_to_another_workspace(self):
@@ -1529,24 +1609,23 @@ class HostTest(unittest.TestCase):
         self.ctl("agent", "2", "o1")
         w.until(edge(" work [sh]", "3"))
         w.type(ALT + b"1")  # BOX-18 AC10
-        w.until("AGENT  ROLE")
+        w.until("no agent")
         w.until(edge(" agents", "3"))
-        found = self.ctl("list")
-        self.assertEqual((found["agents"], found["threads"]), (found["view"], None))
+        self.assertEqual((self.listed(), self.ctl("list")["view"]), ("agents", 1))
         w.type(ALT + b"1")  # pressed again there, it leaves to the terminal
         w.until(edge(" work [sh]", "3"))
-        self.assertIsNone(self.ctl("list")["agents"])
+        self.assertIsNone(self.listed())
         w.type(PREFIX + b"1")
-        w.until("AGENT  ROLE")
+        w.until("no agent")
         w.type(ALT + b"i")  # the other list takes its place: there is one at most
         w.until("Ship the first thing?")
-        found = self.ctl("list")
-        self.assertEqual((found["threads"], found["agents"]), (found["view"], None))
+        self.assertEqual(self.listed(), "threads")
         w.type(ALT + b"1")
-        w.until("AGENT  ROLE")
-        w.type(b"j\r")  # the list's own keys: down to ops, and go to it
+        rows = w.until("no agent")
+        self.assertIn(" > dev ", "\n".join(rows))
+        w.type(DOWN + b"\r")  # the list's own keys: down to ops, and go to it
         w.until(edge(" other [\u25cf ops]", "3"))
-        self.assertIsNone(self.ctl("list")["agents"])
+        self.assertIsNone(self.listed())
         w.type(ALT + b"b")  # and back is the terminal he left for the list
         w.until(edge(" work [sh]", "3"))
         self.gone([1, 2])
@@ -1643,6 +1722,7 @@ class HostTest(unittest.TestCase):
         w.type(b"1~\n")
         rows = w.until("^[[200~d^[c^[ie^[[201~")
         self.assertEqual(self.ids(), [1])  # no shell was opened, and no list
+        self.assertIsNone(self.listed())
         self.assertTrue(rows[-1].startswith(" work [sh]") and "sh] sh" not in rows[-1], rows[-1])
         w.type(ALT + b"c")  # and after the paste the keys are boxstep's again
         w.until(" work  sh [sh]")
@@ -1654,15 +1734,448 @@ class HostTest(unittest.TestCase):
         w.type(ALT + b"c")
         w.until(edge(" work  sh [sh]", "3"))
         w.type(ALT + b"1")
-        w.until("AGENT  ROLE")
-        view = self.ctl("list")["agents"]
+        w.until("no agent")
         self.assertEqual(self.ctl("upgrade")["upgraded"], True)
         found = self.ctl("list")
-        self.assertEqual((found["agents"], found["threads"], found["view"]), (view, None, view))
+        self.assertEqual((found["list"], found["card"], found["view"]), ("agents", None, 2))
         w.type(ALT + b"1")  # still the agents list: its key leaves it
         w.until(edge(" work  sh [sh]", "3"))
         w.type(ALT + b"b")  # and back still goes to the terminal before
         w.until(edge(" work [sh] sh", "3"))
+
+    # ---- the lists: threads and agents, one list (BOX-14)
+
+    def backdate(self, handle, event, number, seconds):
+        """Moves one event of a thread's log into the past, as if it had happened then."""
+        path = os.path.join(self.tmp, "boxstep", "threads", handle, "events.jsonl")
+        with open(path) as f:
+            events = [json.loads(line) for line in f.read().splitlines()]
+        found = [e for e in events if e["event"] == event and e["thread"] == number]
+        self.assertEqual(len(found), 1, (event, number))
+        found[0]["at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - seconds))
+        with open(path, "w") as f:
+            f.write("".join(json.dumps(e) + "\n" for e in events))
+
+    def aged(self):
+        """`store()`, with each thread's time one that reads the same for the length of a test."""
+        self.store()
+        self.backdate("dev", "ThreadProposed", "1", 3 * 3600 + 90)
+        self.backdate("dev", "ThreadProposed", "2", 14 * 60 + 20)
+        self.backdate("ops", "ThreadProposed", "1", 9 * 60 + 20)
+        self.backdate("dev", "ThreadRuled", "3", 6 * 60 + 20)
+        self.backdate("dev", "ThreadProposed", "4", 2 * 3600 + 90)
+
+    def body(self, rows):
+        """A list as drawn: the window's rows but the footer's and the status row, to its last line."""
+        rows = rows[:-2]
+        while rows and not rows[-1]:
+            rows = rows[:-1]
+        return rows
+
+    def test_the_threads_list_is_its_name_a_rule_and_sections_of_rows_oldest_first(self):
+        self.aged()
+        w = self.window()
+        w.until(edge(" work [sh]", "3"))
+        w.type(ALT + b"i")
+        rows = w.until("held up")
+        self.assertEqual(self.body(rows), [
+            " threads",  # AC1, AC2: its name and nothing else; the one count is the status row's
+            "─" * 80,
+            " ready for you",  # AC6, AC19: every thread that asks, the one that has asked longest first
+            " > dev #1   ask  Ship the first thing?    asked 3h",  # AC14, AC23, AC24
+            "   dev #2   ask  Ship the second thing?   asked 14m",
+            "   ops #1   ask  Scale the ops thing?     asked 9m",
+            "",
+            " ruled, not done",
+            "   dev #3   go   merge the ruled thing    ruled 6m",
+            "",
+            " held up",  # one that waits on another thread; the row reads as the others do
+            "   dev #4   ask  Ship the blocked thing?  asked 2h",
+        ])
+        self.assertEqual(rows[-2], "")  # the footer's row
+        self.assertRegex(rows[-1], edge(" threads", "3"))
+        shown = "\n".join(rows).lower().replace("ship the blocked thing?", "")  # a title is the agent's own words
+        for word in ("waiting", "blocked", "needs"):  # AC45
+            self.assertNotIn(word, shown)
+        w.type(UP)  # AC25: the first row stops it
+        w.type(DOWN + DOWN + DOWN)  # and section names and blank lines are no stops
+        w.until(" > dev #3")
+        w.type(DOWN + DOWN + DOWN)  # nor is there anything after the last row
+        rows = w.until(" > dev #4")
+        w.type(ALT + b"n")  # AC21: the status row steps in the list's order, from the top down
+        w.until(edge(" threads", "dev #1 asked  Ship the first thing?  1/3"))
+        w.type(ALT + b"n")
+        w.until(edge(" threads", "dev #2 asked  Ship the second thing?  2/3"))
+        w.type(ALT + b"n")
+        w.until(edge(" threads", "ops #1 asked  Scale the ops thing?  3/3"))
+        w.type(ALT_RIGHT)  # and going to the thing on show is going into its row
+        rows = w.until("a answers it from here")
+        self.assertTrue(rows[0].startswith(":threads  ops#1"), rows[0])
+        w.type(LEFT)
+        w.until(" > ops #1")
+        self.assertFalse(rings(w))  # AC46
+
+    def test_what_is_pinned_is_on_top_once_and_k_pins_the_row_under_the_cursor(self):
+        self.aged()
+        w = self.window()
+        w.until(edge(" work [sh]", "3"))
+        w.type(ALT + b"i")
+        w.until(" > dev #1")
+        w.type(DOWN + DOWN)
+        w.until(" > ops #1")
+        w.type(b"k")  # AC13: the bare key, the moment the list is open
+        rows = w.until("◆ pinned")
+        self.assertEqual(self.body(rows)[2:8], [
+            " ◆ pinned",  # AC9
+            " > ops #1   ask  Scale the ops thing?     asked 9m",  # AC26: the cursor went with it
+            "",
+            " ready for you",
+            "   dev #1   ask  Ship the first thing?    asked 3h",  # AC10: and it is in no other section
+            "   dev #2   ask  Ship the second thing?   asked 14m",
+        ])
+        w.until(edge(" threads", "◆1  2"))  # and no sentence says so
+        self.assertEqual(self.ready()["pins"], 1)
+        time.sleep(1.1)  # a pin's time is kept to the second
+        self.boxstep("pin", "dev", "3")  # AC20: pinned rows go in the order pinned, whatever their state
+        rows = self.until_gone(w, "ruled, not done")
+        self.assertEqual(self.body(rows)[2:5], [
+            " ◆ pinned",
+            " > ops #1   ask  Scale the ops thing?     asked 9m",
+            "   dev #3   go   merge the ruled thing    ruled 6m",
+        ])
+        self.assertNotIn("ruled, not done", "\n".join(rows))  # AC3: a section with no rows is not shown
+        w.type(ALT + b"k")  # with alt held it is the same key, on the same row
+        w.until(edge(" threads", "◆  3"), wait=5)
+        rows = self.body(w.until(" > ops #1"))
+        self.assertEqual(rows[2:4], [" ◆ pinned", "   dev #3   go   merge the ruled thing    ruled 6m"])
+        self.assertEqual(rows[8], " > ops #1   ask  Scale the ops thing?     asked 9m")
+        self.assertFalse(rings(w))
+
+    def test_k_on_a_thread_pinned_only_through_its_agent_ends_the_agents_pin(self):
+        self.store()
+        self.boxstep("pin", "ops")
+        w = self.window()
+        w.until(edge(" work [sh]", "◆1  2"))
+        w.type(ALT + b"i")
+        rows = w.until(" > ops #1")  # pinned, so on top: the first row
+        self.assertIn("◆ pinned", "\n".join(rows))
+        w.type(b"k")
+        w.until(edge(" threads", "3"), wait=5)
+        self.assertEqual(self.ready()["pins"], 0)
+        self.assertNotIn("◆ pinned", "\n".join(w.screen()))
+
+    def test_a_pinned_outcome_is_on_top_until_it_is_opened_and_then_it_closed_today(self):
+        self.hook("s1", "dev", "SessionStart", source="startup")
+        n = self.propose("s1", {"kind": "go", "action": "Delete the stale test fixtures"})
+        m = self.propose("s1", {"question": "Keep it?"})
+        self.boxstep("pin", "dev", n)
+        self.hook("s1", "dev", "UserPromptSubmit", prompt="go %s" % n)
+        self.boxstep("outcome", n, stdin="deleted", session="s1")
+        self.boxstep("drop", m, stdin="", session="s1")
+        w = self.window()
+        w.until(edge(" work [sh]", "◆1"))
+        w.type(ALT + b"i")
+        rows = w.until("closed today")
+        self.assertEqual(self.body(rows)[2:], [
+            " ◆ pinned",
+            " > dev #1   go   Delete the stale test fixtures  done <1m",
+            "",
+            " closed today",
+            "   dev #2   ask  Keep it?                        dropped <1m",
+        ])
+        w.type(RIGHT)  # AC12: opening it is seeing it, so its pin ends
+        rows = w.until(":threads  dev#1")
+        w.until(edge(" threads", ""), wait=5)
+        self.assertEqual(self.ready()["pins"], 0)
+        w.type(LEFT)
+        rows = w.until(" > dev #1")
+        self.assertEqual(self.body(rows)[2:], [
+            " closed today",
+            " > dev #1   go   Delete the stale test fixtures  done <1m",
+            "   dev #2   ask  Keep it?                        dropped <1m",
+        ])
+
+    def test_find_narrows_as_he_types_and_left_clears_it_before_it_leaves_the_list(self):
+        self.aged()
+        w = self.window()
+        w.until(edge(" work [sh]", "3"))
+        w.type(ALT + b"i")
+        rows = w.until(" > dev #1")
+        self.assertNotIn("find:", "\n".join(rows))  # AC30: it does not open already typing
+        w.type(b"/")  # AC31
+        w.until(" find: _")
+        w.type(b"SHIP")
+        rows = w.until(" find: SHIP_")
+        self.assertEqual(self.body(rows)[2:], [
+            " find: SHIP_",
+            "",
+            " ready for you",  # AC32: by its title, and the sections stay
+            " > dev #1   ask  Ship the first thing?    asked 3h",
+            "   dev #2   ask  Ship the second thing?   asked 14m",
+            "",
+            " held up",
+            "   dev #4   ask  Ship the blocked thing?  asked 2h",
+        ])
+        w.type(b"k/")  # while he types, the list's letters are letters
+        rows = w.until(" find: SHIPk/_")
+        self.assertEqual(self.body(rows)[4], " nothing matches")  # AC37
+        w.type(b"\x7f\x7f")
+        w.until(" find: SHIP_")
+        w.type(DOWN)  # AC33
+        w.until(" > dev #2")
+        w.type(RIGHT)
+        w.until(":threads  dev#2")
+        w.type(LEFT)  # AC36: back from the row, the list is still narrowed and the cursor is on it
+        rows = w.until(" > dev #2")
+        self.assertEqual(self.body(rows)[2], " find: SHIP")
+        self.assertNotIn("ops #1", "\n".join(rows))
+        w.type(LEFT)  # AC35: left clears what was typed
+        rows = w.until("ops #1")
+        self.assertNotIn("find:", "\n".join(rows))
+        self.assertIn(" > dev #2", "\n".join(rows))
+        self.assertEqual(self.listed(), "threads")
+        w.type(LEFT)  # and a second left leaves the list
+        w.until(edge(" work [sh]", "3"))
+        self.assertEqual(self.ready()["pins"], 0)
+        w.type(ALT + b"i" + b"/")
+        w.until(" find: _")
+        w.type(b"ops")  # by its agent
+        rows = w.until(" > ops #1")
+        self.assertNotIn("dev #", "\n".join(rows))
+        w.type(b"\x1b")  # escape does what left does
+        w.until("dev #1")
+
+    def test_what_is_pasted_into_a_list_is_text_to_find_or_nothing_and_never_its_keys(self):
+        self.store()
+        w = self.window()
+        w.until(edge(" work [sh]", "3"))
+        w.type(ALT + b"i")
+        w.until(" > dev #1")
+        w.type(b"\x1b[200~k/k" + ALT + b"c\x1b[201~")  # as an emulator sends a paste
+        w.type(DOWN)
+        rows = w.until(" > dev #2")
+        self.assertNotIn("find:", "\n".join(rows))
+        self.assertEqual(self.ready()["pins"], 0)
+        self.assertEqual(self.ids(), [1])
+        w.type(b"/\x1b[200~o\x1b[201~" + b"\x1b[200~ps\x1b[20")  # and one whose end mark comes in pieces
+        time.sleep(0.2)
+        w.type(b"1~")
+        rows = w.until(" find: ops_")
+        self.assertIn(" > ops #1", "\n".join(rows))
+        w.type(LEFT + LEFT)
+        rows = w.until(edge(" work [sh]", "3"))
+        self.assertEqual([r for r in rows[:-1] if r.strip()], ["ready$"])  # none of it reached the shell
+
+    def test_a_paste_is_never_keys_over_the_keys_page_or_after_the_prefix(self):
+        self.store()
+        w = self.window()
+        w.until(edge(" work [sh]", "3"))
+        w.type(ALT + b"i")
+        w.until(" > dev #1")
+        w.type(ALT + b"?")
+        w.until("hold alt (option)")
+        w.type(b"\x1b[200~k\rgo 3\r\x1b[201~")  # a paste is no key: the page stays, and nothing of it acts
+        time.sleep(0.5)
+        self.assertIn("hold alt (option)", "\n".join(w.screen()))
+        w.type(b" ")
+        self.until_gone(w, "hold alt (option)")
+        w.type(PREFIX + b"\x1b[200~k\rgo 3\r\x1b[201~")  # nor after the prefix, which it spends
+        time.sleep(0.5)
+        w.type(DOWN)
+        rows = w.until(" > dev #2")
+        self.assertEqual((self.listed(), self.card(), self.ready()["pins"]), ("threads", None, 0))
+        self.assertNotIn("find:", "\n".join(rows))
+        w.type(LEFT)
+        w.until(edge(" work [sh]", "3"))
+        w.type(b"cat -v\n")
+        time.sleep(0.3)
+        w.type(PREFIX + b"\x1b[200~i\x1b[201~\n")  # over a terminal it is the program's, prefix or not
+        w.until("^[[200~i^[[201~")
+        self.assertIsNone(self.listed())
+
+    def test_k_waits_for_the_store_to_say_how_the_last_change_came_out(self):
+        self.store()
+        slow = os.path.join(self.tmp, "slow")
+        os.mkdir(slow)
+        with open(os.path.join(slow, "boxstep"), "w") as f:
+            f.write('#!/bin/sh\nif [ "$1" = overview ]; then sleep 1; fi\nexec %s "$@"\n' % CORE)
+        os.chmod(os.path.join(slow, "boxstep"), 0o755)
+        self.env["PATH"] = slow + ":" + self.env["PATH"]
+        w = self.window()
+        w.until(edge(" work [sh]", "3"), wait=15)
+        w.type(ALT + b"i")
+        w.until(" > dev #1")
+        w.type(b"k")
+        time.sleep(0.6)  # the pin is made, and the list still shows the row as it was
+        self.assertEqual(self.ready()["pins"], 1)
+        w.type(b"k")  # a guess: nothing is asked of the store, and nothing is said (BOX-14 AC13)
+        rows = w.until("◆ pinned", wait=15)
+        self.assertNotIn("refused", "\n".join(w.screen()))
+        self.assertEqual(self.ready()["pins"], 1)
+        w.type(b"k")  # and once the list shows the pin, k ends it
+        self.until_gone(w, "◆ pinned", wait=15)
+        self.assertEqual(self.ready()["pins"], 0)
+
+    def test_coming_back_from_a_thread_that_was_ruled_the_cursor_is_on_the_next_that_asks(self):
+        self.store()
+        w = self.window()
+        w.until(edge(" work [sh]", "3"))
+        w.type(ALT + b"i")
+        w.until(" > dev #1")
+        w.type(RIGHT)
+        w.until(":threads  dev#1")
+        self.hook("s1", "dev", "UserPromptSubmit", prompt="1: ship it")  # ruled while its card is open
+        w.until(edge(" threads", "2"), wait=5)
+        w.type(LEFT)
+        rows = w.until(" > dev #2")  # AC26: the row that took its place
+        self.assertIn("   dev #1   ask  Ship the first thing?", "\n".join(rows))  # ruled, not done
+        w.type(RIGHT)
+        w.until(":threads  dev#2")
+        w.type(LEFT)
+        w.until(" > dev #2")  # AC29: one he only read is where he comes back to
+
+    def test_the_agents_list_has_every_agent_and_every_workspace_with_none(self):
+        self.aged()
+        self.hook("q1", "qa", "SessionStart", source="startup")
+        w = self.window()
+        w.until("ready$")
+        self.ctl("agent", "1", "s1")
+        self.ctl("status", "1", "s1", "working")
+        other = os.path.join(self.tmp, "other")
+        os.mkdir(other)
+        self.ctl("workspace", "other", other, "hidden")
+        w.until(edge(" work [○ dev]", "3"))
+        w.type(ALT + b"1")
+        rows = w.until("no agent")
+        self.assertEqual(self.body(rows), [
+            " agents",
+            "─" * 80,
+            " ready for you",
+            " > ops     not here  asked 9m",  # AC16; its session is in no terminal of this host
+            "",
+            " the rest",  # AC7: whatever its word
+            "   dev               working <1m   work   here",  # AC17, and AC18: its threads are the other list's
+            "   qa      not here",
+            "",
+            " no agent",  # AC8
+            "   other",
+        ])
+        w.type(RIGHT)  # an agent with no terminal here: there is nowhere to go, and nothing says so
+        self.ctl("status", "1", "s1", "blocked")
+        rows = w.until("paused")
+        self.assertEqual(self.body(rows)[2:5], [
+            " ready for you",  # AC6, AC18: paused, with threads that ask, is one row
+            " > ops     not here  asked 9m",
+            "   dev               paused <1m   work   here",
+        ])
+        self.assertRegex(rows[-1], edge(" agents", "4"))
+        w.type(DOWN + b"k")  # AC13: the agent under the cursor
+        rows = w.until("◆ pinned", wait=5)
+        self.assertEqual(self.body(rows)[2:4], [" ◆ pinned", " > dev               paused <1m   work   here"])
+        w.type(b"k")
+        self.until_gone(w, "◆ pinned")
+        w.type(b"/")
+        w.type(b"oth")  # AC32: by its workspace, or its name
+        rows = w.until(" find: oth_")
+        self.assertEqual(self.body(rows)[4:], [" no agent", " > other"])
+        w.type(b"\r")  # AC27: a workspace with no agent shows its terminal
+        w.until(edge(" other [sh]", "4"))
+        self.assertIsNone(self.listed())
+        w.type(ALT + b"b")
+        w.until(edge(" work [● dev]", "4"))
+
+    def test_a_turn_that_ends_under_a_list_leaves_the_agent_ready_until_the_list_is_left(self):
+        w = self.dev()
+        self.ctl("status", "1", "s1", "working")
+        w.until(edge(" work [○ dev]", ""))
+        w.type(ALT + b"1")
+        w.until("working")
+        self.ctl("status", "1", "s1", "idle")  # BOX-12 AC22: under a list its terminal is not in view
+        rows = w.until(edge(" agents", "1"))
+        self.assertEqual(self.body(rows)[2:], [" ready for you", " > dev     ready <1m   work   here"])
+        w.type(LEFT)
+        w.until(edge(" work [dev]", ""))  # now he has looked
+
+    def test_a_turn_that_ends_under_a_card_is_not_looked_at_when_a_list_is_opened_from_the_card(self):
+        self.hook("o1", "ops", "SessionStart", source="startup")
+        self.propose("o1", {"question": "Scale the ops thing?"})
+        self.hook("s1", "dev", "SessionStart", source="startup")
+        w = self.window()
+        w.until("ready$")
+        self.assertEqual(self.ctl("agent", "1", "s1"), {})
+        self.ctl("status", "1", "s1", "working")
+        w.until(edge(" work [○ dev]", "1"))
+        w.type(ALT + b"i")
+        w.until(" > ops #1")
+        w.type(RIGHT)
+        w.until(":threads  ops#1")
+        self.ctl("status", "1", "s1", "idle")  # its turn ends under the card
+        w.until(edge(" threads", "2"), wait=5)
+        w.type(ALT + b"1")  # BOX-12 AC22: the list is drawn over a terminal he has still not looked at
+        rows = w.until(" agents")
+        time.sleep(0.5)
+        rows = w.screen()
+        self.assertRegex(rows[-1], edge(" agents", "2"))
+        self.assertIn("ready <1m", "\n".join(rows))
+        self.assertEqual((self.listed(), self.card()), ("agents", None))
+        w.type(LEFT)
+        w.until(edge(" work [dev]", "1"))  # now he has
+
+    def test_a_list_opened_before_the_store_has_answered_is_on_its_first_row_when_it_does(self):
+        self.store()
+        slow = os.path.join(self.tmp, "slow")
+        os.mkdir(slow)
+        with open(os.path.join(slow, "boxstep"), "w") as f:
+            f.write('#!/bin/sh\nif [ "$1" = overview ]; then sleep 1.5; fi\nexec %s "$@"\n' % CORE)
+        os.chmod(os.path.join(slow, "boxstep"), 0o755)
+        self.env["PATH"] = slow + ":" + self.env["PATH"]
+        w = self.window()
+        w.until("ready$")
+        w.type(ALT + b"1")
+        rows = w.until(" > work")  # all the host knows by itself: a workspace with no agent
+        self.assertNotIn("ready for you", "\n".join(rows))
+        w.until(" > dev ")  # BOX-14 AC24: its rows came after it opened, and it is on the first of them
+
+    def test_empty_lists_say_so_in_a_sections_words(self):
+        w = self.window()
+        w.until("ready$")
+        w.until(edge(" work [sh]", ""))
+        w.type(ALT + b"i")
+        rows = w.until("no threads")
+        self.assertEqual(self.body(rows), [" threads", "─" * 80, " no threads"])  # AC43, AC44
+        w.type(DOWN + RIGHT + b"k")  # and no key has anything to act on
+        w.type(ALT + b"1")
+        rows = w.until("no agent")
+        self.assertEqual(self.body(rows), [" agents", "─" * 80, " no agent", " > work"])
+
+    def test_a_short_narrow_window_cuts_the_title_and_says_more_below_above_the_footer(self):
+        self.aged()
+        w = self.window(rows=10, cols=40)
+        w.until(edge(" work [sh]", "3"))
+        w.type(ALT + b"i")
+        rows = w.until("more below")
+        self.assertEqual(rows, [
+            " threads",
+            "─" * 40,
+            " ready for you",
+            " > dev #1   ask  Ship the fi…  asked 3h",  # AC41: the title is cut, the time stays
+            "   dev #2   ask  Ship the se…  asked 14m",
+            "   ops #1   ask  Scale the o…  asked 9m",
+            "",
+            " more below",  # AC39: the list's own last line
+            "",  # AC40: the footer's row
+            rows[-1],
+        ])
+        w.type(DOWN + DOWN + DOWN)  # AC38: it moves only as far as it must
+        rows = w.until(" > dev #3")
+        self.assertEqual(rows[2:8], [
+            "   dev #2   ask  Ship the se…  asked 14m",
+            "   ops #1   ask  Scale the o…  asked 9m",
+            "",
+            " ruled, not done",
+            " > dev #3   go   merge the r…  ruled 6m",
+            " more below",
+        ])
 
     # ---- looking back
 

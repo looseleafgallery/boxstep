@@ -33,8 +33,9 @@ with alt (option) held. Then:
    terminal: the status row names it for the agent, with `○` before the name while it works
    and `●` when it is ready for you. alt+`1` lists it.
 5. When a thread asks, the right edge of the row says `1`. alt+`n` shows it there
-   (`dev #3 asked  <its title>  1/1`), alt+right opens the threads list, and `q` brings you
-   back. alt+`k` pins the agent in view: `◆` at the right edge, with a number after it when
+   (`dev #3 asked  <its title>  1/1`), alt+right opens that thread's card, and left brings
+   you back. alt+`i` is the threads list: up and down, right into a thread, `k` to pin,
+   `/` to find, left to leave. alt+`k` pins the agent in view: `◆` at the right edge, with a number after it when
    something of that agent's is ready. `?` there means the store could not be read:
    `host.log` says why.
 6. `exit` in the last terminal ends the host.
@@ -51,17 +52,27 @@ in Terminal, "Use Option as Meta key"). The map is `BOX-18`'s, and `src/keys.zig
 
 | Keys | What they do |
 |---|---|
-| alt+`i` | the threads list (`boxstep ui --kind threads`) over the whole window; its `q`, or alt+`i` again, closes it and brings back the terminal you were in |
-| alt+`1` | the agents list (`boxstep ui --kind agents`), the same way. Enter on an agent goes to its terminal, in whatever workspace |
-| alt+`b` | back: the terminal you were on before. Again returns. From a list, the terminal you left |
+| alt+`i` | the threads list, drawn over the terminal in view; left or escape, or alt+`i` again, leaves it for that terminal |
+| alt+`1` | the agents list, the same way. Right or enter on an agent goes to its terminal, in whatever workspace; on a workspace with no agent, to its terminal |
+| alt+`b` | back: the terminal you were on before. Again returns. From a list or a thread's card, the terminal you left |
 | alt+`q`, alt+`e` | the terminal before, the next one, in this workspace |
 | alt+`n` | the next thing that is ready, on the status row; after the last, the count again |
 | alt+right | go to the thing the row shows. With nothing on show the key is the program's |
-| alt+`k` | pin, or unpin, the agent whose terminal is in view |
+| alt+`k` | pin, or unpin, the agent whose terminal is in view; in a list, the row under the cursor |
 | alt+`c` | a new shell in this workspace, brought into view |
-| alt+up | look back through what has scrolled away, half a window up; again, another. Then up and down a line, page up and page down half a window, left or escape to leave. Nothing reaches the program meanwhile. Not over a list |
+| alt+up | look back through what has scrolled away, half a window up; again, another. Then up and down a line, page up and page down half a window, left or escape to leave. Nothing reaches the program meanwhile. Not over a list or a card |
 | alt+`?` or alt+`/` `?` | the keys page. Any key leaves it |
 | alt+`a`, alt+`x`, alt+`r`, alt+`v` | taken, and do nothing yet: a new agent, close, rename, up to the agent's view |
+
+In a list the bare keys are boxstep's (`BOX-14`):
+
+| Keys | What they do |
+|---|---|
+| up, down, page up, page down | move the cursor a row, or half a window of rows |
+| right, enter | into the row: a thread's card (`boxstep ui --kind threads --thread <handle>#<n>` in a terminal, until the host draws the card), an agent's terminal, a workspace's terminal |
+| left, escape | clear what was typed to find; with nothing typed, leave the list |
+| `k` | pin, or unpin, the row under the cursor |
+| `/` | find: what is typed narrows the rows. A paste is text for that line, or nothing |
 
 alt+`p`, alt+`t` and alt+left are never taken. There is no key to detach: close the window.
 Run `attach` again, from any terminal, and you are back where you were.
@@ -202,6 +213,7 @@ can differ as much as they like inside.
 | `src/keys.zig` | Every key boxstep takes | `held` (a key with alt, or after the prefix) and `bare` (a key inside a screen boxstep draws); the keys page's words |
 | `src/row.zig` | The status row, and a line that takes its place | `draw`, `line` |
 | `src/page.zig` | The keys page | `draw` |
+| `src/list.zig` | A list the host draws: sections of rows, a cursor that stays on a thing, find. It does not know which list it draws | `Model`, `State`, `draw`, `move`, `typeIn`; `threadsModel` and `agentsModel` in `loop.zig` fill it |
 | `src/ctl.zig` | `boxstep-host ctl`: sends one call, prints the answer | |
 | `src/carry.zig` | A screen as the bytes that redraw it: the parser run backwards | `write`, and the order at the top. Its tests carry a screen into a fresh one and require them equal |
 | `src/handover.zig` | The file one host leaves for the next | The format's rule at the top; `handOver` and `takeOver` in `loop.zig` are the two ends |
@@ -245,7 +257,7 @@ that leaves. A key of boxstep's own is added in `keys.zig` and acted on in `held
 It is drawn like any other row, so there is nothing else to do.
 
 **What is ready for the operator.** The host learns what the store holds from
-`boxstep ready --json`, run as a child with its output in a pipe the loop watches (`start`,
+`boxstep overview --json`, run as a child with its output in a pipe the loop watches (`start`,
 `hear`, `tick`, `endAsk`), every two seconds and at once after a change: a stand-in for a
 `ReadyChanged` event the store does not send yet. It never reads a store file. What an agent's
 session is doing is the host's own (`wordOf`), and `things` puts the two together in the

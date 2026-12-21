@@ -9,6 +9,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 # Nothing a test runs may reach the real store: commands started from here inherit these.
@@ -634,6 +635,14 @@ def deliver(env, pane, text):
         later = self.py("boxstep.thread_rows(mods, __import__('time').time() + 25 * 3600)")["threads"]
         self.assertEqual([r["number"] for r in later], ["3"])
 
+    def test_a_thread_asked_for_by_name_is_in_the_views_rows_however_long_ago_it_closed(self):
+        self.held_in_a_pane()
+        self.boxstep("drop", "1", stdin="not needed", session="s1")
+        later = "__import__('time').time() + 25 * 3600"
+        self.assertNotIn("1", [r["number"] for r in self.py("boxstep.thread_rows(mods, %s)" % later)["threads"]])
+        rows = self.py("boxstep.thread_rows(mods, %s, also=('dev', '1'))" % later)["threads"]
+        self.assertEqual([(r["number"], r["group"]) for r in rows if r["number"] == "1"], [("1", "closed")])
+
     # ── the rows the view lists ──
 
     def test_the_views_rows_rank_what_waits_by_what_it_holds_up_then_age_and_carry_the_holders_pane(self):
@@ -1047,6 +1056,127 @@ def panes(env):
         self.say("s1", "drop #3: not now")
         self.assertEqual([(t["number"], t["state"]) for t in self.ready()["threads"]],
                          [("1", "asked"), ("2", "asked"), ("3", "dropped")])
+
+    # ── every thread and agent the operator is shown ──
+
+    def overview(self):
+        res = self.boxstep("overview", "--json")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        return json.loads(res.stdout)
+
+    def backdate(self, handle, event, number, seconds):
+        """Moves one event of a log into the past, as if it had happened then."""
+        path = os.path.join(threads.folder(handle, os.path.join(self.env["XDG_STATE_HOME"], "boxstep")), "events.jsonl")
+        with open(path) as f:
+            events = [json.loads(line) for line in f.read().splitlines()]
+        found = [e for e in events if e["event"] == event and e["thread"] == number]
+        self.assertEqual(len(found), 1, (event, number))
+        then = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - seconds))
+        found[0]["at"] = then
+        with open(path, "w") as f:
+            f.write("".join(json.dumps(e) + "\n" for e in events))
+        return threads._seconds(then)
+
+    def test_the_overview_is_empty_in_an_empty_store_and_writes_nothing(self):
+        self.assertEqual(self.overview(), {"version": 1, "pins": 0, "threads": [], "agents": []})
+        self.assertFalse(os.path.exists(os.path.join(self.env["XDG_STATE_HOME"], "boxstep")))
+
+    def test_the_overview_says_what_each_open_thread_is_and_not_where_a_screen_puts_it(self):
+        self.three_threads()
+        self.say("s1", "go 2")
+        self.boxstep("blocked", "3", "--by", "1", session="s1")
+        doc = self.overview()
+        self.assertEqual([(t["agent"], t["number"], t["kind"], t["title"], t["state"], t["ready"], t["pin"], t["session"])
+                          for t in doc["threads"]],
+                         [("dev", "1", "ask", "Ship it?", "asked", True, None, "s1"),
+                          ("dev", "2", "go", "push", "ruled", False, None, "s1"),
+                          ("dev", "3", "ask", "Which?", "blocked", False, None, "s1")])
+        self.assertNotIn("section", doc["threads"][0])
+        self.assertEqual(doc["agents"], [{"handle": "dev", "role": "dev", "session": "s1", "pinned_at": None, "asked": 1,
+                                          "asked_since": doc["threads"][0]["since"], "workspace": None}])
+
+    def test_ready_is_the_part_of_the_overview_that_is_ready(self):
+        self.three_threads()
+        self.boxstep("pin", "dev", "2")
+        self.boxstep("pin", "dev", "3")
+        self.say("s1", "go 2")  # pinned and ruled: in the overview, and not ready
+        self.say("s1", "go 3")
+        self.boxstep("outcome", "3", stdin="chosen", session="s1")  # a pinned outcome: ready until it is seen
+        doc, ready = self.overview(), self.ready()
+        self.assertEqual([(t["number"], t["state"], t["ready"], t["pin"]) for t in doc["threads"]],
+                         [("1", "asked", True, None), ("2", "ruled", False, "thread"), ("3", "done", True, "thread")])
+        self.assertEqual(ready["pins"], doc["pins"])
+        self.assertEqual([(t["agent"], t["number"], t["state"], t["title"], t["pinned_at"], t["session"]) for t in ready["threads"]],
+                         [(t["agent"], t["number"], t["state"], t["title"], t["pinned_at"], t["session"])
+                          for t in doc["threads"] if t["ready"]])
+        self.assertEqual([t["since"] for t in ready["threads"]], [t["proposed"] for t in doc["threads"] if t["ready"]])
+
+    def test_the_overview_says_whose_pin_holds_a_thread(self):
+        self.three_threads()
+        self.boxstep("pin", "dev")
+        self.boxstep("pin", "dev", "2")
+        self.say("s1", "go 3")  # ruled: its agent's pin is for what asks
+        doc = self.overview()
+        agent = doc["agents"][0]["pinned_at"]
+        self.assertEqual([(t["number"], t["pin"]) for t in doc["threads"]], [("1", "agent"), ("2", "thread"), ("3", None)])
+        self.assertEqual((doc["threads"][0]["pinned_at"], doc["threads"][2]["pinned_at"]), (agent, None))
+        self.assertGreaterEqual(doc["threads"][1]["pinned_at"], agent)
+
+    def test_a_thread_closed_today_is_in_the_overview_and_one_closed_before_today_is_not(self):
+        self.three_threads()
+        self.boxstep("drop", "1", stdin="no need", session="s1")
+        self.boxstep("drop", "2", stdin="no need", session="s1")
+        self.backdate("dev", "ThreadDropped", "2", 49 * 3600)  # two days ago, whatever the hour is now
+        doc = self.overview()
+        self.assertEqual([(t["number"], t["state"], t["ready"]) for t in doc["threads"]],
+                         [("1", "dropped", False), ("3", "asked", True)])
+
+    def test_a_pinned_outcome_stays_in_the_overview_until_it_is_seen_however_old(self):
+        self.three_threads()
+        self.boxstep("pin", "dev", "2")
+        self.say("s1", "go 2")
+        self.boxstep("outcome", "2", stdin="pushed", session="s1")
+        closed = self.backdate("dev", "OutcomeRecorded", "2", 49 * 3600)
+        row = [t for t in self.overview()["threads"] if t["number"] == "2"]
+        self.assertEqual([(t["state"], t["ready"], t["pin"], t["since"]) for t in row], [("done", True, "thread", closed)])
+        self.boxstep("seen", "dev", "2")
+        self.assertEqual([t["number"] for t in self.overview()["threads"]], ["1", "3"])
+
+    def test_since_is_when_a_thread_came_into_its_state(self):
+        self.three_threads()
+        first = self.backdate("dev", "ThreadProposed", "1", 3 * 3600)
+        self.backdate("dev", "ThreadProposed", "2", 3 * 3600)
+        self.backdate("dev", "ThreadProposed", "3", 3 * 3600)
+        began = time.time() - 2
+        self.boxstep("propose", "--thread", "1", stdin='{"question": "Ship it now?"}', session="s1")  # asked again, now
+        self.say("s1", "go 2")
+        self.boxstep("blocked", "3", "--by", "1", session="s1")
+        self.boxstep("blocked", "3", "--clear", session="s1")  # it asks again from now: new at the bottom, not 3h old
+        doc = self.overview()
+        self.assertEqual([(t["number"], t["state"], t["proposed"]) for t in doc["threads"]],
+                         [("1", "asked", first), ("2", "ruled", first), ("3", "asked", first)])
+        for thread in doc["threads"]:
+            self.assertGreaterEqual(thread["since"], began, thread)
+        self.assertGreaterEqual(doc["agents"][0]["asked_since"], began)
+        self.assertEqual([t["since"] for t in self.ready()["threads"]], [first, first])  # as it has always said
+
+    def test_an_agent_out_of_sight_is_not_in_the_overview_and_one_with_no_session_is(self):
+        self.three_threads()
+        self.start("o1", role="ops", cwd=self.tmp.name)
+        for sid, role in (("s1", "dev"), ("o1", "ops")):
+            self.boxstep("hook", "claude-code", stdin=json.dumps({"hook_event_name": "SessionEnd", "session_id": sid, "agent_type": role}))
+        doc = self.overview()
+        self.assertEqual([(a["handle"], a["role"], a["session"], a["asked"]) for a in doc["agents"]],
+                         [("dev", "dev", None, 3), ("ops", "ops", None, 0)])
+        path = os.path.join(self.env["XDG_STATE_HOME"], "boxstep", "index.json")
+        with open(path) as f:
+            idx = json.load(f)
+        idx["instances"]["ops"]["hidden_at"] = "2026-01-01T00:00:00Z"  # as the view's key writes it
+        with open(path, "w") as f:
+            json.dump(idx, f)
+        self.assertEqual([a["handle"] for a in self.overview()["agents"]], ["dev"])
+        self.boxstep("pin", "ops")  # a pin shows it again
+        self.assertEqual([a["handle"] for a in self.overview()["agents"]], ["dev", "ops"])
 
 
 if __name__ == "__main__":
