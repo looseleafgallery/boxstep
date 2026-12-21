@@ -1623,7 +1623,9 @@ class HostTest(unittest.TestCase):
         w.type(ALT + b"1")
         rows = w.until("no agent")
         self.assertIn(" > dev ", "\n".join(rows))
-        w.type(DOWN + b"\r")  # the list's own keys: down to ops, and go to it
+        w.type(DOWN + b"\r")  # the list's own keys: down to ops, and into its view
+        w.until(" > go to agent")
+        w.type(b"\r")  # BOX-13 AC6: and once more is its terminal
         w.until(edge(" other [\u25cf ops]", "3"))
         self.assertIsNone(self.listed())
         w.type(ALT + b"b")  # and back is the terminal he left for the list
@@ -1698,7 +1700,7 @@ class HostTest(unittest.TestCase):
         w.type(b"cat -v\n")
         time.sleep(0.3)
         w.type(b"a")
-        for key in (b"a", b"x", b"r", b"v"):  # a new agent, close, rename, up: in the map, nothing to do yet
+        for key in (b"a", b"x", b"r"):  # a new agent, close, rename: in the map, nothing to do yet
             w.type(ALT + key)
             w.type(PREFIX + key)
         w.type(b"b")
@@ -2060,7 +2062,10 @@ class HostTest(unittest.TestCase):
             " no agent",  # AC8
             "   other",
         ])
-        w.type(RIGHT)  # an agent with no terminal here: there is nowhere to go, and nothing says so
+        w.type(RIGHT)  # BOX-13 AC1: an agent's view opens, with a terminal here or without
+        w.until(" > #1")
+        w.type(LEFT)
+        w.until(" > ops ")
         self.ctl("status", "1", "s1", "blocked")
         rows = w.until("paused")
         self.assertEqual(self.body(rows)[2:5], [
@@ -2174,6 +2179,268 @@ class HostTest(unittest.TestCase):
             "",
             " ruled, not done",
             " > dev #3   go   merge the r…  ruled 6m",
+            " more below",
+        ])
+
+    # ---- an agent's view: one agent, the way in, and its open threads (BOX-13)
+
+    def dev_view(self, **size):
+        """`aged()`, dev's session in the first terminal, working on a task, and its view opened
+        from the agents list."""
+        self.aged()
+        w = self.window(**size)
+        w.until("ready$")
+        w.type(b"printf '\\033]2;Add rate limiting\\007'\n")  # its task: the title its program set
+        time.sleep(0.3)
+        self.assertEqual(self.ctl("agent", "1", "s1"), {})
+        self.ctl("status", "1", "s1", "working")
+        w.until(edge(" work [○ dev]", "3"))
+        w.type(ALT + b"1")
+        w.until(" > ops ")
+        w.type(DOWN + RIGHT)  # AC1
+        w.until(" > go to agent")
+        return w
+
+    def test_right_on_an_agent_is_its_view_and_right_again_is_its_terminal(self):
+        w = self.dev_view()
+        rows = w.until("held up")
+        self.assertEqual(self.body(rows), [
+            " dev" + " " * 71 + "work",  # AC4: its name, and its workspace at the right
+            "─" * 80,
+            " > go to agent →        Add rate limiting        working <1m",  # AC5, AC6: the way in, and the cursor on it
+            "",
+            " ready for you",  # AC9, AC10: its threads that ask, oldest first
+            "   #1              ask  Ship the first thing?    asked 3h",  # AC12: the number alone
+            "   #2              ask  Ship the second thing?   asked 14m",
+            "",
+            " ruled, not done",
+            "   #3              go   merge the ruled thing    ruled 6m",
+            "",
+            " held up",  # as the threads list has it
+            "   #4              ask  Ship the blocked thing?  asked 2h",
+        ])  # AC20: and nothing of its screen
+        self.assertEqual(rows[-2], "")  # the footer's row
+        self.assertRegex(rows[-1], edge(" dev", "3"))  # AC3: the status row is under it
+        found = self.ctl("list")
+        self.assertEqual((found["list"], found["agent"], found["view"]), ("agent", "dev", 1))
+        w.type(b"\t2/x" + ALT + b"v")  # AC14, AC19: no tabs, no find, and no up from here
+        w.type(DOWN)
+        rows = w.until(" > #1")
+        self.assertNotIn("find:", "\n".join(rows))
+        view_row = rows[6]
+        w.type(UP + UP)  # the first row stops it
+        w.until(" > go to agent")
+        w.type(RIGHT)  # AC7: right, right from the agents list is its terminal
+        w.until(edge(" work [○ dev]", "3"))
+        self.assertIsNone(self.listed())
+        w.type(ALT + b"v")  # AC2: up from its terminal, on the first row
+        w.until(" > go to agent")
+        self.assertEqual(self.ctl("list")["agent"], "dev")
+        w.type(LEFT)  # AC16: up again is the agents list, on its row
+        rows = w.until(" > dev ")
+        self.assertEqual((self.listed(), rows[0]), ("agents", " agents"))
+        w.type(ALT + b"i")  # AC12: the threads list's row, without the agent's name
+        rows = w.until(" > dev #1")
+        self.assertEqual(view_row.split(), rows[4].split()[1:])
+        self.assertFalse(rings(w))
+
+    def test_left_from_the_view_keeps_what_was_typed_to_find_in_the_agents_list(self):
+        self.store()
+        w = self.window()
+        w.until("ready$")
+        self.assertEqual(self.ctl("agent", "1", "s1"), {})
+        w.until(edge(" work [● dev]", "3"))
+        w.type(ALT + b"1")
+        w.until(" > dev ")
+        w.type(b"/")
+        w.type(b"op")
+        w.until(" find: op_")
+        w.type(b"\r")
+        rows = w.until(" > #1")  # ops has no terminal here: no way in, and the cursor on its first thread
+        self.assertEqual(self.body(rows), [
+            " ops" + " " * 67 + "not here",
+            "─" * 80,
+            " ready for you",
+            " > #1   ask  Scale the ops thing?  asked <1m",
+        ])
+        w.type(b"\x1b")  # AC16: escape is left
+        rows = w.until(" > ops ")
+        self.assertIn(" find: op", rows)
+        self.assertNotIn(" dev ", "\n".join(self.body(rows)))  # still narrowed
+        w.type(LEFT)  # which now clears what was typed
+        rows = self.until_gone(w, "find:")
+        self.assertIn(" > ops ", "\n".join(rows))
+        w.type(LEFT)
+        w.until(edge(" work [● dev]", "3"))
+
+    def test_a_thread_opens_from_the_view_and_left_comes_back_to_its_row_or_the_next_that_asks(self):
+        w = self.dev_view()
+        w.type(DOWN)
+        w.until(" > #1")
+        w.type(RIGHT)  # AC15
+        w.until(":threads  dev#1")
+        w.type(LEFT)
+        w.until(" > #1")
+        self.assertEqual((self.listed(), self.card()), ("agent", None))
+        w.type(RIGHT)
+        w.until(":threads  dev#1")
+        self.hook("s1", "dev", "UserPromptSubmit", prompt="1: ship it")  # ruled while its card is open
+        w.until(edge(" threads", "2"), wait=5)
+        w.type(LEFT)
+        w.until(" > #2")  # the agent's next thread that asks
+        rows = w.until("ruled <1m")
+        self.assertEqual(self.body(rows)[4:10], [
+            " ready for you",
+            " > #2              ask  Ship the second thing?   asked 14m",
+            "",
+            " ruled, not done",
+            "   #3              go   merge the ruled thing    ruled 6m",
+            "   #1              ask  Ship the first thing?    ruled <1m",
+        ])
+        w.type(RIGHT)
+        w.until(":threads  dev#2")
+        self.hook("s1", "dev", "UserPromptSubmit", prompt="2: ship that too")
+        w.until(edge(" threads", "1"), wait=5)
+        w.type(LEFT)
+        rows = w.until(" > go to agent")  # with none left that asks, the first row
+        self.assertNotIn("ready for you", "\n".join(rows))
+        w.type(ALT + b"b")  # BOX-17 AC15: back from the view is the terminal he left
+        w.until(edge(" work [○ dev]", "1"))
+
+    def test_k_on_the_first_row_pins_the_agent_and_on_a_threads_row_the_thread(self):
+        w = self.dev_view()
+        w.type(b"k")  # AC17: on the way in, the agent
+        w.until(edge(" dev", "◆2  1"), wait=5)  # its two threads that ask are pinned through it
+        self.assertEqual(self.ready()["pins"], 1)
+        w.type(b"k")
+        w.until(edge(" dev", "3"), wait=5)
+        w.type(DOWN + DOWN)
+        w.until(" > #2")
+        w.type(b"k")  # on a thread's row, that thread
+        w.until(edge(" dev", "◆1  2"), wait=5)
+        rows = self.body(w.until(" > #2"))
+        self.assertEqual([row[:5] for row in rows[5:7]], ["   #1", " > #2"])  # a pin moves no row here
+        self.assertNotIn("◆", "\n".join(rows))
+        w.type(ALT + b"k")  # with alt held it is the same key
+        w.until(edge(" dev", "3"), wait=5)
+        self.assertEqual(self.ready()["pins"], 0)
+
+    def test_the_view_of_an_agent_with_no_terminal_here_says_what_it_lacks_and_shows_no_closed_thread(self):
+        self.hook("s1", "dev", "SessionStart", source="startup")
+        n = self.propose("s1", {"kind": "go", "action": "Delete the stale test fixtures"})
+        m = self.propose("s1", {"question": "Keep it?"})
+        k = self.propose("s1", {"question": "Which key?"})
+        self.boxstep("pin", "dev", n)
+        self.hook("s1", "dev", "UserPromptSubmit", prompt="go %s" % n)
+        self.boxstep("outcome", n, stdin="deleted", session="s1")
+        self.boxstep("drop", m, stdin="", session="s1")
+        self.backdate("dev", "ThreadProposed", k, 9 * 60 + 20)
+        w = self.window()
+        w.until(edge(" work [sh]", "◆1  1"))
+        w.type(ALT + b"1")
+        w.until(" > dev ")
+        w.type(RIGHT)
+        rows = w.until(" > #3")
+        self.assertEqual(self.body(rows), [
+            " dev" + " " * 67 + "not here",  # its session is in no terminal of this host
+            "─" * 80,
+            " ready for you",
+            " > #3   ask  Which key?                      asked 9m",
+            "   #1   go   Delete the stale test fixtures  done <1m",  # AC10: an outcome not yet seen follows
+        ])  # AC11: the one that was dropped is not here
+        self.hook("s1", "dev", "SessionEnd", reason="other")
+        rows = w.until("no session")
+        self.assertEqual(rows[0], " dev" + " " * 65 + "no session")  # AC4
+        w.type(DOWN + RIGHT)  # opening the outcome is seeing it, as in the threads list
+        w.until(":threads  dev#1")
+        w.until(edge(" threads", "1"), wait=5)
+        w.type(LEFT)
+        rows = w.until(" > #3")
+        self.assertEqual(self.body(rows)[2:], [" ready for you", " > #3   ask  Which key?  asked 9m"])
+
+    def test_the_shells_of_its_workspace_are_rows_of_the_view_and_up_from_one_lands_on_its_row(self):
+        w = self.dev()
+        w.type(ALT + b"c")
+        w.until(edge(" work  dev [sh]", ""))
+        w.type(ALT + b"v")  # BOX-17 AC8, AC9: reached another way, it is the workspace's first agent
+        rows = w.until("terminals")
+        self.assertEqual(self.body(rows), [
+            " dev" + " " * 71 + "work",
+            "─" * 80,
+            "   go to agent →",
+            "",
+            " terminals",  # BOX-17 AC5: last, a row for each terminal of the workspace that holds no agent
+            " > sh →",
+        ])
+        w.type(b"k")  # BOX-17 AC7: nothing to pin
+        w.type(RIGHT)  # BOX-17 AC6
+        w.until(edge(" work  dev [sh]", ""))
+        self.assertEqual((self.listed(), self.ctl("list")["view"]), (None, 2))
+        w.type(ALT + b"v")  # BOX-17 AC11: up and back in is the same terminal
+        w.until(" > sh →")
+        w.type(UP + RIGHT)
+        w.until(edge(" work [dev] sh", ""))
+        self.assertEqual(self.ready()["pins"], 0)
+        # a second agent in the workspace: up goes out through the view he went in by
+        self.hook("q1", "qa", "SessionStart", source="startup")
+        self.assertEqual(self.ctl("open", "work", "hidden")["terminal"], 3)
+        self.assertEqual(self.ctl("agent", "3", "q1"), {})
+        w.until(edge(" work [dev] sh  qa", ""), wait=5)
+        w.type(ALT + b"1")
+        w.until(" > dev ")
+        w.type(DOWN + RIGHT)
+        rows = w.until(" > go to agent")
+        self.assertEqual(rows[0], " qa" + " " * 72 + "work")
+        w.type(DOWN + RIGHT)
+        w.until(edge(" work  dev [sh] qa", ""))
+        w.type(ALT + b"v")
+        rows = w.until(" > sh →")
+        self.assertEqual(rows[0], " qa" + " " * 72 + "work")
+
+    def test_up_from_a_shell_in_a_workspace_with_no_agent_is_its_row_in_the_agents_list(self):
+        self.store()
+        w = self.window()
+        w.until(edge(" work [sh]", "3"))
+        w.type(PREFIX + b"v")  # BOX-17 AC10
+        rows = w.until("no agent")
+        self.assertEqual(self.body(rows)[-2:], [" no agent", " > work"])
+        self.assertEqual(self.listed(), "agents")
+        w.type(RIGHT)
+        w.until(edge(" work [sh]", "3"))
+
+    def test_an_agents_view_survives_an_upgrade(self):
+        w = self.dev_view()
+        self.assertEqual(self.ctl("upgrade")["upgraded"], True)
+        found = self.ctl("list")
+        self.assertEqual((found["list"], found["agent"], found["view"]), ("agent", "dev", 1))
+        rows = w.until("go to agent")
+        self.assertEqual(rows[0], " dev" + " " * 71 + "work")
+        w.type(RIGHT)  # it opens afresh, on the way in
+        w.until(edge(" work [○ dev]", "3"))
+
+    def test_a_short_narrow_view_cuts_the_title_and_says_more_below(self):
+        w = self.dev_view(rows=10, cols=40)
+        rows = w.until("more below")  # AC18
+        self.assertEqual(rows, [
+            " dev" + " " * 31 + "work",
+            "─" * 40,
+            " > go to agent →        Ad…  working <1m",
+            "",
+            " ready for you",
+            "   #1              ask  Sh…  asked 3h",
+            "   #2              ask  Sh…  asked 14m",
+            " more below",
+            "",  # the footer's row
+            rows[-1],
+        ])
+        w.type(DOWN + DOWN + DOWN)  # it moves only as far as it must
+        rows = w.until(" > #3")
+        self.assertEqual(rows[2:8], [
+            "   #1              ask  Sh…  asked 3h",
+            "   #2              ask  Sh…  asked 14m",
+            "",
+            " ruled, not done",
+            " > #3              go   me…  ruled 6m",
             " more below",
         ])
 

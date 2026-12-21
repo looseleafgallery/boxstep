@@ -1,6 +1,6 @@
 # Terminal host handoff
 
-Updated 2026-12-15T20:07Z.
+Updated 2026-12-21T15:19Z.
 
 ## State
 
@@ -156,6 +156,28 @@ Stages 1 to 5 and 7 of [`docs/terminal-host.md`](../docs/terminal-host.md).
   steps the rows that are `ready`. The order is total (`Thing.before`): pinned, then the time,
   a thread before an agent of the same time, then whose and which. A thread's time is since it
   came into its state, so one asked again or no longer held up is stepped as new.
+- The agent's view of BOX-13 (2026-12-21T15:19Z). Right on an agent in the agents list no longer goes
+  to its terminal: it draws that agent's view, and right again there is the terminal. The view
+  is the list (`src/list.zig`, which gained the right of its first line and a row for a
+  terminal) with other rows: `List.agent`, `Host.viewed` (the agent, as its row in the agents
+  list names it) and `viewModel` in `loop.zig`. Its first row is `go to agent →` with the
+  terminal's title and the agent's word, the same word and time as its row in the list
+  (`doingOf`); then its threads in `ready for you` (those that ask, oldest first, then an
+  outcome pinned and not yet seen), `ruled, not done` and `held up`, with `#<n>` where the
+  threads list has the agent too, none that closed, and a pin moving no row; then
+  `terminals`, a row for each shell of its workspace (BOX-17 AC5 to AC7, built here by the
+  operator's ruling). alt+`v` goes up from a terminal (`goUp`): from an agent's to its view,
+  from a shell to the view he came to it through (`Term.via`) or else the workspace's first
+  agent's, on the shell's row, and with no agent there to the workspace's row in the agents
+  list (BOX-17 AC8 to AC10). Left from the view is the agents list on the agent's row, with
+  what was typed to find kept (`leaveView`); a card opened from the view comes back to it
+  (`card_from`). `k` on the first row pins the agent. There is no find. The status row says
+  the agent's name. `ctl list` says `"list": "agent"` and `"agent"`; `host.resume` gains
+  `viewed` and `viewed_term`. `boxstep-host version` is 0.7.0. Not built here: the first row
+  `start agent →` for an agent with no session (BOX-17 AC38 to AC41, by the same ruling: such
+  an agent, and one whose session is in no terminal here, has no first row, and its first
+  line says `no session` or `not here`), `holds N`, the footer (BOX-16), colour (BOX-19).
+  `core/ui.py`'s own agent view, with its tabs, is untouched: it is what `boxstep ui` shows.
 - The keys of BOX-18 (2026-12-15T01:24Z). `src/keys.zig` is the whole map: `held` reads a key with alt
   held or after alt+`/`, `bare` a key inside a screen the host draws (enter is right, escape
   is left, for every such screen). ctrl-b is gone: `leader`, `command`, the detach key, `w`
@@ -241,8 +263,8 @@ presentation phase is where they get looked at properly.
   fast enough to arrive together, escape and then a letter of the map (`keys.zig`, `letter`)
   or `/` is taken as that key; split across two reads, alt and a key goes to the program as
   escape and the key. No timer is used, so a bare escape is never late.
-- No key moves between workspaces: the agents list does (alt+`1`, enter on an agent, or on
-  a workspace with no agent in it under `no agent`).
+- No key moves between workspaces: the agents list does (alt+`1`, enter on an agent and
+  again on its first row, or enter on a workspace with no agent in it under `no agent`).
 - No key leaves the host: closing the window does.
 - alt+`b`, `c`, `i`, `1`, `a`, `x`, `r`, `v`, `?` and alt+up no longer reach the program in a
   terminal (a shell's alt+`b`, word back, among them). Which of them Claude Code uses was not
@@ -255,8 +277,12 @@ presentation phase is where they get looked at properly.
   the row folds. A list that is drawn then is not asked for again either, until the row folds.
 - A list's times are whole minutes, hours and days, and `<1m` under a minute; they change when
   the store is next heard from, every two seconds.
-- An agent whose session is in no terminal of this host reads `not here`, and right on its row
-  does nothing: there is no terminal to show. An agent's own view is BOX-13's.
+- An agent whose session is in no terminal of this host reads `not here`. Its view has its
+  threads and no way in: there is no terminal to show, and nothing starts one yet (BOX-17).
+- Which view a shell was reached through (`Term.via`) is not carried across an upgrade: up
+  from it then goes to its workspace's first agent.
+- alt+`1` from an agent's view opens the agents list afresh, on its first row; left is the way
+  to the agent's own row.
 - A list keeps its cursor and what was typed to find only while the operator is in a card he
   opened from it. Opened again by its key, or after an upgrade, it starts on its first row.
 - With bracketed paste off in the emulator a paste into a list arrives as typing: the host
@@ -369,6 +395,15 @@ presentation phase is where they get looked at properly.
   of it, the four keys not built, a paste whole and in pieces, looking back by its new keys,
   and the agents list and back across an upgrade. The tests that left by ctrl-b `d` now close
   the window, or let a second window take over.
+- 2026-12-21T15:32Z, macOS arm64, Zig 0.17.1: `zig build test` (119 tests) and the whole test line of
+  `CLAUDE.md` (613 tests, of which `host/test_host.py` adds nine), for the agent's view of
+  BOX-13: the view as drawn from the agents list, right again to the terminal and alt+`v`
+  back up, no tabs and no find, left to the agent's row with what was typed to find kept, a
+  thread's card and the way back from it (and after a ruling, twice), `k` on the first row
+  and on a thread's, an agent with no terminal here and then no session, an outcome opened
+  from the view, the shells of the workspace and up from one (through the view gone in by),
+  up from a shell in a workspace with no agent, an upgrade with the view drawn, and a window
+  of 40 by 10.
 - 2026-12-12, once, not in the suite: vim (syntax colours, splits, wide characters), nano,
   less and tmux with three panes run inside the host under `script`, and what the window was
   sent compared with what the program wrote, both read by a reference emulator (`pyte`):

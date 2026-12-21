@@ -53,7 +53,7 @@ in Terminal, "Use Option as Meta key"). The map is `BOX-18`'s, and `src/keys.zig
 | Keys | What they do |
 |---|---|
 | alt+`i` | the threads list, drawn over the terminal in view; left or escape, or alt+`i` again, leaves it for that terminal |
-| alt+`1` | the agents list, the same way. Right or enter on an agent goes to its terminal, in whatever workspace; on a workspace with no agent, to its terminal |
+| alt+`1` | the agents list, the same way. Right or enter on an agent opens its view, and again there goes to its terminal, in whatever workspace; on a workspace with no agent, to its terminal |
 | alt+`b` | back: the terminal you were on before. Again returns. From a list or a thread's card, the terminal you left |
 | alt+`q`, alt+`e` | the terminal before, the next one, in this workspace |
 | alt+`n` | the next thing that is ready, on the status row; after the last, the count again |
@@ -62,17 +62,22 @@ in Terminal, "Use Option as Meta key"). The map is `BOX-18`'s, and `src/keys.zig
 | alt+`c` | a new shell in this workspace, brought into view |
 | alt+up | look back through what has scrolled away, half a window up; again, another. Then up and down a line, page up and page down half a window, left or escape to leave. Nothing reaches the program meanwhile. Not over a list or a card |
 | alt+`?` or alt+`/` `?` | the keys page. Any key leaves it |
-| alt+`a`, alt+`x`, alt+`r`, alt+`v` | taken, and do nothing yet: a new agent, close, rename, up to the agent's view |
+| alt+`v` | up from a terminal: an agent's view, on its first row; from a shell, the view of the agent you came through (else the workspace's first), on that shell's row; with no agent there, the agents list |
+| alt+`a`, alt+`x`, alt+`r` | taken, and do nothing yet: a new agent, close, rename |
 
 In a list the bare keys are boxstep's (`BOX-14`):
 
 | Keys | What they do |
 |---|---|
 | up, down, page up, page down | move the cursor a row, or half a window of rows |
-| right, enter | into the row: a thread's card (`boxstep ui --kind threads --thread <handle>#<n>` in a terminal, until the host draws the card), an agent's terminal, a workspace's terminal |
+| right, enter | into the row: a thread's card (`boxstep ui --kind threads --thread <handle>#<n>` in a terminal, until the host draws the card), an agent's view, a workspace's terminal |
 | left, escape | clear what was typed to find; with nothing typed, leave the list |
 | `k` | pin, or unpin, the row under the cursor |
 | `/` | find: what is typed narrows the rows. A paste is text for that line, or nothing |
+
+An agent's view (`BOX-13`) is the same list: `go to agent →` first, then its open threads,
+then its workspace's shells under `terminals`. The keys are the list's, but `/`: there is no
+find, and left goes up to the agents list, on that agent's row.
 
 alt+`p`, alt+`t` and alt+left are never taken. There is no key to detach: close the window.
 Run `attach` again, from any terminal, and you are back where you were.

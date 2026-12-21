@@ -175,7 +175,11 @@ next thing that is ready on the status row, right-arrow (as `ESC [1;3C`, `ESC ES
 agent whose terminal is in view; `c` opens a shell in the workspace in view, last there, and
 shows it; up-arrow (as `ESC [1;3A` or `ESC ESC [A`) starts looking back through what has
 scrolled away, half a window up, and pressed again goes another; `?` shows the keys page,
-which any key leaves. `a`, `x`, `r` and `v` are taken and do nothing yet. alt+`/` is a
+which any key leaves; `v` goes up from a terminal: from an agent's to that agent's view, on
+its first row, and from a shell to the view of the agent the operator came to it through, or
+else of the first agent of its workspace, on that shell's row, or with no agent in the
+workspace to its row in the agents list. `v` does nothing in a list, a view or a card. `a`,
+`x` and `r` are taken and do nothing yet. alt+`/` is a
 prefix: the key after it acts as if alt were held, a key that is none of these is dropped,
 and until that key the status row reads `? keys   i threads   1 agents   n next   b back`,
 with `n next` only when something is ready and `b back` only when there is a terminal to go
@@ -201,8 +205,8 @@ long, its workspace, and `here` when the list is drawn over its terminal. A sect
 rows is not shown, and inside every section but the pinned one the rows are oldest first,
 in the order the status row steps in. Up and down move the cursor a row, page up and page
 down half a window. Right or enter goes into
-its row: a thread's card opens, an agent's terminal or a workspace's comes into view, and an
-agent with no terminal here does nothing. `k`, or alt+`k`, pins what the row stands for or
+its row: a thread's card opens, an agent's view is drawn, and a workspace's terminal comes
+into view. `k`, or alt+`k`, pins what the row stands for or
 ends its pin; on a thread pinned only through its agent it ends the agent's pin. It does
 nothing on a closed thread that is not pinned, on a session the store does not name, on a
 workspace's row, and until the store has said how the last change came out. `/` starts
@@ -213,7 +217,21 @@ and what is pasted over the keys page or while looking back is nothing: a paste 
 keys. Left or escape clears what was typed, and with nothing typed leaves the list, as
 the list's own key does, for the terminal it was drawn over; going anywhere else leaves it
 too. A turn that ends while a list is drawn over its agent's terminal leaves that agent
-`ready` until the list is left. A thread's card is
+`ready` until the list is left. An agent's view is the same list with that agent's rows,
+drawn the same way, and the status row says the agent's name. Its first line is the agent's
+name and, at the right, its workspace, followed by `no session` for an agent with none or
+`not here` for one whose session is in no terminal of this host. Its first row is
+`go to agent →`, the terminal's title, and the agent's word and how long, and right or enter
+on it shows the agent's terminal; an agent with no terminal here has no such row. Then come
+its threads, each row as in the threads list with `#<number>` alone: `ready for you` (`asked`,
+oldest first, then its outcomes that are pinned and not yet seen), `ruled, not done` and
+`held up`; a closed thread is not there, and a pin moves no row. Last is `terminals`, a row
+`<name> →` for each terminal of its workspace that holds no session, which right or enter
+shows. The view opens on its first row. `k` pins or unpins the agent on the first row and the
+thread on a thread's row, and does nothing on a terminal's; there is no find. Left or escape
+goes up to the agents list, on this agent's row, with what was typed to find there as it was.
+A card opened from the view comes back to it, as to a list. With no row at all it says
+`no session, and no open threads`. A thread's card is
 `boxstep ui --kind threads --thread <handle>#<number>`, run by the host in a terminal of the
 workspace in view and found on the PATH the host started with, until the host draws the card
 itself: the status row says `threads`, it is open only while in view, and there is one at
@@ -239,7 +257,8 @@ prints the screen it leaves, a row to a line without the spaces at its end, then
 `boxstep-host ctl <words>` makes one call to a running host and prints its answer as one line
 of JSON; it exits 1 with a line on stderr when the host refuses or none runs. The calls:
 `list` gives `{"view": <the id of the terminal in view, or null>, "list": <`threads` or
-`agents`, the list drawn over it, or null>, "card": <the id of the terminal showing a
+`agents`, the list drawn over it, or `agent` for an agent's view, or null>, "agent": <the
+name of the agent whose view is drawn, or null>, "card": <the id of the terminal showing a
 thread's card, or null>, "workspaces": [{"name",
 "folder", "terminals": [{"id", "pid", "name", "title", "session", "status", "guessed"}]}]}`,
 where `session` is the agent session the host was told the terminal holds, or null, `status`
