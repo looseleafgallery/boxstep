@@ -1,6 +1,6 @@
 # boxstep handoff
 
-Updated 2026-12-21T23:20Z.
+Updated 2026-12-21T23:33Z.
 
 ## State
 
@@ -23,8 +23,8 @@ Updated 2026-12-21T23:20Z.
 - **BOX-15, the card** (2026-12-21T21:25Z): the host draws a thread's card itself, and he answers,
   discusses or drops on one line at its end. `boxstep card` gives the thread whole, as facts,
   and `boxstep line` the one line that answers it and the session to type it into; the host
-  types it there, and only that session's hook records it. Left: `boxstep ui --thread`, which
-  hosts up to 0.7.0 run, goes in a change of its own. Detail: `host/HANDOFF.md`,
+  types it there, and only that session's hook records it. The view it
+  replaces, `boxstep ui --thread`, is gone. Detail: `host/HANDOFF.md`,
   `core/HANDOFF.md`.
 - **BOX-18, the keys** (2026-12-15T01:24Z): one map, in `host/src/keys.zig`. Every key of boxstep's is
   pressed with alt held or after alt+`/`; ctrl-b is the program's again, and with it went the

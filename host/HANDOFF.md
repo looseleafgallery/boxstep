@@ -206,7 +206,7 @@ Stages 1 to 5 and 7 of [`docs/terminal-host.md`](../docs/terminal-host.md).
   nothing until he presses an arrow, enter or escape. A host up to 0.7.0 with a card open is
   taken over from by hanging up on the terminal it ran in and drawing the list he came from.
   `ctl list` gives `card` as `<handle>#<n>`. `boxstep-host version` is 0.8.0. The host no
-  longer runs `boxstep ui --thread`; it stays in the core until no running host is older.
+  longer runs `boxstep ui --thread`, and the core no longer has it.
   Not built here: the footers of the lists (BOX-16), colour (BOX-19).
 - The keys of BOX-18 (2026-12-15T01:24Z). `src/keys.zig` is the whole map: `held` reads a key with alt
   held or after alt+`/`, `bare` a key inside a screen the host draws (enter is right, escape

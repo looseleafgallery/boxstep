@@ -1,14 +1,14 @@
 # Inbox handoff
 
-Updated 2026-12-21T23:20Z.
+Updated 2026-12-21T23:33Z.
 
 ## State
 
 - `boxstep inherited --json` (2026-12-21T23:20Z) names the caller's variables that belong to a surface's own
   panes, from each adapter's optional `inherited(env)`. The host drops them as it starts.
 - A thread whole, and the line that answers it (2026-12-21T20:17Z), for the card the host will
-  draw (BOX-15). `boxstep-host` reads both since 0.8.0. `boxstep ui --kind threads --thread`,
-  which a host up to 0.7.0 runs instead, stays until no running host is older.
+  draw (BOX-15). `boxstep-host` reads both since 0.8.0. `boxstep ui --thread`,
+  which hosts 0.6.0 and 0.7.0 ran for a card, is gone (2026-12-21T23:33Z).
   - `boxstep card <handle> <n> --json` (`card`, `cmd_card`): the thread's row of the overview,
     then its options, the other fields the agent wrote, its context, ruling, drop, what it waits
     on and its outcome. Facts only: the screen wraps and places. It reads with `index.read()`
@@ -33,11 +33,6 @@ Updated 2026-12-21T23:20Z.
   - Not done: a card's options are `key` and `label` only. Cards written with `id` or
     `consequence` on an option (some agents' lists have them) show neither, as in `ui.py`.
 
-- One thread's card (2026-12-15T19:43Z), for the host's lists (BOX-14). `boxstep ui --kind threads --thread
-  <handle>#<n>` opens on that thread's card and ends when the card is left (`open_only` and
-  `run` in `ui.py`; `thread_rows` takes `also`, so a thread that closed more than a day ago is
-  still found). It is what the host runs when the operator goes into a thread, until the host
-  draws the card itself (BOX-15), which is when this flag goes.
 - The overview (2026-12-15T15:53Z), for the lists the host draws (BOX-14). `boxstep overview --json`
   (`overview`, `cmd_overview`) gives every thread and agent the operator is shown, as facts:
   what a thread is (`asked`, `blocked`, `ruled`, `done`, `dropped`), since when, whose pin holds
