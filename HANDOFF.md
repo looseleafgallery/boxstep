@@ -1,6 +1,6 @@
 # boxstep handoff
 
-Updated 2026-12-21T23:33Z.
+Updated 2026-12-22T00:32Z.
 
 ## State
 
@@ -26,6 +26,9 @@ Updated 2026-12-21T23:33Z.
   types it there, and only that session's hook records it. The view it
   replaces, `boxstep ui --thread`, is gone. Detail: `host/HANDOFF.md`,
   `core/HANDOFF.md`.
+- **BOX-16, the footers** (2026-12-22T00:32Z): every screen the host draws names the keys that work there, on the
+  row above the status row, for the row the cursor is on; the line after the prefix and the one
+  that says a pin has ended take its place until the next key. Detail: `host/HANDOFF.md`.
 - **BOX-18, the keys** (2026-12-15T01:24Z): one map, in `host/src/keys.zig`. Every key of boxstep's is
   pressed with alt held or after alt+`/`; ctrl-b is the program's again, and with it went the
   detach key, the workspace keys and the terminal numbers. Ten of the fourteen act (threads,

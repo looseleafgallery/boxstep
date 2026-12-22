@@ -1,6 +1,6 @@
 # Terminal host handoff
 
-Updated 2026-12-21T23:20Z.
+Updated 2026-12-22T00:32Z.
 
 ## State
 
@@ -149,8 +149,7 @@ Stages 1 to 5 and 7 of [`docs/terminal-host.md`](../docs/terminal-host.md).
   carried across an upgrade. `boxstep-host version` is 0.6.0. Not built here: `holds N`
   (AC15, the operator will come back to it), the row `new agent →` (BOX-17), an agent's own
   view (BOX-13: right on an agent is its terminal, and nothing comes back from there to the
-  list but opening it again), the footer of keys (BOX-16: its row is left empty above the
-  status row), colour (BOX-19: dim is drawn, as an attribute).
+  list but opening it again), colour (BOX-19: dim is drawn, as an attribute).
   The status row's order and what it counts are as BOX-12 built them, from
   `boxstep overview --json`: every thread and agent, as facts, of which the row counts and
   steps the rows that are `ready`. The order is total (`Thing.before`): pinned, then the time,
@@ -176,8 +175,20 @@ Stages 1 to 5 and 7 of [`docs/terminal-host.md`](../docs/terminal-host.md).
   `viewed` and `viewed_term`. `boxstep-host version` is 0.7.0. Not built here: the first row
   `start agent →` for an agent with no session (BOX-17 AC38 to AC41, by the same ruling: such
   an agent, and one whose session is in no terminal here, has no first row, and its first
-  line says `no session` or `not here`), `holds N`, the footer (BOX-16), colour (BOX-19).
+  line says `no session` or `not here`), `holds N`, colour (BOX-19).
   `core/ui.py`'s own agent view, with its tabs, is untouched: it is what `boxstep ui` shows.
+- The footers of BOX-16 (2026-12-22T00:32Z), 0.9.0. The lists and the agent's view now name their keys on the
+  row above the status row, as the card and the keys page did: `list.zig`'s `footer`, for the
+  row under the cursor, drawn by `row.zig`'s `entries`. `Model.can_find` says a list has a find
+  line, and `/` does nothing in one with no rows. Two lines take the footer's place until the
+  next key (`footerLine` in `loop.zig`): the keys after the prefix (BOX-17 AC21), and that a pin
+  has ended (`notice_ended`). Anything else said stays on the status row. In a terminal, while
+  looking back, and in a window of four rows or fewer, there is no such row (`footerRow`), and
+  both are on the status row as before. Decided while building: a
+  list still narrowed when he is not typing says `← clear`, for that is what left does there;
+  `↑↓ move` is named whenever there is a row, as the ticket draws it, one row included; page up,
+  page down, enter and escape act and are not named. Not built, as the ticket leaves it open:
+  a section's name can be the last line above `more below`.
 - What a program asks its terminal (2026-12-21T23:20Z), 0.8.1. The host answered nothing, so fish 4 waited ten
   seconds in every new terminal; the tests only ran `/bin/sh`. `screen.zig` (`answer`) now keeps
   the reply to `ESC [ c`, `ESC [ 5 n` and `ESC [ 6 n`, and `onTerminal` types it back.
@@ -195,7 +206,7 @@ Stages 1 to 5 and 7 of [`docs/terminal-host.md`](../docs/terminal-host.md).
   is in it, what is open at its end, its footer, and what each key does (`key` gives back an
   `Act`). It is made of `src/line.zig` (a line to type on), `src/box.zig` (a box with two
   buttons) and `src/wrap.zig`, and none of them know the host or the store. `row.zig` has
-  `entries`, the one way a line of keys is drawn, for BOX-16 to use. In `loop.zig`,
+  `entries`, the one way a line of keys is drawn. In `loop.zig`,
   `cardModel` and `cardParts` fill the card from `boxstep card`; `answer` runs `boxstep line`,
   and `typeLine` is the only place that types for the operator. The runs of `boxstep` are one
   array with a slot for each kind (`Host.jobs`): the overview, a change, the card, a line.
@@ -207,7 +218,7 @@ Stages 1 to 5 and 7 of [`docs/terminal-host.md`](../docs/terminal-host.md).
   taken over from by hanging up on the terminal it ran in and drawing the list he came from.
   `ctl list` gives `card` as `<handle>#<n>`. `boxstep-host version` is 0.8.0. The host no
   longer runs `boxstep ui --thread`, and the core no longer has it.
-  Not built here: the footers of the lists (BOX-16), colour (BOX-19).
+  Not built here: colour (BOX-19).
 - The keys of BOX-18 (2026-12-15T01:24Z). `src/keys.zig` is the whole map: `held` reads a key with alt
   held or after alt+`/`, `bare` a key inside a screen the host draws (enter is right, escape
   is left, for every such screen). ctrl-b is gone: `leader`, `command`, the detach key, `w`

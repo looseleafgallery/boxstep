@@ -83,6 +83,8 @@ pub const Model = struct {
     empty: []const u8 = "",
     /// The most columns `what` grows to, so the time sits beside it in a wide window.
     what_most: usize = 56,
+    /// It has a find line. An agent's view has none.
+    can_find: bool = true,
 };
 
 /// What the operator has done in a list: where the cursor is, what he typed to find.
@@ -109,14 +111,6 @@ pub const State = struct {
     pub fn typed(self: *const State) []const u8 {
         return self.filter[0..self.filter_len];
     }
-};
-
-/// What a footer needs to know about the row under the cursor.
-pub const Facts = struct {
-    any_rows: bool = false,
-    can_pin: bool = false,
-    pinned: bool = false,
-    can_open: bool = false,
 };
 
 const Ref = struct { section: usize, row: usize };
@@ -204,9 +198,24 @@ pub fn current(alloc: std.mem.Allocator, model: Model, state: *State) ?Row {
     return rowOf(model, shown[state.at]);
 }
 
-pub fn facts(alloc: std.mem.Allocator, model: Model, state: *State) Facts {
-    const row = current(alloc, model, state) orelse return .{};
-    return .{ .any_rows = true, .can_pin = row.can_pin, .pinned = row.pinned, .can_open = row.can_open };
+/// Whether there is anything to find: rows, or what was typed before and left none.
+pub fn canFind(model: Model, state: *const State) bool {
+    return model.can_find and (state.filter_len > 0 or count(model, "") > 0);
+}
+
+/// The keys that work now, on the row under the cursor, as the footer names them.
+/// INVARIANT: BOX-16 AC4. A letter it does not name does nothing, and `listKey` holds to that.
+pub fn footer(alloc: std.mem.Allocator, model: Model, state: *State, buf: *[5][]const u8) []const []const u8 {
+    const row = current(alloc, model, state);
+    var parts: std.ArrayList([]const u8) = .initBuffer(buf);
+    if (state.finding) parts.appendAssumeCapacity("type to find");
+    if (row != null) parts.appendAssumeCapacity("\u{2191}\u{2193} move");
+    if (row != null and row.?.can_open) parts.appendAssumeCapacity("\u{2192} open");
+    parts.appendAssumeCapacity(if (state.finding or state.filter_len > 0) "\u{2190} clear" else "\u{2190} back");
+    if (state.finding) return parts.items; // his letters are what he types
+    if (row != null and row.?.can_pin) parts.appendAssumeCapacity(if (row.?.pinned) "k unpin" else "k pin");
+    if (canFind(model, state)) parts.appendAssumeCapacity("/ find");
+    return parts.items;
 }
 
 /// Up or down by rows: section names and blank lines are not stops, and the ends are.
@@ -477,6 +486,18 @@ fn expectLines(want: []const []const u8, got: []const []const u8) !void {
     for (got[want.len..]) |line| try t.expectEqualStrings("", line);
 }
 
+/// The footer as a window of `cols` columns shows it, without its first blank.
+fn expectFooter(want: []const u8, comptime cols: usize, model: Model, state: *State) !void {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    var parts: [5][]const u8 = undefined;
+    var row: [cols]Cell = @splat(.{});
+    row_zig.entries(&row, 1, footer(arena.allocator(), model, state, &parts), .{});
+    var buf: [cols * 4]u8 = undefined;
+    const got = screen_zig.cellsText(&row, &buf);
+    try t.expectEqualStrings(want, if (got.len > 0) got[1..] else got);
+}
+
 fn xs(comptime n: usize) []const u8 {
     var all: []const u8 = "";
     for (0..n) |_| all = all ++ "x";
@@ -519,7 +540,7 @@ test "the threads list: a name, a rule, sections in order, a blank line between,
     }, try drawn(&arena, 22, 80, threads_model, &state));
 }
 
-const view_model: Model = .{ .title = "qa", .title_right = "looseleaf", .sections = &.{
+const view_model: Model = .{ .title = "qa", .title_right = "looseleaf", .can_find = false, .sections = &.{
     .{ .rows = &.{.{ .id = Id.of(.action, "go", 0), .who = "go to agent \u{2192}", .what = "Run the upload suite", .when = "paused 2m", .can_pin = true, .can_open = true }} },
     .{ .name = "ready for you", .rows = &.{
         .{ .id = Id.of(.thread, "qa#4", 0), .who = "#4", .kind = "go", .what = "Delete the stale test fixtures", .when = "asked 3h", .can_pin = true, .can_open = true, .asks = true },
@@ -545,7 +566,9 @@ test "an agent's view is the same list: its name and its place, the way in, then
     }, try drawn(&arena, 22, 80, view_model, &state));
     move(arena.allocator(), view_model, &state, 2);
     try t.expectEqual(Id.Tag.terminal, current(arena.allocator(), view_model, &state).?.id.tag);
-    try t.expect(!facts(arena.allocator(), view_model, &state).can_pin);
+    try expectFooter("↑↓ move   → open   ← back", 60, view_model, &state); // a shell: nothing to pin
+    move(arena.allocator(), view_model, &state, -1);
+    try expectFooter("↑↓ move   → open   ← back   k pin", 60, view_model, &state); // BOX-16 AC9: and no find
 }
 
 test "the right of the first line is drawn whole or not at all" {
@@ -674,19 +697,49 @@ test "what was typed stays while he is inside a row, and the cursor is on that r
     try t.expect(!out(&state)); // then the list
 }
 
+test "the footer names the keys that work on the row under the cursor, and no word of it is cut" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const alloc = arena.allocator();
+    var state: State = .{};
+    var pinned = thread("dev #1", "ask", "Which?", "asked 2h");
+    pinned.pinned = true;
+    var closed = thread("dev #2", "ask", "Why?", "done 2h");
+    closed.can_pin = false;
+    const model: Model = .{ .title = "threads", .sections = &.{.{ .name = "all", .rows = &.{ pinned, closed } }} };
+    try expectFooter("↑↓ move   → open   ← back   k unpin   / find", 60, model, &state); // AC5, AC10, AC17
+    try expectFooter("↑↓ move   → open   ← back   k unpin", 45, model, &state); // AC16
+    try expectFooter("↑↓ move   → open", 25, model, &state);
+    move(alloc, model, &state, 1);
+    try expectFooter("↑↓ move   → open   ← back   / find", 60, model, &state); // AC6
+    find(&state);
+    try expectFooter("type to find   ↑↓ move   → open   ← clear", 60, model, &state); // AC8, AC17
+    typeIn(alloc, model, &state, "which");
+    enter(&state); // into a row and back: still narrowed, and not typing
+    try expectFooter("↑↓ move   → open   ← clear   k unpin   / find", 60, model, &state);
+    find(&state);
+    typeIn(alloc, model, &state, "zz");
+    try expectFooter("type to find   ← clear", 60, model, &state);
+    enter(&state);
+    try expectFooter("← clear   / find", 60, model, &state);
+    try t.expect(out(&state));
+    try expectFooter("↑↓ move   → open   ← back   k unpin   / find", 60, model, &state);
+}
+
 test "an empty list says so, and a section with no rows is not shown" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     var state: State = .{};
     const none: Model = .{ .title = "threads", .empty = "no threads", .sections = &.{.{ .name = "ready for you", .rows = &.{} }} };
     try expectLines(&.{ " threads", ruled80, " no threads" }, try drawn(&arena, 22, 80, none, &state));
-    try t.expectEqual(Facts{}, facts(arena.allocator(), none, &state));
+    try expectFooter("← back", 60, none, &state); // BOX-16 AC7
+    try t.expect(!canFind(none, &state));
     const some: Model = .{ .title = "threads", .sections = &.{
         .{ .name = "ready for you", .rows = &.{} },
         .{ .name = "closed today", .rows = &.{thread("dev #1", "ask", "Which?", "done 2h")} },
     } };
     try expectLines(&.{ " threads", ruled80, " closed today", " > dev #1   ask  Which?  done 2h" }, try drawn(&arena, 22, 80, some, &state));
-    try t.expectEqual(Facts{ .any_rows = true, .can_pin = true, .can_open = true }, facts(arena.allocator(), some, &state));
+    try expectFooter("↑↓ move   → open   ← back   k pin   / find", 60, some, &state);
 }
 
 fn numbered(alloc: std.mem.Allocator, comptime n: usize) ![]Row {

@@ -46,7 +46,8 @@ If the screen stays empty above the status line, the host is not hearing from th
 
 In `attach`, a key pressed with alt (option) held is the host's, and in a terminal no other
 key is: ctrl-b goes to the program. alt+`/` is a prefix for a keyboard where alt is awkward:
-press it, then the key; until that key the status row names the keys that move you. Your
+press it, then the key; until that key the status row, or the footer of a screen boxstep
+draws, names the keys that move you. Your
 terminal emulator must send option as escape and the key (in iTerm2, "Left Option key: Esc+";
 in Terminal, "Use Option as Meta key"). The map is `BOX-18`'s, and `src/keys.zig` holds it.
 
@@ -65,7 +66,8 @@ in Terminal, "Use Option as Meta key"). The map is `BOX-18`'s, and `src/keys.zig
 | alt+`v` | up from a terminal: an agent's view, on its first row; from a shell, the view of the agent you came through (else the workspace's first), on that shell's row; with no agent there, the agents list |
 | alt+`a`, alt+`x`, alt+`r` | taken, and do nothing yet: a new agent, close, rename |
 
-In a list the bare keys are boxstep's (`BOX-14`):
+In a list the bare keys are boxstep's (`BOX-14`). The row above the status row names the ones
+that work on the row under the cursor, and a letter not named there does nothing:
 
 | Keys | What they do |
 |---|---|
@@ -73,7 +75,7 @@ In a list the bare keys are boxstep's (`BOX-14`):
 | right, enter | into the row: a thread's card, an agent's view, a workspace's terminal |
 | left, escape | clear what was typed to find; with nothing typed, leave the list |
 | `k` | pin, or unpin, the row under the cursor |
-| `/` | find: what is typed narrows the rows. A paste is text for that line, or nothing |
+| `/` | find, in a list that has rows: what is typed narrows the rows. A paste is text for that line, or nothing |
 
 An agent's view (`BOX-13`) is the same list: `go to agent →` first, then its open threads,
 then its workspace's shells under `terminals`. The keys are the list's, but `/`: there is no
@@ -232,9 +234,9 @@ can differ as much as they like inside.
 | `src/render.zig` | Makes a real terminal match a frame, sending only what differs | `render`: the loop over rows, then the modes, then the cursor. The tests under it use a second screen model as a stand-in for the real terminal |
 | `src/loop.zig` | The host: one thread around `poll` | `serve`'s loop; `onCaller` (a client or a call); `onInput`, `held` and `bare` (boxstep's keys); `Workspace`, `open` and `close`; `call` (what `ctl` can ask); `draw` (how a frame is put together) and `statusLine`; `lookBack` |
 | `src/keys.zig` | Every key boxstep takes | `held` (a key with alt, or after the prefix) and `bare` (a key inside a screen boxstep draws); the keys page's words |
-| `src/row.zig` | The status row, and a line that takes its place | `draw`, `line` |
+| `src/row.zig` | The status row, a line that takes its place, and a footer's line of keys | `draw`, `line`, `entries` |
 | `src/page.zig` | The keys page | `draw` |
-| `src/list.zig` | A list the host draws: sections of rows, a cursor that stays on a thing, find. It does not know which list it draws | `Model`, `State`, `draw`, `move`, `typeIn`; `threadsModel` and `agentsModel` in `loop.zig` fill it |
+| `src/list.zig` | A list the host draws: sections of rows, a cursor that stays on a thing, find. It does not know which list it draws | `Model`, `State`, `draw`, `footer`, `move`, `typeIn`; `threadsModel` and `agentsModel` in `loop.zig` fill it |
 | `src/ctl.zig` | `boxstep-host ctl`: sends one call, prints the answer | |
 | `src/carry.zig` | A screen as the bytes that redraw it: the parser run backwards | `write`, and the order at the top. Its tests carry a screen into a fresh one and require them equal |
 | `src/handover.zig` | The file one host leaves for the next | The format's rule at the top; `handOver` and `takeOver` in `loop.zig` are the two ends |

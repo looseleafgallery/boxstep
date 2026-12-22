@@ -607,6 +607,8 @@ const Host = struct {
     /// A sentence for the operator on the status line, until the next key.
     notice: [120]u8 = undefined,
     notice_len: usize = 0,
+    /// That sentence says a pin has ended. INVARIANT: BOX-16 AC23. It is the only one that takes a footer's place.
+    notice_ended: bool = false,
 
     // ---- the client and callers
 
@@ -1809,8 +1811,8 @@ const Host = struct {
                 if (state.finding) return list_zig.typeIn(arena.allocator(), model, state, bytes);
                 if (bytes.len != 1) return;
                 switch (keys_zig.inList(bytes[0]) orelse return) {
-                    // INVARIANT: BOX-16 AC9. There is no find in an agent's view.
-                    .find => if (kind != .agent) list_zig.find(state),
+                    // INVARIANT: BOX-16 AC7, AC9. No find in an agent's view, nor in a list with no rows.
+                    .find => if (list_zig.canFind(model, state)) list_zig.find(state),
                     .pin => self.pin(),
                 }
             },
@@ -1908,6 +1910,7 @@ const Host = struct {
         const lacks: []const u8 = if (who.term != null or who.fact == null) "" else if (who.fact.?.session == null) "no session" else "not here";
         var model: list_zig.Model = .{
             .title = self.viewedName(),
+            .can_find = false,
             .title_right = if (lacks.len == 0) place else if (place.len == 0) lacks else std.fmt.allocPrint(arena, "{s}   {s}", .{ place, lacks }) catch lacks,
             .sections = &.{},
             .empty = if (lacks.len > 0) std.fmt.allocPrint(arena, "{s}, and no open threads", .{lacks}) catch lacks else self.emptyText("no longer listed"),
@@ -2063,6 +2066,7 @@ const Host = struct {
 
     /// Puts a sentence on the status line until the next key.
     fn say(self: *Host, text: []const u8) void {
+        self.notice_ended = false;
         self.notice_len = @min(text.len, self.notice.len);
         @memcpy(self.notice[0..self.notice_len], text[0..self.notice_len]);
         self.dirty = true;
@@ -2244,6 +2248,7 @@ const Host = struct {
         self.change(.seen, agent, number);
         var buf: [120]u8 = undefined;
         self.say(std.fmt.bufPrint(&buf, "{s} #{s} is {s}. You have seen it, so its pin has ended.", .{ agent, number, state }) catch return);
+        self.notice_ended = true;
     }
 
     /// alt+k: pins the agent whose terminal is in view, or ends its pin. A shell has none.
@@ -2257,6 +2262,7 @@ const Host = struct {
             defer arena.deinit();
             const state = &self.list_state[@backingInt(kind)];
             const row = list_zig.current(arena.allocator(), self.listModel(arena.allocator(), kind), state) orelse return;
+            if (!row.can_pin) return;
             list_zig.acted(state); // the cursor goes with what he pinned
             return self.pinRow(row);
         }
@@ -3178,6 +3184,38 @@ const Host = struct {
         return term.name[0..term.name_len];
     }
 
+    /// The row a screen boxstep draws has its footer on, or null: a terminal has none, looking
+    /// back is a terminal still, and a window this short has no row to spare.
+    fn footerRow(self: *const Host) ?usize {
+        if (!self.keys_page and !self.covered()) return null;
+        return if (self.termRows() > 3) self.termRows() - 1 else null;
+    }
+
+    /// The keys that move him, named after the prefix.
+    /// INVARIANT: BOX-17 AC20. None that would do nothing.
+    fn prefixKeys(self: *const Host, buf: *[5][]const u8) []const []const u8 {
+        var parts: std.ArrayList([]const u8) = .initBuffer(buf);
+        parts.appendSliceAssumeCapacity(&.{ "? keys", "i threads", "1 agents" });
+        const ready = self.counts();
+        if (self.on_show != null or ready.pinned + ready.rest > 0) parts.appendAssumeCapacity("n next");
+        if (self.backTo() != null) parts.appendAssumeCapacity("b back");
+        return parts.items;
+    }
+
+    /// Draws what takes the footer's place until the next key: the line after the prefix, or
+    /// that a pin has ended. True when it did.
+    fn footerLine(self: *const Host, row: []Cell) bool {
+        var parts: [5][]const u8 = undefined;
+        if (self.prefix) {
+            @memset(row, Cell{});
+            row_zig.entries(row, 1, self.prefixKeys(&parts), .{});
+            return true;
+        }
+        if (self.notice_len == 0 or !self.notice_ended) return false;
+        row_zig.sentence(row, self.notice[0..self.notice_len]);
+        return true;
+    }
+
     /// Fills the status row: the workspace in view and its terminals, the one in view in
     /// brackets, each agent's with a mark for what it is doing; and at the right edge how many
     /// things are ready for the operator, or the one he has stepped to. `row.zig` lays it out.
@@ -3186,24 +3224,13 @@ const Host = struct {
         var place: [24]u8 = undefined;
         var right: row_zig.Right = .{};
         const active = self.terms[self.active];
-        if (self.prefix) {
-            // INVARIANT: BOX-17 AC20. The keys that move him, and none that would do nothing.
-            var parts: [5][]const u8 = .{ "? keys", "i threads", "1 agents", "", "" };
-            var named: usize = 3;
-            const ready = self.counts();
-            if (self.on_show != null or ready.pinned + ready.rest > 0) {
-                parts[named] = "n next";
-                named += 1;
-            }
-            if (self.backTo() != null) {
-                parts[named] = "b back";
-                named += 1;
-            }
-            return row_zig.line(row, parts[0..named]);
-        }
+        // INVARIANT: BOX-17 AC21. Where there is a footer, this line and the pin's take its place (`footerLine`).
+        const footed = self.footerRow() != null;
+        var parts: [5][]const u8 = undefined;
+        if (self.prefix and !footed) return row_zig.line(row, self.prefixKeys(&parts));
         if (self.scroll != null)
             return row_zig.line(row, &.{ "looking back", "\u{2191}\u{2193} line", "PgUp PgDn page", "\u{2190} back" });
-        if (self.notice_len > 0) {
+        if (self.notice_len > 0 and !(self.notice_ended and footed)) {
             // The sentence takes the right edge until the next key, and the left gives way for it.
             right = .{ .count = false, .said = self.notice[0..self.notice_len] };
         } else if (self.on_show) |shown| {
@@ -3282,9 +3309,13 @@ const Host = struct {
         } else if (self.listed) |kind| {
             var arena = std.heap.ArenaAllocator.init(alloc);
             defer arena.deinit();
+            const model = self.listModel(arena.allocator(), kind);
+            const state = &self.list_state[@backingInt(kind)];
             // INVARIANT: BOX-14 AC40. The row above the status row is the footer's (BOX-16): no row of a list is drawn on it.
-            const mine: usize = if (self.termRows() > 3) self.termRows() - 1 else self.termRows();
-            list_zig.draw(arena.allocator(), cells[0 .. mine * cols], cols, self.listModel(arena.allocator(), kind), &self.list_state[@backingInt(kind)]);
+            const mine: usize = self.footerRow() orelse self.termRows();
+            list_zig.draw(arena.allocator(), cells[0 .. mine * cols], cols, model, state);
+            var parts: [5][]const u8 = undefined;
+            if (self.footerRow()) |row| row_zig.entries(cells[row * cols ..][0..cols], 1, list_zig.footer(arena.allocator(), model, state, &parts), .{});
         } else if (self.card) |*card| {
             var arena = std.heap.ArenaAllocator.init(alloc);
             defer arena.deinit();
@@ -3296,6 +3327,10 @@ const Host = struct {
             @memcpy(cells[row * cols ..][0..n], source[0..n]);
             // A line from a wider window may have been cut through a wide character.
             if (n > 0 and cells[row * cols + n - 1].part == .head) cells[row * cols + n - 1] = .{};
+        }
+        if (self.footerRow()) |row| {
+            // A line he types on may be on that row: its cursor goes with it until the next key.
+            if (self.footerLine(cells[row * cols ..][0..cols]) and cursor != null and cursor.?.row == row) cursor = null;
         }
         if (self.termRows() < self.rows) self.statusLine(cells[@as(usize, self.rows - 1) * cols ..]);
 
