@@ -1,6 +1,6 @@
 # boxstep handoff
 
-Updated 2026-12-22T00:32Z.
+Updated 2026-12-22T23:05Z.
 
 ## State
 
@@ -29,6 +29,10 @@ Updated 2026-12-22T00:32Z.
 - **BOX-16, the footers** (2026-12-22T00:32Z): every screen the host draws names the keys that work there, on the
   row above the status row, for the row the cursor is on; the line after the prefix and the one
   that says a pin has ended take its place until the next key. Detail: `host/HANDOFF.md`.
+- **BOX-3, installing the host** (2026-12-22T23:05Z): `install.sh` builds `boxstep-host`, links it in
+  `~/.local/bin`, and has a host that is running become the new one, so `git pull && ./install.sh`
+  is the whole update. Without Zig it says so and skips it. Not built yet, BOX-3's other half:
+  `boxstep ui` in a plain terminal still shows herdr's world. Detail: `host/HANDOFF.md`.
 - **BOX-18, the keys** (2026-12-15T01:24Z): one map, in `host/src/keys.zig`. Every key of boxstep's is
   pressed with alt held or after alt+`/`; ctrl-b is the program's again, and with it went the
   detach key, the workspace keys and the terminal numbers. Ten of the fourteen act (threads,
@@ -48,8 +52,7 @@ Updated 2026-12-22T00:32Z.
   stage 4. The design is `docs/terminal-host.md`.
 - **Stage 1, the terminal host** (2026-12-12T04:49Z): `host/`, in Zig, builds `boxstep-host`.
   `boxstep-host attach` gives one shell that keeps running when the window closes and is found
-  again by the next attach. Nothing else uses it yet and `install.sh` does not build it; herdr
-  is still the surface. Detail: `host/HANDOFF.md`.
+  again by the next attach. Nothing else uses it yet; herdr is still the surface. Detail: `host/HANDOFF.md`.
 - **Stage 2, the screen in memory** (2026-12-12T05:11Z): the host parses what the shell prints
   into a screen model and paints it into a window that attaches, scrollback included, so
   nothing printed while detached is lost. Detail: `host/HANDOFF.md`.

@@ -13,9 +13,9 @@ screen shows, and several of them behind one window with a status line.
 
 ## A first session
 
-    cd host && zig build && cd ..
+    ./install.sh                     # builds boxstep-host and links it in ~/.local/bin
     cd ~/code/some-project
-    /path/to/boxstep/host/zig-out/bin/boxstep-host attach
+    boxstep-host attach
 
 You should see your shell's prompt, with one line in reverse video at the bottom: the
 workspace's name (the folder's), then your shell's name in brackets. Everything you type goes
@@ -114,12 +114,12 @@ More are made with `ctl`, which is also how the rest of boxstep talks to the hos
     boxstep-host ctl send 4 'ls -la'                   # type into terminal 4 (no enter is added)
     boxstep-host ctl close 4                           # hang up on what runs in terminal 4
     boxstep-host ctl upgrade                           # the running host becomes this boxstep-host
+    boxstep-host ctl agent 4 SESSION                   # note the agent session terminal 4 holds
+    boxstep-host ctl status 4 SESSION working          # note what that agent is doing
 
 After `zig build` the host that is running is still the old program. `ctl upgrade`, run from
 the new one, swaps it in without closing anything: your shells, what is on their screens and
-the window you are looking through all carry on.
-    boxstep-host ctl agent 4 SESSION                   # note the agent session terminal 4 holds
-    boxstep-host ctl status 4 SESSION working          # note what that agent is doing
+the window you are looking through all carry on. `install.sh` does both.
 
 A terminal starts in its workspace's folder, with `BOXSTEP_WORKSPACE` and
 `BOXSTEP_WORKSPACE_FOLDER` beside `BOXSTEP_TERMINAL` in its environment. A workspace goes when

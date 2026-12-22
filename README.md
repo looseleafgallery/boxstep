@@ -81,6 +81,8 @@ herdr and reads Claude Code's session id in a few places; those move out in late
 `install.sh` makes these, and changes nothing that isn't its own:
 
 - `~/.local/bin/boxstep`, `~/.local/bin/herdr-inbox-ingest` and `~/.local/bin/herdr-agent-focus.sh`
+- `~/.local/bin/boxstep-host`, built here first, when Zig is installed (the version is in
+  [`host/README.md`](host/README.md))
 - `~/.claude/hooks/herdr-answers-guard.py`
 - the herdr plugins `boxstep.inbox`, `boxstep.pick` and `boxstep.ui`, when herdr is installed
 
@@ -93,8 +95,14 @@ jump script, registering the two hooks in Claude Code's settings (the entries ar
 for the picker. Until the index hook is registered the index stays empty, and the picker shows
 each pane by its title.
 
-The links point into this checkout, so a pull installs the new version, and checking out a branch
-without a file removes it.
+To update:
+
+    git pull && ./install.sh
+
+The links point into this checkout, so a pull alone updates everything but the host, and checking
+out a branch without a file removes it. The host is a program that has to be built: `install.sh`
+builds it, and a host that is running becomes the new one with its terminals, their screens and
+your window kept. A build that fails leaves the host as it was, and says so.
 
 ## Tests
 

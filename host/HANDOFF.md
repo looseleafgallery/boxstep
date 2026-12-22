@@ -1,6 +1,6 @@
 # Terminal host handoff
 
-Updated 2026-12-22T00:32Z.
+Updated 2026-12-22T23:05Z.
 
 ## State
 
@@ -238,13 +238,15 @@ Stages 1 to 5 and 7 of [`docs/terminal-host.md`](../docs/terminal-host.md).
 
 How it works, the order to read it in, and how to add to it: [`README.md`](README.md).
 
-`install.sh` does not build or link the host, and herdr is still the surface for everything
-outside it.
+`install.sh` (2026-12-22T23:05Z) runs `zig build`, links `~/.local/bin/boxstep-host` to
+`host/zig-out/bin/boxstep-host`, and calls `ctl upgrade`. It upgrades only when that link is this
+checkout's, so a run from another checkout never replaces the host in use. A build that fails, or
+an upgrade the host refuses, is an error, and the running host carries on as it was. herdr is
+still the surface for everything outside the host.
 
 ## Next
 
-- Stage 6, the cut-over: `install.sh` builds and links `boxstep-host`; the herdr adapter and
-  its plugins go; the index drops herdr's linked terminals and becomes version 2; the host
+- Stage 6, the cut-over: the herdr adapter and its plugins go; the index drops herdr's linked terminals and becomes version 2; the host
   adapter answers a caller outside the host too (`boxstep ui` in a plain terminal while a
   host runs). `core/inbox.py` and `core/ingest.py` still call herdr themselves (root
   `HANDOFF.md`), which has to end first. It should wait until the operator has used the
