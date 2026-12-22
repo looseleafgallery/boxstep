@@ -35,7 +35,7 @@ BOXSTEP="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/../../../core/boxstep.
 
 rows() {
   python3 "$BOXSTEP" agents --json | jq -r '
-    .agents[] | select(.pane)
+    .agents[] | select(.pane and .surface == "herdr")
     | [ .pane, (.handle // .title // "?"),
         (if .waiting > 0 then "\(.waiting) waiting" else "-" end),
         (.observed // "unknown"), .place, .dir ]

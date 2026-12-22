@@ -267,7 +267,7 @@ def session_panes(herdr):
         doc = json.loads(out.stdout) if out.returncode == 0 else None
     except (OSError, ValueError, subprocess.SubprocessError):
         doc = None
-    if isinstance(doc, dict) and doc.get("surface"):
+    if isinstance(doc, dict) and doc.get("surface") == "herdr":  # another surface's panes are no use to herdr
         return index_panes(doc)
     return transcript_panes(herdr)
 

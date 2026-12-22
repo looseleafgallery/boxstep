@@ -1,8 +1,8 @@
 """boxstep's own terminal host as a surface: where a session is shown, and which workspace it is in.
 
 The host is `boxstep-host` (host/). This asks it things through `boxstep-host ctl`, which prints
-JSON. It answers only for a caller that is itself in one of the host's terminals: while another
-surface is still in use beside the host, a command run there is about that surface.
+JSON. It answers a caller in one of the host's terminals, and one in a plain terminal while a
+host runs. The core asks a caller's own surface alone, so inside another surface it isn't asked.
 """
 import json
 import os
@@ -39,8 +39,6 @@ def _binary(env):
 
 def _ask(env, *words):
     """One call to the host: (its answer, None), or (None, why there is none)."""
-    if not env.get("BOXSTEP_TERMINAL"):
-        return None, "this is not one of boxstep's own terminals"
     binary = _binary(env)
     if not binary:
         return None, "boxstep-host can't be found"
@@ -60,15 +58,12 @@ def _call(env, *words):
 
 
 def usable(env):
-    """Whether this surface can be asked to open things: only from inside the host."""
-    return bool(env.get("BOXSTEP_TERMINAL"))
+    """Whether this surface can be asked to open things: from inside the host, or while one runs."""
+    return bool(env.get("BOXSTEP_TERMINAL")) or _call(env, "list") is not None
 
 
 def _terminals(env):
-    """Every terminal the host has, as (workspace, terminal) pairs, or None when it can't be asked
-    or the caller is not in the host."""
-    if not env.get("BOXSTEP_TERMINAL"):
-        return None
+    """Every terminal the host has, as (workspace, terminal) pairs, or None when it can't be asked."""
     found = _call(env, "list")
     try:
         return [(ws, t) for ws in found["workspaces"] for t in ws["terminals"]]
@@ -125,8 +120,6 @@ def terminals(env):
 def here(env, pane=None):
     """Where the operator is: `pane` when the caller knows it, else the terminal in view.
     Returns {"pane", "id"}, or None when the host can't be asked or has no such terminal."""
-    if not env.get("BOXSTEP_TERMINAL"):
-        return None
     found = _call(env, "list")
     try:
         ids = [str(t["id"]) for ws in found["workspaces"] for t in ws["terminals"]]
@@ -198,10 +191,17 @@ def read(env, pane, lines=200):
     return found["text"], None
 
 
+def _own_workspace(env):
+    """The name of the workspace the caller is in, else of the one in view, else ""."""
+    at = (here(env) or {}).get("pane") if not env.get("BOXSTEP_WORKSPACE") else None
+    return env.get("BOXSTEP_WORKSPACE") or next(
+        (ws["name"] for ws, t in (_terminals(env) or [] if at else []) if str(t["id"]) == at), "")
+
+
 def open_terminal(env):
-    """A new terminal in the caller's workspace, shown. Returns (its pane, None), or (None, why
-    it couldn't)."""
-    found, why = _ask(env, "open", env.get("BOXSTEP_WORKSPACE") or "")
+    """A new terminal in the caller's workspace, or from outside the host in the one in view,
+    shown. Returns (its pane, None), or (None, why it couldn't)."""
+    found, why = _ask(env, "open", _own_workspace(env))
     if why:
         return None, "boxstep's host could not open a terminal: %s" % why
     return str(found["terminal"]), None
@@ -209,14 +209,12 @@ def open_terminal(env):
 
 def open_terminal_beside(env, pane=None):
     """A new terminal for work beside the agent in `pane`: one more in that terminal's workspace,
-    so in its folder. With no pane, in the caller's workspace. Returns ({"pane", "id"}, None), or
+    so in its folder. With no pane, where `open_terminal` opens one. Returns ({"pane", "id"}, None), or
     (None, why it couldn't).
 
     INVARIANT: it is not shown; the caller goes to it once it has recorded what it is for."""
-    name = env.get("BOXSTEP_WORKSPACE") or ""
-    for ws, t in _terminals(env) or []:
-        if pane and str(t["id"]) == str(pane):
-            name = ws["name"]
+    name = next((ws["name"] for ws, t in _terminals(env) or [] if pane and str(t["id"]) == str(pane)), None)
+    name = name or _own_workspace(env)
     found, why = _ask(env, "open", name, "hidden")
     if why:
         return None, "boxstep's host could not open a terminal: %s" % why
