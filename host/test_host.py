@@ -1646,6 +1646,8 @@ time.sleep(60)
         w.until(edge(" work  sh  sh [sh]", ""))
         self.assertEqual(self.ctl("close", "2"), {})  # BOX-17 AC17: a closed terminal is never where back lands
         w.until(edge(" work  sh [sh]", ""))
+        w.type(ALT + b"b")  # it is the one he was on before that
+        w.until(edge(" work [sh] sh", ""))
         w.type(ALT + b"b")
         w.type(b"echo still-$BOXSTEP_TERMINAL-$((2 + 2))\n")
         w.until("still-3-4")
@@ -1826,15 +1828,261 @@ time.sleep(60)
         w.type(b"cat -v\n")
         time.sleep(0.3)
         w.type(b"a")
-        for key in (b"a", b"x", b"r"):  # a new agent, close, rename: in the map, nothing to do yet
-            w.type(ALT + key)
-            w.type(PREFIX + key)
+        w.type(ALT + b"a")  # a new agent: in the map, nothing to do yet
+        w.type(PREFIX + b"a")
         w.type(b"b")
         w.type(ALT_LEFT)  # BOX-18 AC7: alt+left is not a key of boxstep's
         w.type(b"c\n")
         rows = w.until("ab^[[1;3Dc")
         self.assertEqual(self.ids(), [1])
         self.assertTrue(rows[-1].startswith(" work [sh]") and "sh] sh" not in rows[-1], rows[-1])
+
+    # ---- closing a terminal and renaming a shell (BOX-17)
+
+    CLOSE_SHELL = ["┌────────────────────────────┐",
+                   "│                            │",
+                   "│  close sh?                 │",
+                   "│                            │",
+                   "│  [ back ]      close       │",
+                   "│                            │",
+                   "│  ←→ choose   enter select  │",
+                   "└────────────────────────────┘"]
+
+    def test_close_asks_in_a_box_that_opens_on_back_and_no_key_reaches_the_program(self):
+        w = self.window(rows=12, cols=60)
+        w.until("ready$")
+        w.type(b"cat -v\n")
+        time.sleep(0.3)
+        w.type(ALT + b"x")
+        rows = w.until("close sh?")
+        found = [row.strip() for row in rows[:-1] if row.strip()[:1] in "┌│└" and row.strip()]
+        self.assertEqual(found, self.CLOSE_SHELL)  # AC28, AC29: whole at 60 by 12, no second line for a shell
+        self.assertTrue(rows[0].startswith("ready$ cat -v"))  # it covers only the lines under it
+        self.assertTrue(rows[-1].startswith(" work [sh]"))
+        for key in (b"y", b"x", b"c", ALT + b"c", ALT + b"i", ALT + b"x", ALT + b"/", b"?", UP, DOWN, b" ",
+                    b"\x1b[200~\rpasted\r\x1b[201~"):
+            w.type(key)
+        rows = w.later()
+        self.assertIn("[ back ]      close", "\n".join(rows))
+        self.assertEqual((self.ids(), self.listed()), ([1], None))
+        w.type(RIGHT)
+        w.until("back      [ close ]")
+        w.type(b"\t")
+        w.until("[ back ]      close")
+        w.type(LEFT)
+        w.until("back      [ close ]")
+        w.type(b"\x1b")  # escape is back, whatever is chosen
+        self.until_gone(w, "close sh?")
+        w.type(PREFIX + b"x")
+        w.until("[ back ]      close")  # it opens on back again
+        w.type(b"\r")
+        self.until_gone(w, "close sh?")
+        w.type(b"mine\n")
+        rows = w.until("mine")
+        self.assertEqual([row for row in rows[1:-1] if row], ["mine", "mine"])  # and not one of those keys came
+        self.assertEqual(self.ids(), [1])
+
+    def test_after_a_close_the_terminal_before_it_on_the_row_is_in_view(self):
+        w = self.window()
+        w.until("ready$")
+        w.type(ALT + b"c")
+        w.until(edge(" work  sh [sh]", ""))
+        w.type(ALT + b"c")
+        w.until(edge(" work  sh  sh [sh]", ""))
+        w.type(ALT + b"q")
+        w.until(edge(" work  sh [sh] sh", ""))
+        w.type(ALT + b"x" + RIGHT + b"\r")
+        w.until(edge(" work [sh] sh", ""))  # AC30: before it, though he came from the one after
+        self.gone([1, 3])
+        w.type(ALT + b"b")  # AC17: where back goes is still the one he came from
+        w.until(edge(" work  sh [sh]", ""))
+        w.type(ALT + b"b")
+        w.until(edge(" work [sh] sh", ""))
+        w.type(ALT + b"x" + RIGHT + b"\r")  # with none before it, the one after
+        w.until(edge(" work [sh]", ""))
+        self.gone([3])
+        w.type(ALT + b"b")  # AC17, AC18
+        w.type(b"echo on-$BOXSTEP_TERMINAL-$((3 + 3))\n")
+        w.until("on-3-6")
+
+    def test_a_program_that_exits_leaves_him_where_a_close_does(self):
+        w = self.window()
+        w.until("ready$")
+        for want in (" work  sh [sh]", " work  sh  sh [sh]"):
+            w.type(ALT + b"c")
+            w.until(edge(want, ""))
+        w.type(ALT + b"q")
+        w.until(edge(" work  sh [sh] sh", ""))
+        w.type(b"exit\n")
+        w.until(edge(" work [sh] sh", ""))
+        self.gone([1, 3])
+
+    def test_a_workspace_goes_with_its_last_terminal_and_he_is_where_back_goes_or_on_the_agents_list(self):
+        self.store()
+        w = self.window()
+        w.until(edge(" work [sh]", "3"))
+        for name in ("api", "site", "far"):
+            os.mkdir(os.path.join(self.tmp, name))
+        for name in ("api", "site"):
+            self.ctl("workspace", name, os.path.join(self.tmp, name))
+            w.until(edge(" %s [sh]" % name, "3"))
+        self.ctl("workspace", "far", os.path.join(self.tmp, "far"), "hidden")  # one he has not been to
+        w.type(ALT + b"1" + ALT + b"b" + ALT + b"b")
+        w.until(edge(" api [sh]", "3"))
+        w.type(ALT + b"b")
+        w.until(edge(" site [sh]", "3"))
+        w.type(ALT + b"x" + RIGHT + b"\r")
+        w.until(edge(" api [sh]", "3"))  # AC32: where back goes, and not the nearest
+        self.gone([1, 2, 4])
+        self.assertEqual([ws["name"] for ws in self.ctl("list")["workspaces"]], ["work", "api", "far"])
+        w.type(ALT + b"x" + RIGHT + b"\r")
+        w.until(edge(" work [sh]", "3"))  # and the one before that
+        self.gone([1, 4])
+        w.type(ALT + b"x" + RIGHT + b"\r")
+        rows = w.until(edge(" agents", "3"))  # with nowhere to go back to, the agents list
+        self.assertEqual(self.listed(), "agents")
+        self.assertNotIn("work", "\n".join(rows[:-1]))
+        self.gone([4])
+        w.type(LEFT)
+        w.until(edge(" far [sh]", "3"))
+
+    def test_an_agent_whose_terminal_he_closed_stays_in_the_list_with_no_session(self):
+        w = self.dev()
+        w.type(ALT + b"c")
+        w.until(edge(" work  dev [sh]", ""))
+        w.type(ALT + b"q")
+        w.until(edge(" work [dev] sh", ""))
+        w.type(ALT + b"x")
+        rows = w.until("close dev?")
+        self.assertIn("│  its session ends          │", "\n".join(rows))  # AC28
+        w.type(b"\t\r")
+        w.until(edge(" work [sh]", ""))
+        self.gone([2])
+        self.hook("s1", "dev", "SessionEnd", reason="other")  # what its harness says when it is hung up on
+        w.type(ALT + b"1")
+        rows = w.until("no session")  # AC31
+        self.assertRegex("\n".join(rows), r"(?m)^ [> ] dev +no session")
+
+    def test_closing_the_last_terminal_of_all_asks_the_same_and_ends_boxstep(self):
+        w = self.window()
+        w.until("ready$")
+        w.type(ALT + b"x")
+        w.until("close sh?")
+        w.type(RIGHT + b"\r")
+        w.exit_code()
+        self.windows.remove(w)
+        end = time.time() + 5
+        while os.path.exists(self.sock) and time.time() < end:
+            time.sleep(0.05)
+        self.assertFalse(os.path.exists(self.sock))
+
+    def test_a_program_that_will_not_hang_up_is_out_of_sight_at_once_and_is_killed(self):
+        w = self.window()
+        w.until("ready$")
+        deaf = self.script("deaf.py", "import signal, time\nsignal.signal(signal.SIGHUP, signal.SIG_IGN)\nprint('deaf now', flush=True)\ntime.sleep(60)\n")
+        self.ctl("open", "work", "--", sys.executable, deaf)
+        w.until("deaf now")
+        w.type(ALT + b"x" + RIGHT + b"\r")
+        rows = w.until(edge(" work [sh]", ""), wait=3)
+        self.assertNotIn("python", rows[-1].lower())
+        self.assertEqual(self.ids(), [1, 2])  # it runs still
+        w.type(ALT + b"e" + ALT + b"b")  # and no key of his goes to it
+        w.type(b"echo on-$BOXSTEP_TERMINAL-$((3 + 3))\n")
+        w.until("on-1-6")
+        end = time.time() + 9
+        while self.ids() != [1] and time.time() < end:
+            time.sleep(0.1)
+        self.assertEqual(self.ids(), [1])
+
+    def test_close_and_rename_do_nothing_outside_a_terminal(self):
+        self.store()
+        w = self.window()
+        w.until(edge(" work [sh]", "3"))
+        w.type(ALT + b"i")
+        w.until("Ship the first thing?")
+        before = w.later()
+        w.type(ALT + b"x" + ALT + b"r")  # AC33
+        self.assertEqual(w.later(), before)
+        w.type(RIGHT)
+        w.until("\n Ship the first thing?")
+        before = w.later()
+        w.type(ALT + b"x" + ALT + b"r")
+        self.assertEqual(w.later(), before)
+        self.assertEqual(self.ids(), [1])
+
+    def test_a_terminal_that_ends_under_the_box_takes_the_box_with_it(self):
+        w = self.window()
+        w.until("ready$")
+        w.type(ALT + b"c")
+        w.until(edge(" work  sh [sh]", ""))
+        w.type(ALT + b"x" + RIGHT)
+        w.until("[ close ]")
+        self.assertEqual(self.ctl("close", "2"), {})
+        w.until(edge(" work [sh]", ""))
+        self.until_gone(w, "close sh?")
+        w.type(b"\r")
+        time.sleep(0.3)
+        self.assertEqual(self.ids(), [1])
+
+    def test_a_shell_is_renamed_on_the_status_row(self):
+        w = self.dev(rows=12, cols=60)
+        w.type(ALT + b"r")  # AC37: an agent's terminal has the agent's name
+        self.assertTrue(w.later()[-1].startswith(" work [dev]"))
+        w.type(ALT + b"c")
+        w.until(edge(" work  dev [sh]", ""))
+        w.type(ALT + b"r")
+        rows = w.until("rename sh:")
+        self.assertEqual(rows[-1], " rename sh:       enter rename    ↑ back")  # AC34: it starts empty
+        w.type(b"lgs" + LEFT + LEFT + b"o" + RIGHT + RIGHT + b"X\x7f")
+        w.until(" rename sh:  logs     enter rename    ↑ back")
+        w.type(b"\r")
+        w.until(edge(" work  dev [logs]", ""))  # AC35
+        self.assertEqual(self.ctl("list")["workspaces"][0]["terminals"][1]["name"], "logs")
+        for leave in (b"\r", b"  \r", b"new" + UP, b"new\x1b"):  # AC35, AC36: the old name stays
+            w.type(PREFIX + b"r")
+            rows = w.until("rename logs:")
+            self.assertNotIn("new", rows[-1])
+            w.type(leave[:-1] if leave.endswith(b"\x1b") else leave)
+            if leave.endswith(b"\x1b"):
+                w.until("new")
+                w.type(b"\x1b")
+            w.until(edge(" work  dev [logs]", ""))
+        w.type(b"echo typed-$((7 + 7))\n")
+        rows = w.until("typed-14")
+        self.assertIn("ready$ echo typed", "\n".join(rows))  # nothing of all that reached the shell
+        w.type(ALT + b"v")
+        w.until(" > logs →")  # AC35: the `terminals` section
+        w.type(RIGHT)
+        self.assertEqual(self.ctl("upgrade")["upgraded"], True)
+        w.until(edge(" work  dev [logs]", ""))
+
+    def test_the_line_a_shell_is_renamed_on_takes_a_name_and_no_more(self):
+        w = self.window(rows=12, cols=60)
+        w.until("ready$")
+        w.type(ALT + b"r")
+        w.until("rename sh:")
+        w.type(b"\x1b[200~web\r\x03logs\x1b[201~")  # a paste is text on it, and never its enter
+        w.until("rename sh:  web logs")
+        w.type(b"\x7f" * 20 + b"n" * 40 + b"\r")
+        w.until(edge(" work [" + "n" * 24 + "]", ""))
+        w.type(ALT + b"r" + b"m" * 40)
+        rows = w.until("mmm")
+        self.assertEqual(rows[-1], " rename " + "n" * 24 + ":  " + "m" * 24)  # AC58, AC59: the keys gave way whole
+        w.type(ALT + b"c")  # a key of boxstep's leaves the line, and does what it does
+        w.until(edge(" work  " + "n" * 24 + " [sh]", ""))
+
+    def test_the_prefixs_line_takes_the_rename_lines_place_until_the_next_key(self):
+        w = self.window()
+        w.until("ready$")
+        w.type(ALT + b"r" + b"lo")
+        w.until("rename sh:  lo")
+        w.type(PREFIX)
+        rows = w.until("? keys")
+        self.assertEqual(rows[-1], " ? keys   i threads   1 agents")
+        w.type(b"z")  # no key of boxstep's
+        w.until("rename sh:  lo")
+        w.type(b"g\r")
+        w.until(edge(" work [log]", ""))
 
     def test_what_is_pasted_is_the_programs_even_an_escape_and_a_letter_of_the_map(self):
         w = self.window()
@@ -2491,6 +2739,49 @@ time.sleep(60)
         w.until(" work [")
         time.sleep(0.2)
         self.assertEqual(self.arrived()[1:], ["discuss #1: why not a?"])
+
+    def test_after_a_discuss_back_is_the_card_once(self):  # BOX-17 AC16
+        w = self.asking(self.ASK)
+        w.type(ALT + b"b")
+        w.until(edge(" work [● dev]", "1"))
+        w.type(ALT + b"c")
+        w.until(edge(" work  ● dev [sh]", "1"))
+        w.type(ALT + b"i")
+        w.until(" > dev #1")
+        w.type(RIGHT)
+        w.until("→ answer")
+        w.type(b"cwhy?\r")  # from a card over the shell, to the agent's terminal
+        w.until(edge(" work [● dev] sh", "1"))
+        self.assertEqual(self.arrived(wait=5), ["discuss #1: why?"])
+        w.type(ALT + b"i")  # reading a list on the way changes nothing
+        w.until(" > dev #1")
+        w.type(LEFT)
+        w.until(edge(" work [● dev] sh", "1"))
+        w.type(PREFIX)
+        self.assertIn("b back", w.until("? keys")[-1])
+        w.type(b"b")
+        w.until("→ answer")
+        self.assertEqual(self.card(), "dev#1")
+        w.type(LEFT)
+        w.until(" > dev #1")  # and out of it is the list he opened it from
+        w.type(ALT + b"b")
+        w.until(edge(" work [● dev] sh", "1"))
+        w.type(ALT + b"b")  # once: now it is the terminal he was on before
+        w.until(edge(" work  ● dev [sh]", "1"))
+        self.assertIsNone(self.card())
+
+    def test_after_a_discuss_going_to_another_terminal_ends_the_way_back_to_the_card(self):  # BOX-17 AC12, AC16
+        w = self.asking(self.ASK)
+        w.until("→ answer")
+        w.type(b"cwhy?\r")
+        w.until(edge(" work [● dev]", "1"))
+        w.type(ALT + b"c")
+        w.until(edge(" work  ● dev [sh]", "1"))
+        w.type(ALT + b"b")
+        w.until(edge(" work [● dev] sh", "1"))
+        w.type(ALT + b"b")
+        w.until(edge(" work  ● dev [sh]", "1"))
+        self.assertIsNone(self.card())
 
     def test_a_line_that_would_answer_another_thread_is_not_typed(self):  # I-E
         w = self.asking(self.ASK)

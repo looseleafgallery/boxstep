@@ -39,7 +39,7 @@ const strong: Attr = .{ .style = .{ .inverse = true, .bold = true } };
 const here: Attr = .{ .style = .{ .bold = true } };
 
 /// The longest a name is shown at, and the shortest an `about` is worth showing at.
-const longest = 24;
+pub const longest = 24;
 const least_about = 8;
 
 pub fn cols(text: []const u8) usize {
@@ -128,6 +128,27 @@ pub fn line(row: []Cell, parts: []const []const u8) void {
     entries(row, 1, parts, strip);
 }
 
+/// The line a terminal is renamed on, in the row's place. Returns the column its cursor is in.
+/// INVARIANT: BOX-17 AC58. At 60 columns the longest name typed is whole, beside the longest it
+/// had. The keys give way first, then the name it had.
+pub fn typing(row: []Cell, name: []const u8, typed: []const u8, at: usize) usize {
+    @memset(row, Cell{ .attr = strip });
+    const word = "rename ";
+    const colon = ":  ";
+    const most = @min(longest, row.len -| (1 + word.len + colon.len + longest + 1));
+    var col = put(row, 1, word, strip, row.len);
+    col = put(row, col, name, strip, most);
+    col = put(row, col, colon, strip, row.len);
+    const cursor = @min(col + cols(typed[0..at]), row.len -| 1);
+    col = put(row, col, typed, strip, row.len) + 1;
+    const apart = 4;
+    for ([_][]const u8{ "enter rename", "\u{2191} back" }) |part| {
+        if (col + apart + cols(part) + 1 > row.len) break;
+        col = put(row, col + apart, part, strip, row.len);
+    }
+    return cursor;
+}
+
 /// The blanks between two entries of a line of keys.
 pub const between = 3;
 
@@ -214,6 +235,22 @@ test "a line in the row's place is whole at 60 columns, and loses whole parts fr
     try t.expectEqualStrings("", try lined(7, &after_prefix)); // no word is cut, the first neither
     const looking = [_][]const u8{ "looking back", "\u{2191}\u{2193} line", "PgUp PgDn page", "\u{2190} back" };
     try t.expectEqualStrings(" looking back   ↑↓ line   PgUp PgDn page   ← back", try lined(60, &looking));
+}
+
+test "BOX-17 AC34, AC58, AC59: the line a shell is renamed on, whole at 60 columns with the longest names" {
+    const t = std.testing;
+    var buf: [80 * 4]u8 = undefined;
+    var row: [80]Cell = undefined;
+    try t.expectEqual(@as(usize, 14), typing(&row, "zsh", "", 0));
+    try t.expectEqualStrings(" rename zsh:       enter rename    \u{2191} back", screen_zig.cellsText(&row, &buf));
+    try t.expectEqual(@as(usize, 16), typing(&row, "zsh", "logs", 2));
+    try t.expectEqualStrings(" rename zsh:  logs     enter rename    \u{2191} back", screen_zig.cellsText(&row, &buf));
+    const long: []const u8 = &@as([longest]u8, @splat('n'));
+    try t.expectEqual(@as(usize, 59), typing(row[0..60], long, long, longest));
+    try t.expectEqualStrings(" rename " ++ long ++ ":  " ++ long, screen_zig.cellsText(row[0..60], &buf));
+    _ = typing(row[0..36], "zsh", "logs", 4); // a key that does not fit is left off whole
+    try t.expectEqualStrings(" rename :  logs     enter rename", screen_zig.cellsText(row[0..36], &buf));
+    for (0..36) |n| _ = typing(row[0..n], long, long, longest);
 }
 
 test "a sentence in a footer's place is whole, or cut short with a mark" {
