@@ -912,6 +912,24 @@ time.sleep(60)
         w.until("fine-12")
         self.assertEqual(self.ids(), [1])
 
+    def test_the_installer_run_in_a_terminal_here_upgrades_the_host_under_it(self):
+        repo, tools = os.path.join(self.tmp, "repo"), os.path.join(self.tmp, "tools")
+        shutil.copytree(os.path.dirname(HERE), repo, ignore=shutil.ignore_patterns(".*", "zig-out", "__pycache__", "docs"))
+        os.mkdir(tools)  # a stand-in for `zig build`, which gives the binary under test
+        with open(os.path.join(tools, "zig"), "w") as f:
+            f.write("#!/bin/sh\nmkdir -p zig-out/bin && cp '%s' zig-out/bin/boxstep-host\n" % BIN)
+        os.chmod(os.path.join(tools, "zig"), 0o755)
+        w = self.window(rows=30, cols=120)
+        w.until("ready$")
+        # herdr is looked for on PATH and in HOME: neither has it here
+        w.type(b"KEPT=still-here; PATH=%s:/usr/bin:/bin bash %s/install.sh; echo code-$?\n" % (tools.encode(), repo.encode()))
+        shown = "\n".join(w.until("code-0"))
+        self.assertRegex(shown, r"upgraded +the running host is now \d+\.\d+\.\d+, with its terminals kept")
+        self.assertEqual(os.path.realpath(os.path.join(self.tmp, ".local", "bin", "boxstep-host")),
+                         os.path.realpath(os.path.join(repo, "host", "zig-out", "bin", "boxstep-host")))
+        w.type(b"echo $KEPT-$((2 * 21))\n")
+        w.until("still-here-42")
+
     def test_calls_the_host_cannot_do_are_refused_with_the_reason(self):
         w = self.window()
         w.until("ready$")

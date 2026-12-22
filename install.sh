@@ -4,8 +4,12 @@
 #   ~/.local/bin/boxstep                     the index of instances and sessions, and the hook entry
 #   ~/.local/bin/herdr-inbox-ingest          the writer and reader of lists and cards
 #   ~/.local/bin/herdr-agent-focus.sh        jumps to a session's pane by name
+#   ~/.local/bin/boxstep-host                the terminal host, built here first when Zig is installed
 #   ~/.claude/hooks/herdr-answers-guard.py   the Claude Code hook; registering it is the settings' job
 #   herdr plugins boxstep.inbox, boxstep.pick and boxstep.ui
+#
+# A host that is running then becomes the one just built, with its terminals kept. So after a pull,
+# running this again is the whole update.
 #
 # A link or plugin that points somewhere else is yours and is left alone. To take one over from a
 # checkout these files used to live in, name that checkout: --replace-from DIR, as often as needed.
@@ -86,6 +90,32 @@ link "$HERE/core/boxstep.py" "$BIN/boxstep"
 link "$HERE/core/ingest.py" "$BIN/herdr-inbox-ingest"
 link "$HERE/adapters/herdr/agent-focus.sh" "$BIN/herdr-agent-focus.sh"
 link "$HERE/adapters/claude-code/herdr-answers-guard.py" "$HOOKS_DEST/herdr-answers-guard.py"
+
+# The link is checked before the running host is touched: a host started from another checkout is
+# not this one's to replace.
+host_bin=$HERE/host/zig-out/bin/boxstep-host
+built=1
+if command -v zig >/dev/null 2>&1; then
+    say "building" "boxstep-host"
+    (cd "$HERE/host" && zig build) || { built=0; err "boxstep-host did not build, so it was left as it was (it needs the Zig that host/README.md names)"; }
+elif [ -x "$host_bin" ]; then
+    say "skipped" "zig not found, so boxstep-host is the one built here before"
+else
+    built=0
+    say "skipped" "zig not found, so boxstep-host isn't built or linked"
+fi
+if [ "$built" = 1 ]; then
+    link "$host_bin" "$BIN/boxstep-host"
+    if [ "$(readlink "$BIN/boxstep-host")" = "$host_bin" ]; then
+        if out=$("$host_bin" ctl upgrade 2>&1); then
+            say "upgraded" "the running host is now $("$host_bin" version), with its terminals kept"
+        elif [ "$out" = "boxstep-host: no host is running" ]; then
+            say "ok" "no host is running, so there is none to upgrade"
+        else
+            err "the running host is still the old one: ${out#boxstep-host: }"
+        fi
+    fi
+fi
 
 herdr=$(command -v herdr || echo "$BIN/herdr")
 if [ -x "$herdr" ]; then

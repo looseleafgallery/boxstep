@@ -23,6 +23,14 @@ linked "herdr-agent-focus.sh" "$HERE/adapters/herdr/agent-focus.sh" "$BIN/herdr-
 # While this link's target is missing, the hook's registration lets every call through.
 linked "answers guard" "$HERE/adapters/claude-code/herdr-answers-guard.py" "$HOME/.claude/hooks/herdr-answers-guard.py"
 
+if [ -x "$HERE/host/zig-out/bin/boxstep-host" ]; then
+    linked "boxstep-host" "$HERE/host/zig-out/bin/boxstep-host" "$BIN/boxstep-host"
+elif command -v zig >/dev/null 2>&1; then
+    fail "boxstep-host" "not built; run install.sh"
+else
+    skip "boxstep-host" "not built, and zig not found"
+fi
+
 # ── herdr ────────────────────────────────────────────────────────────────────
 herdr=$(command -v herdr || echo "$BIN/herdr")
 if [ -x "$herdr" ]; then
