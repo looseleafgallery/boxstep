@@ -133,14 +133,26 @@ pub const between = 3;
 
 /// Writes a line of keys from column `from`: the footer of a drawn screen, or a line in the
 /// row's place. INVARIANT: BOX-16 AC16. No word is cut: an entry that does not fit is left off
-/// whole, and so are those after it.
+/// whole, the first one too, and so are those after it.
 pub fn entries(row: []Cell, from: usize, parts: []const []const u8, attr: Attr) void {
     var col = from;
     for (parts, 0..) |part, i| {
         const gap: usize = if (i == 0) 0 else between;
-        if (i > 0 and col + gap + cols(part) + 1 > row.len) break;
+        if (col + gap + cols(part) + 1 > row.len) break;
         col = put(row, col + gap, part, attr, row.len);
     }
+}
+
+/// Writes one sentence in a footer's place, cut short and marked when the row is too narrow.
+pub fn sentence(row: []Cell, text: []const u8) void {
+    @memset(row, Cell{});
+    const room = row.len -| 2;
+    if (cols(text) <= room) {
+        _ = put(row, 1, text, .{}, room);
+        return;
+    }
+    const end = put(row, 1, text, .{}, room -| 1);
+    _ = put(row, end, cut_mark, .{}, 1);
 }
 
 /// Writes text into a row from `col`, stopping at the row's end or after `most` columns.
@@ -199,8 +211,20 @@ test "a line in the row's place is whole at 60 columns, and loses whole parts fr
     try t.expectEqualStrings(" ? keys   i threads   1 agents   n next", try lined(47, &after_prefix));
     try t.expectEqualStrings(" ? keys   i threads", try lined(30, &after_prefix));
     try t.expectEqualStrings(" ? keys", try lined(8, &after_prefix));
+    try t.expectEqualStrings("", try lined(7, &after_prefix)); // no word is cut, the first neither
     const looking = [_][]const u8{ "looking back", "\u{2191}\u{2193} line", "PgUp PgDn page", "\u{2190} back" };
     try t.expectEqualStrings(" looking back   ↑↓ line   PgUp PgDn page   ← back", try lined(60, &looking));
+}
+
+test "a sentence in a footer's place is whole, or cut short with a mark" {
+    const t = std.testing;
+    var buf: [60 * 4]u8 = undefined;
+    var row: [60]Cell = undefined;
+    const ended = "dev #5 is done. You have seen it, so its pin has ended.";
+    sentence(&row, ended);
+    try t.expectEqualStrings(" " ++ ended, screen_zig.cellsText(&row, &buf));
+    sentence(row[0..20], ended);
+    try t.expectEqualStrings(" dev #5 is done. Y…", screen_zig.cellsText(row[0..20], &buf));
 }
 
 test "the row at 80 columns: where he is, and the counts at the right edge" {

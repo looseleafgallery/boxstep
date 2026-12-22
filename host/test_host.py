@@ -93,6 +93,14 @@ class Window:
                 raise AssertionError("the client exited before %r; the window shows:\n%s" % (marker, "\n".join(rows)))
             self.seen += got
 
+    def later(self, wait=0.5):
+        """Reads whatever comes in that time, and returns the rows: to show that a key did nothing."""
+        end = time.time() + wait
+        while (left := end - time.time()) > 0:
+            if select.select([self.fd], [], [], left)[0]:
+                self.seen += os.read(self.fd, 65536)
+        return self.screen()
+
     def exit_code(self, wait=10):
         end = time.time() + wait
         while time.time() < end:
@@ -1704,6 +1712,55 @@ time.sleep(60)
         rows = w.until("typed-10")
         self.assertIn("ready$ echo typed-", "\n".join(rows))  # no z before it
 
+    def test_over_a_drawn_screen_the_line_after_the_prefix_takes_the_footers_place(self):  # BOX-17 AC21
+        self.hook("s1", "dev", "SessionStart", source="startup")
+        self.propose("s1", {"question": "Which key?"})
+        w = self.window(rows=12, cols=60)
+        w.until(edge(" work [sh]", "1"))
+        line = " ? keys   i threads   1 agents   n next   b back"  # back is the terminal under the list
+        w.type(ALT + b"i")
+        before = w.until("/ find")
+        w.type(PREFIX)
+        rows = w.until("? keys")
+        self.assertEqual((rows[:-2], rows[-2], rows[-1]), (before[:-2], line, before[-1]))
+        w.type(b"z")
+        self.assertEqual(self.until_gone(w, "? keys"), before)
+        w.type(b"?")  # BOX-16 AC20: a bare `?` is no key
+        self.assertEqual(w.later(), before)
+        w.type(PREFIX + b"?")  # BOX-16 AC19: the page, from a list, and back to it as it was
+        rows = w.until("hold alt (option)")
+        self.assertEqual(rows[-2], " ← back")
+        w.type(PREFIX)
+        w.until(line)
+        w.type(b"z")
+        w.until("\n ← back")
+        w.type(b"z")
+        self.assertEqual(self.until_gone(w, "hold alt (option)"), before)
+        w.type(RIGHT)
+        w.until("\n Which key?")
+        before = w.until("\n ← back   k pin")
+        self.assertEqual(self.card(), "dev#1")
+        w.type(PREFIX)
+        rows = w.until("? keys")
+        self.assertEqual((rows[:-2], rows[-2], rows[-1]), (before[:-2], line, before[-1]))
+        w.type(b"?")
+        w.until("hold alt (option)")
+        w.type(b"?")
+        self.assertEqual(self.until_gone(w, "hold alt (option)"), before)
+
+    def test_the_line_after_the_prefix_leaves_what_he_is_typing_on_a_card_as_it_was(self):
+        w = self.asking(self.ASK)
+        w.until("→ answer")
+        w.type(RIGHT + b"b, per token")
+        before = w.until("b, per token")
+        w.type(PREFIX)
+        rows = w.until("? keys")
+        self.assertNotIn("b, per token", "\n".join(rows))
+        w.type(b"z")  # spent, and not typed on the line
+        self.assertEqual(self.until_gone(w, "? keys"), before)
+        w.type(b"!")
+        w.until("b, per token!")
+
     KEYS_PAGE = [
         " keys",
         "\u2500" * 60,
@@ -1845,7 +1902,7 @@ time.sleep(60)
             " held up",  # one that waits on another thread; the row reads as the others do
             "   dev #4   ask  Ship the blocked thing?  asked 2h",
         ])
-        self.assertEqual(rows[-2], "")  # the footer's row
+        self.assertEqual(rows[-2], " ↑↓ move   → open   ← back   k pin   / find")  # BOX-16 AC1, AC4, AC10
         self.assertRegex(rows[-1], edge(" threads", "3"))
         shown = "\n".join(rows).lower().replace("ship the blocked thing?", "")  # a title is the agent's own words
         for word in ("waiting", "blocked", "needs"):  # AC45
@@ -1886,6 +1943,7 @@ time.sleep(60)
             "   dev #1   ask  Ship the first thing?    asked 3h",  # AC10: and it is in no other section
             "   dev #2   ask  Ship the second thing?   asked 14m",
         ])
+        self.assertEqual(rows[-2], " ↑↓ move   → open   ← back   k unpin   / find")  # BOX-16 AC5
         w.until(edge(" threads", "◆1  2"))  # and no sentence says so
         self.assertEqual(self.ready()["pins"], 1)
         time.sleep(1.1)  # a pin's time is kept to the second
@@ -1940,11 +1998,18 @@ time.sleep(60)
         rows = w.until("ago")
         self.assertEqual(self.card(), "dev#1")
         w.until("dev #1 is done. You have seen it, so its pin has ended.")  # BOX-15 AC38
-        self.until_gone(w, "k unpin")
+        rows = self.until_gone(w, "◆", wait=5)
+        self.assertEqual(rows[-2], " dev #1 is done. You have seen it, so its pin has ended.")  # BOX-16 AC23: in the footer's place
+        self.assertRegex(rows[-1], edge(" threads", ""))  # and nowhere else
         self.assertEqual(self.ready()["pins"], 0)
+        w.type(UP)  # until the next key
+        self.assertEqual(self.until_gone(w, "its pin has ended")[-2], " ← back")
         w.type(LEFT)
         w.until(edge(" threads", ""), wait=5)
         rows = w.until(" > dev #1")
+        self.assertEqual(rows[-2], " ↑↓ move   → open   ← back   / find")  # BOX-16 AC6: a closed thread can't be pinned
+        w.type(b"k")
+        self.assertEqual((w.later(), self.ready()["pins"]), (rows, 0))
         self.assertEqual(self.body(rows)[2:], [
             " closed today",
             " > dev #1   go   Delete the stale test fixtures  done <1m",
@@ -1962,6 +2027,7 @@ time.sleep(60)
         w.until(" find: _")
         w.type(b"SHIP")
         rows = w.until(" find: SHIP_")
+        self.assertEqual(rows[-2], " type to find   ↑↓ move   → open   ← clear")  # BOX-16 AC8
         self.assertEqual(self.body(rows)[2:], [
             " find: SHIP_",
             "",
@@ -1975,6 +2041,7 @@ time.sleep(60)
         w.type(b"k/")  # while he types, the list's letters are letters
         rows = w.until(" find: SHIPk/_")
         self.assertEqual(self.body(rows)[4], " nothing matches")  # AC37
+        self.assertEqual(rows[-2], " type to find   ← clear")
         w.type(b"\x7f\x7f")
         w.until(" find: SHIP_")
         w.type(DOWN)  # AC33
@@ -1985,6 +2052,7 @@ time.sleep(60)
         w.type(LEFT)  # AC36: back from the row, the list is still narrowed and the cursor is on it
         rows = w.until(" > dev #2")
         self.assertEqual(self.body(rows)[2], " find: SHIP")
+        self.assertEqual(rows[-2], " ↑↓ move   → open   ← clear   k pin   / find")  # left clears first
         self.assertNotIn("ops #1", "\n".join(rows))
         w.type(LEFT)  # AC35: left clears what was typed
         rows = w.until("ops #1")
@@ -2206,10 +2274,15 @@ time.sleep(60)
         w.type(ALT + b"i")
         rows = w.until("no threads")
         self.assertEqual(self.body(rows), [" threads", "─" * 80, " no threads"])  # AC43, AC44
-        w.type(DOWN + RIGHT + b"k")  # and no key has anything to act on
+        self.assertEqual(rows[-2], " ← back")  # BOX-16 AC7
+        w.type(DOWN + RIGHT + b"k/x" + ALT + b"n")  # and no key has anything to act on
+        self.assertEqual(w.later(), rows)  # BOX-16 AC4, AC25: nothing, and no word about it
         w.type(ALT + b"1")
         rows = w.until("no agent")
         self.assertEqual(self.body(rows), [" agents", "─" * 80, " no agent", " > work"])
+        self.assertEqual(rows[-2], " ↑↓ move   → open   ← back   / find")  # BOX-16 AC6
+        w.type(b"k")
+        self.assertEqual(w.later(), rows)
 
     def test_a_short_narrow_window_cuts_the_title_and_says_more_below_above_the_footer(self):
         self.aged()
@@ -2226,7 +2299,7 @@ time.sleep(60)
             "   ops #1   ask  Scale the o…  asked 9m",
             "",
             " more below",  # AC39: the list's own last line
-            "",  # AC40: the footer's row
+            " ↑↓ move   → open   ← back   k pin",  # AC40: the footer's row. BOX-16 AC16: `/ find` left off whole
             rows[-1],
         ])
         w.type(DOWN + DOWN + DOWN)  # AC38: it moves only as far as it must
@@ -2316,7 +2389,10 @@ time.sleep(60)
         w.type(RIGHT)
         rows = w.until("outcome    merged")  # R1: the outcome is on the card
         rows = w.until("You have seen it, so its pin has ended.")  # AC38
-        rows = self.until_gone(w, "k unpin")
+        self.assertEqual(rows[-2], " dev #1 is done. You have seen it, so its pin has ended.")  # BOX-16 AC23
+        self.until_gone(w, "◆")
+        w.type(UP)
+        rows = self.until_gone(w, "its pin has ended")
         self.assertEqual(rows[-2], " ← back")  # AC37
         self.assertEqual(self.ready()["pins"], 0)
 
@@ -2646,7 +2722,7 @@ time.sleep(60)
             " held up",  # as the threads list has it
             "   #4              ask  Ship the blocked thing?  asked 2h",
         ])  # AC20: and nothing of its screen
-        self.assertEqual(rows[-2], "")  # the footer's row
+        self.assertEqual(rows[-2], " ↑↓ move   → open   ← back   k pin")  # BOX-16 AC9: no find
         self.assertRegex(rows[-1], edge(" dev", "3"))  # AC3: the status row is under it
         found = self.ctl("list")
         self.assertEqual((found["list"], found["agent"], found["view"]), ("agent", "dev", 1))
@@ -2862,7 +2938,7 @@ time.sleep(60)
             "   #1              ask  Sh…  asked 3h",
             "   #2              ask  Sh…  asked 14m",
             " more below",
-            "",  # the footer's row
+            " ↑↓ move   → open   ← back   k pin",
             rows[-1],
         ])
         w.type(DOWN + DOWN + DOWN)  # it moves only as far as it must

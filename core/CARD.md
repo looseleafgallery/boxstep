@@ -185,16 +185,21 @@ else of the first agent of its workspace, on that shell's row, or with no agent 
 workspace to its row in the agents list. `v` does nothing in a list, a view or a card. `a`,
 `x` and `r` are taken and do nothing yet. alt+`/` is a
 prefix: the key after it acts as if alt were held, a key that is none of these is dropped,
-and until that key the status row reads `? keys   i threads   1 agents   n next   b back`,
-with `n next` only when something is ready and `b back` only when there is a terminal to go
-back to. Every other key, escape by itself, alt+left and any other alt key included, goes to
+and until that key the status row, or over a list, a view, a card or the keys page the
+footer, reads `? keys   i threads   1 agents   n next   b back`, with `n next` only when
+something is ready and `b back` only when there is a terminal to go back to. Every other key, escape by itself, alt+left and any other alt key included, goes to
 the program. While looking back the status row reads
 `looking back   ↑↓ line   PgUp PgDn page   ← back` and no key reaches the program: up and
 down move a line, page up and page down half a window, left or escape leaves, and so does
 reaching the newest line. A list is
 drawn by the host over the terminal in view, which stays the one in view under it: the status
-row says `threads` or `agents`, the row above it is left for a footer, and there is one list
-at most. The threads list is every thread of `overview --json`, each in one section:
+row says `threads` or `agents`, the row above it is the footer, and there is one list
+at most. The footer names the keys that work on the row under the cursor and no other, such
+as `↑↓ move   → open   ← back   k pin   / find`: `k unpin` on a row that is pinned, no `k` on
+one that can't be, no `/ find` in an agent's view, `← back` alone in a list with no rows,
+`← clear` while the list is narrowed, and while he types to find
+`type to find   ↑↓ move   → open   ← clear`. A key that does not fit is left off whole, from
+the end. The threads list is every thread of `overview --json`, each in one section:
 `◆ pinned` (every one with a `pinned_at`, in the order pinned), `ready for you` (`asked`),
 `ruled, not done` (`ruled`), `held up` (`blocked`, which reads `asked` on its row) and
 `closed today` (`done` and `dropped`). A row is `<agent> #<number>`, `go` or `ask`, the
@@ -326,7 +331,8 @@ things first in the order pinned and then the one ready longest; again shows the
 after the last the count returns. Any other key brings the count back and still does what
 it does. A pinned outcome that was on show when the operator stepped on or away is seen: the
 host runs `boxstep seen` and the row says `qa #4 is done. You have seen it, so its pin has
-ended.` until the next key. A change the store refuses reads `boxstep refused that change:
+ended.` until the next key; over a list, a view or a card the footer says it, and nothing
+else said takes the footer's place. A change the store refuses reads `boxstep refused that change:
 host.log says why`, and `host.log` gets `boxstep <pin, unpin or seen> <how it ended>: <the
 last line it printed>`. Whatever the row says is at its right edge, where the count was, the
 terminals' names giving way for it; one longer than the window ends in `…`. When the row is too narrow the terminals' names are cut to one
