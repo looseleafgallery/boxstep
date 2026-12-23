@@ -1,6 +1,6 @@
 # herdr agent picker handoff
 
-Updated 2026-12-05T07:44Z.
+Updated 2026-12-22T23:15Z.
 
 ## State
 

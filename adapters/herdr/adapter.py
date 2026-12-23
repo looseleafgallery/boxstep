@@ -13,6 +13,12 @@ def placement(env):
     return {"surface": NAME, "pane": pane} if pane else None
 
 
+def within(env):
+    """Whether the caller runs inside herdr. A plugin's popup, and a command a key runs, are in no
+    pane, but herdr gives them its socket all the same."""
+    return bool(env.get("HERDR_PANE_ID") or env.get("HERDR_SOCKET_PATH"))
+
+
 def inherited(env):
     """The variables herdr gives a program in one of its panes, for whoever starts a terminal that
     is in none of them. herdr's own hook reports a session to the pane these name."""

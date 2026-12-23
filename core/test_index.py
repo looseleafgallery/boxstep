@@ -719,14 +719,32 @@ exit 0
             self.assertEqual((res.returncode, res.stdout), (0, ""))
         self.assertFalse(os.path.exists(os.path.join(self.tmp.name, "calls")))
 
-    def test_outside_the_host_nothing_is_asked_of_it_and_no_workspace_is_recorded(self):
+    def test_a_session_started_outside_the_host_records_no_workspace_and_asks_it_nothing(self):
         env = self.host()
         del env["BOXSTEP_TERMINAL"]
         self.hook(hook_event_name="SessionStart", session_id="a", source="startup", agent_type="dev")
         self.boxstep("hook", "claude-code", stdin=json.dumps(
             {"hook_event_name": "SessionStart", "session_id": "b", "source": "startup", "agent_type": "dev"}), **env)
-        self.boxstep("agents", "--json", **env)
         self.assertNotIn("workspaces", self.index())
+        self.assertFalse(os.path.exists(os.path.join(self.tmp.name, "calls")))
+
+    def test_agents_from_a_plain_terminal_are_the_hosts_and_inside_another_surface_that_ones(self):
+        env = self.host()
+        self.listed("a")
+        self.boxstep("hook", "claude-code", stdin=json.dumps(
+            {"hook_event_name": "SessionStart", "session_id": "a", "source": "startup", "agent_type": "dev"}), **env)
+        del env["BOXSTEP_TERMINAL"]
+        os.remove(os.path.join(self.tmp.name, "calls"))
+        doc = json.loads(self.boxstep("agents", "--json", **env).stdout)
+        self.assertEqual((doc["surface"], [(r["handle"], r["pane"]) for r in doc["agents"]]), ("boxstep", [("dev", "3")]))
+        # in a popup of herdr's, which is in no pane of it: herdr is asked and the host is not
+        herdr = os.path.join(self.tmp.name, "herdr")
+        with open(herdr, "w") as f:
+            f.write("#!/bin/sh\nexit 1\n")
+        os.chmod(herdr, 0o755)
+        os.remove(os.path.join(self.tmp.name, "calls"))
+        doc = json.loads(self.boxstep("agents", "--json", **env, HERDR_SOCKET_PATH="/nowhere", HERDR_BIN_PATH=herdr).stdout)
+        self.assertEqual((doc["surface"], [(r["handle"], r["state"], r["pane"]) for r in doc["agents"]]), (None, [("dev", "live", None)]))
         self.assertFalse(os.path.exists(os.path.join(self.tmp.name, "calls")))
 
     def test_agents_finds_a_live_sessions_pane_by_id_or_by_where_it_started(self):

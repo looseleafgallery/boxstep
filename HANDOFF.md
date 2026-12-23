@@ -1,6 +1,6 @@
 # boxstep handoff
 
-Updated 2026-12-22T23:39Z.
+Updated 2026-12-23T15:21Z.
 
 ## State
 
@@ -31,8 +31,8 @@ Updated 2026-12-22T23:39Z.
   that says a pin has ended take its place until the next key. Detail: `host/HANDOFF.md`.
 - **BOX-3, installing the host** (2026-12-22T23:05Z): `install.sh` builds `boxstep-host`, links it in
   `~/.local/bin`, and has a host that is running become the new one, so `git pull && ./install.sh`
-  is the whole update. Without Zig it says so and skips it. Not built yet, BOX-3's other half:
-  `boxstep ui` in a plain terminal still shows herdr's world. Detail: `host/HANDOFF.md`.
+  is the whole update. Without Zig it says so and skips it. And `boxstep ui`
+  in a plain terminal shows the host's agents while a host runs; inside herdr nothing changes. Detail: `host/HANDOFF.md`.
 - **BOX-17, closing and renaming** (2026-12-22T23:38Z): alt+`x` closes the terminal in view after a box asks,
   alt+`r` renames a shell on the status row, and back is the card again, once, after a discuss.
   Of BOX-17 not built: `start agent →` and the new agent lists. Detail: `host/HANDOFF.md`.
@@ -65,9 +65,10 @@ Updated 2026-12-22T23:39Z.
   operator's to change. Detail: `host/HANDOFF.md`.
 - **Stage 4, workspaces** (2026-12-12T14:19Z): the host groups its terminals into workspaces (a name and a
   folder), and `boxstep-host ctl` lets anything ask a running host what it holds or tell it
-  to open something. `adapters/boxstep/adapter.py` is the host as a surface. It answers only
-  for a caller inside one of the host's terminals, so herdr works as before everywhere else. A
-  session started in a host terminal is placed there and its workspace is recorded: a
+  to open something. `adapters/boxstep/adapter.py` is the host as a surface. Inside herdr
+  nothing changes; a plain terminal has the host's world while one runs (2026-12-22T23:15Z,
+  BOX-3), else herdr's. A session started in a host terminal is placed there and its
+  workspace is recorded: a
   `workspaces` record in `index.json`, `workspace` on the session and its instance, and on
   every row of `agents --json`. The index version is still 1 and herdr's linked terminals are
   still there; both change at the cut-over. Detail: `host/HANDOFF.md`.
@@ -81,7 +82,7 @@ Updated 2026-12-22T23:39Z.
   core (go to, close, read, deliver, open a terminal, open one beside an agent, start an
   agent), through new `ctl` calls (`close`, `read`, `send`, `hidden`). The core asks the
   surface the caller is in (`surface_that` in `core/boxstep.py`), so `boxstep ui` inside the
-  host uses the host and everywhere else uses herdr. Next is the cut-over, stage 6, which
+  host uses the host and inside herdr uses herdr. Next is the cut-over, stage 6, which
   removes herdr; it should follow real use of the host, which nothing here has had.
   Detail: `host/HANDOFF.md`.
 - **The threads view and the waiting count in the host** (2026-12-12T17:05Z), ahead of the cut-over:

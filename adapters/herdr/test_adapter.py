@@ -33,6 +33,11 @@ class SurfaceTest(unittest.TestCase):
         self.assertEqual(adapter.placement({"HERDR_PANE_ID": "w2:p11"}), {"surface": "herdr", "pane": "w2:p11"})
         self.assertIsNone(adapter.placement({}))
 
+    def test_a_popup_is_within_herdr_though_it_is_in_no_pane(self):
+        for env in ({"HERDR_PANE_ID": "w2:p11"}, {"HERDR_SOCKET_PATH": "/tmp/herdr.sock"}):
+            self.assertTrue(adapter.within(env))
+        self.assertFalse(adapter.within({"PATH": "/bin"}))
+
     def test_the_variables_herdr_set_are_named_and_no_others(self):
         env = {"HERDR_PANE_ID": "w2:p11", "HERDR_ENV": "1", "TERM_PROGRAM": "herdr", "TERM_PROGRAM_VERSION": "0.9.5", "PATH": "/bin"}
         self.assertEqual(adapter.inherited(env), ["HERDR_ENV", "HERDR_PANE_ID", "TERM_PROGRAM", "TERM_PROGRAM_VERSION"])
