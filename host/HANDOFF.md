@@ -1,6 +1,6 @@
 # Terminal host handoff
 
-Updated 2026-12-23T15:39Z.
+Updated 2026-12-23T15:58Z.
 
 ## State
 
@@ -173,6 +173,18 @@ Stages 1 to 5 and 7 of [`docs/terminal-host.md`](../docs/terminal-host.md).
   the agent's name. `ctl list` says `"list": "agent"` and `"agent"`; `host.resume` gains
   `viewed` and `viewed_term`. `boxstep-host version` is 0.7.0. Not built here: `holds N`, colour (BOX-19).
   `core/ui.py`'s own agent view, with its tabs, is untouched: it is what `boxstep ui` shows.
+- A new agent, of BOX-17 (2026-12-23T15:58Z), 0.12.0, AC42 to AC49. The agents list ends with `new agent →`, and it
+  and alt+`a` open `List.roles` (`rolesModel`): the roles of `boxstep roles`, asked at each opening
+  with the last answer shown meanwhile, and a shell. Right is `List.places` (`placesModel`): the
+  workspaces, or a folder he walks to (`walk`, `leavePlace`). `Host.new` holds what he chose and
+  where he is. The folders are read by a child of the host's own (`Job.Kind.folders`,
+  `sys.printFolders`), not by the host: macOS can hold a program that opens Desktop, Documents
+  or Downloads until the operator has answered it, and the host may not wait. On the way up no row
+  is drawn until they are read, so the cursor is never on `start here` when he meant the folder.
+  `startNew` starts it: a shell at once, an agent as `startAgent` does (`Starting.in` is the
+  workspace he picked). Until the store names it, its terminal has its role's name (`Term.meant`
+  of tag `role`, `term.<id>.role` in `host.resume`). A row that is a name alone no longer widens a
+  list's columns.
 - Starting an agent again, of BOX-17 (2026-12-23T15:35Z), 0.11.0, AC38 to AC41. The first row of the view of an
   agent with no session is `start agent →` (`viewModel`). Right on it runs `boxstep launch`
   (`startAgent`, `Job.Kind.launch`) and opens what that says, hidden (`openAgent`, `workspaceFor`);
@@ -197,8 +209,7 @@ Stages 1 to 5 and 7 of [`docs/terminal-host.md`](../docs/terminal-host.md).
   (`Host.discussed`, AC16). `host.resume` gains `term.<id>.visited` and no longer writes `before`,
   which is still read from an older host.
   Decided while building: closing the last terminal of all asks the same question and ends
-  boxstep, as the ticket suggests; a name is at most 24 columns and 32 bytes. Of BOX-17 not built:
-  `start agent →` (AC38 to AC41) and the new agent lists (AC42 to AC49).
+  boxstep, as the ticket suggests; a name is at most 24 columns and 32 bytes.
 - The footers of BOX-16 (2026-12-22T00:32Z), 0.9.0. The lists and the agent's view now name their keys on the
   row above the status row, as the card and the keys page did: `list.zig`'s `footer`, for the
   row under the cursor, drawn by `row.zig`'s `entries`. `Model.can_find` says a list has a find
@@ -347,6 +358,9 @@ presentation phase is where they get looked at properly.
   agent reads `not here`, and can't be started again, until the store finds out by itself.
 - The drawing in BOX-17 has the agent's last task on `start agent →`. It is not there: the store
   keeps no task.
+- An upgrade while he chooses where a new agent starts draws the list of roles again.
+- A folder whose name starts with `.`, and one that does not exist yet, can't be chosen, as the
+  ticket has it. Nothing above the home folder can be walked to.
 - An open close box, a rename line, the way back to a card after a discuss, and the 5 seconds a
   closing program has are not carried across an upgrade: a program still closing then is back on
   the row until it ends.
@@ -487,6 +501,12 @@ presentation phase is where they get looked at properly.
   there, gone, never known and of a name in use; the second of two agents of one role; a
   program that gives up, one that is not there and a refusal; two presses, and leaving before
   it is up; an upgrade while it starts. Not run: a real Claude Code session started this way.
+- 2026-12-23T15:58Z, macOS arm64, Zig 0.17.1: `zig build test` (144 tests) and the whole test line of `CLAUDE.md`
+  (700 tests, of which `host/test_host.py` adds ten), for the new agent lists, with a stand-in for
+  `claude`: the row and find, a role in a workspace, folders walked in and out of with a link, a
+  file, a hidden one, a space in a name and forty in a small window, one that can't be read, a
+  folder that is a workspace's, a shell, one that does not start, no roles known, the key again
+  and left, and an upgrade. Not run: a real Claude Code session, and macOS asking for a folder.
 - 2026-12-12, once, not in the suite: vim (syntax colours, splits, wide characters), nano,
   less and tmux with three panes run inside the host under `script`, and what the window was
   sent compared with what the program wrote, both read by a reference emulator (`pyte`):

@@ -1,6 +1,6 @@
 # boxstep handoff
 
-Updated 2026-12-23T15:39Z.
+Updated 2026-12-23T15:58Z.
 
 ## State
 
@@ -35,11 +35,11 @@ Updated 2026-12-23T15:39Z.
 - **BOX-17, closing and renaming** (2026-12-22T23:38Z): alt+`x` closes the terminal in view after a box asks,
   alt+`r` renames a shell on the status row, and back is the card again, once, after a discuss.
   `start agent →` (2026-12-23T15:35Z), the first row of the view of an agent with no session, starts it
-  again in its workspace. Of BOX-17 not built: the new agent lists. Detail: `host/HANDOFF.md`.
+  again in its workspace. alt+`a`, and the last row of the agents list, choose a new agent or a
+  shell and where it starts (2026-12-23T15:58Z). Detail: `host/HANDOFF.md`.
 - **BOX-18, the keys** (2026-12-15T01:24Z): one map, in `host/src/keys.zig`. Every key of boxstep's is
   pressed with alt held or after alt+`/`; ctrl-b is the program's again, and with it went the
-  detach key, the workspace keys and the terminal numbers. All of them act but `a`,
-  which is taken and waits for BOX-17's new agent lists. Detail: `host/HANDOFF.md`.
+  detach key, the workspace keys and the terminal numbers. All of them act. Detail: `host/HANDOFF.md`.
 - **The move off herdr has begun** (2026-12-12T00:38Z). The operator decided boxstep will host
   its own terminals: a long-running host process that owns the pseudo-terminals and draws them,
   a thin client, and the store as it is, with workspaces (a folder, its agents and the operator's

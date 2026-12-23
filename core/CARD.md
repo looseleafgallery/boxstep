@@ -183,8 +183,9 @@ scrolled away, half a window up, and pressed again goes another; `?` shows the k
 which any key leaves; `v` goes up from a terminal: from an agent's to that agent's view, on
 its first row, and from a shell to the view of the agent the operator came to it through, or
 else of the first agent of its workspace, on that shell's row, or with no agent in the
-workspace to its row in the agents list. `v` does nothing in a list, a view or a card. `a`,
-`x` and `r` are taken and do nothing yet. alt+`/` is a
+workspace to its row in the agents list. `v` does nothing in a list, a view or a card. `x`
+asks to close the terminal in view, `r` renames the shell in view on the status row, and `a`
+opens the list a new agent is chosen from; again leaves it. alt+`/` is a
 prefix: the key after it acts as if alt were held, a key that is none of these is dropped,
 and until that key the status row, or over a list, a view, a card or the keys page the
 footer, reads `? keys   i threads   1 agents   n next   b back`, with `n next` only when
@@ -209,7 +210,7 @@ minute); a closed thread is dim unless its outcome is pinned and not yet seen. T
 list is every agent of `overview --json` and every terminal whose session the store does not
 name, in `◆ pinned`, `ready for you` (its word is `asked`, `paused` or `ready`) and
 `the rest`, and then `no agent`, a row for each workspace none of whose terminals holds a
-session. An agent's row is its name, its terminal's title (`no session` for an agent with
+session, and last the row `new agent →`. An agent's row is its name, its terminal's title (`no session` for an agent with
 none, `not here` for one whose session is in no terminal of this host), its word and how
 long, its workspace, and `here` when the list is drawn over its terminal. A section with no
 rows is not shown, and inside every section but the pinned one the rows are oldest first,
@@ -228,7 +229,18 @@ keys. Left or escape clears what was typed, and with nothing typed leaves the li
 the list's own key does, for the terminal it was drawn over; going anywhere else leaves it
 too. A turn that ends while a list is drawn over its agent's terminal leaves that agent
 `ready` until the list is left. An agent's view is the same list with that agent's rows,
-drawn the same way, and the status row says the agent's name. Its first line is the agent's
+drawn the same way, and the status row says the agent's name.
+A new agent is two more lists, `new agent` on the status row. The first has the roles of
+`boxstep roles --json` under `role` and then `shell`, a shell with no agent. Right on one is
+`start <role> in`, or `start a shell in`: the host's workspaces, each with its folder, the
+one in view marked `here` and under the cursor, and then `another folder →`. That is the
+home folder, its path at the right of the first line: `start <role> here →`, then its
+`folders`, by name, without those whose name begins with `.`; right goes into one. Right on
+a workspace or on `start <role> here →`
+runs what `boxstep launch --role <role> --in <folder> --json` says, in that workspace, or in
+the one of that folder, made when there is none, and shows its terminal as for an agent
+started again; a shell opens at once. The footer says `→ start` there. Left goes up a folder,
+from the home folder to the workspaces, then to the roles, then to where they were opened from. Its first line is the agent's
 name and, at the right, its workspace, followed by `no session` for an agent with none or
 `not here` for one whose session is in no terminal of this host. Its first row is
 `go to agent →`, the terminal's title, and the agent's word and how long, and right or enter
@@ -299,7 +311,8 @@ prints the screen it leaves, a row to a line without the spaces at its end, then
 `boxstep-host ctl <words>` makes one call to a running host and prints its answer as one line
 of JSON; it exits 1 with a line on stderr when the host refuses or none runs. The calls:
 `list` gives `{"view": <the id of the terminal in view, or null>, "list": <`threads` or
-`agents`, the list drawn over it, or `agent` for an agent's view, or null>, "agent": <the
+`agents`, the list drawn over it, `agent` for an agent's view, `roles` or `places` for the two
+lists of a new agent, or null>, "agent": <the
 name of the agent whose view is drawn, or null>, "card": <the thread whose card is drawn, as
 `<handle>#<number>`, or null>, "workspaces": [{"name",
 "folder", "terminals": [{"id", "pid", "name", "title", "session", "status", "guessed"}]}]}`,
@@ -388,6 +401,8 @@ ends it or has seen how the thread came out. Nothing pins itself.
 | `boxstep card <handle> <n> --json` | One thread, whole, as facts, on one line: `{"version": 1, "thread", "options", "text", "context", "ruling", "dropped", "waits_on", "outcome"}`. `thread` is the thread's row of `overview --json`, field for field, and is there for a thread the overview no longer lists. `options` is a decision's choices as `[{"key", "label"}]`, either one null when it was not given. `text` is `[{"name", "text"}]`: every other field the agent wrote on the current version, in the order written, with a value that is not a string given as JSON. Left out of it are the fields that have a place of their own (`id`, `kind`, `question`, `action`, `options`, `created_at`, `status`, `agent`, `answer_with`, `waits_on`), a name that starts with `_`, and an empty value. `context` is `[{"at", "text"}]`, oldest first. `ruling` is `{"at", "version", "choice", "note", "said"}`, or null. `dropped` is `{"by", "reason", "said"}` for a dropped thread, else null. `waits_on` is `{"text", "agent", "number"}`: what the thread waits on as written, and the thread that names, both null when it names none; null when the thread waits on nothing. `outcome` is what was done, or null. Every time is in seconds since 1970. It says what a thread is and never how a screen lays it out, and card text is data: whoever draws it strips control and format characters. Fields may be added without a new `version`. Exits 1 when there is no such agent or thread, 2 on a malformed call. Reads the store and writes nothing. |
 | `boxstep line <handle> <n>@<v> go\|no\|answer\|discuss\|drop --json [-- <words>]` | The one line that says so to thread `n` as its version `v` put it, and the session to type it into, on one line: `{"version": 1, "line", "session"}`. It types nothing and writes nothing: whoever shows the thread types `line` into the terminal that holds `session`, and that session's prompt hook records it (see "Rulings"). `line` is `go 3@2`, `no 3@2`, `3@2: <words>`, `discuss #3: <words>` or `drop #3@2: <words>`. With no words a discuss is `discuss #3: explain it again from scratch, as if I had not seen it.` and a drop is `drop #3@2: dropped from the card.` The words are joined, and their whitespace becomes single spaces. `session` is the instance's writer, read in the same pass as the thread. For the operator, from a terminal or through a surface's key: run from inside a session it exits 3. It exits 3 as well, with `refused, nothing written: <why>` and nothing on stdout: when the thread is closed, or `v` is not its current version; for `go`, `no` and `answer`, when it is already ruled; when the answer is one the thread can't take (words to a go item, no words to a decision); when the words hold a control or format character; when the line would read as anything but that one answer, which `,` or `;` before a number and a colon makes it; and when no session holds the instance. Exits 1 when there is no such agent, 2 on a malformed call, which words after `go` or `no` are. |
 | `boxstep launch <handle> --json` | What starts a session for an agent that has none, on one line: `{"version": 1, "handle", "run", "workspace", "folder"}`. It starts nothing and writes nothing: whoever has the terminals runs `run`, a program and its arguments, in `folder`. `run` starts the agent's role under the name its last session had, else its handle. `workspace` is the one its last session started in, or null. `folder` is that workspace's, else the one the last session started in. Exits 3 with the reason when a session is running in it, when no harness here has its role, and when the folder is not known or gone; 1 when there is no such agent. |
+| `boxstep launch --role <role> --in <folder> --json` | The same for a new session in a role: `folder` is that folder, `handle` and `workspace` are null, and it is called `<role>` in the home folder and `<role>-<folder name>` in any other. Which instance it is in is decided when it starts, by the rule for its role. Exits 3 when no harness here has the role and when there is no such folder. |
+| `boxstep roles --json` | The roles a session can be started in here, as the harness adapters name them: `{"version": 1, "roles": [<role>, ...]}`, empty when there are none. |
 | `boxstep inherited --json` | The variables in the caller's environment that a surface sets for its own panes, as its adapter's `inherited(env)` names them, on one line: `{"version": 1, "names": [<name>, ...]}`, and an empty list when there are none. `boxstep-host` starts its programs without them. |
 | `boxstep pin <handle> [<n>]`, `boxstep unpin <handle> [<n>]` | Pins the agent, or its thread `n`, and ends that pin. Prints `<handle> pinned` or `<handle> #<n> unpinned`. For the operator, from a terminal or through `boxstep-host`'s key: run from inside a session it exits 3 and changes nothing. Exits 3 as well when it is already so, when there is no such thread, and for a pin on a thread that is closed; 1 when there is no such agent; 2 on a malformed call. A pin changes no thread: it is not in any instance's log. |
 | `boxstep seen <handle> <n>` | The operator has seen how pinned thread `n` came out: its pin ends. Prints `<handle> #<n> seen`. Exits 3 when the thread is open or not pinned, and from inside a session. |

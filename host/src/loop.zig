@@ -182,7 +182,8 @@ const paste_stop = "\x1b[201~";
 
 /// The lists the host draws over the terminal in view. The last is one agent's view: the same
 /// list, with that agent's rows (`Host.viewed`).
-const List = enum { threads, agents, agent };
+/// `roles` is what a new agent, or a shell, is chosen from, and `places` is where it starts.
+const List = enum { threads, agents, agent, roles, places };
 
 /// What boxstep draws over the terminal in view, the topmost of it. Under any of them a bare
 /// key is boxstep's.
@@ -203,7 +204,45 @@ const Discussed = struct { id: list_zig.Id, from: ?List, viewed: list_zig.Id };
 /// An agent he started, on its way to a terminal.
 /// INVARIANT: nothing is shown until its program has run a moment, so one that can't be run
 /// leaves him where he pressed the key, with the reason on the row.
-const Starting = struct { agent: list_zig.Id, term: ?*Term = null, show_at: i64 = 0 };
+const Starting = struct {
+    /// The agent, or for a new one its role.
+    agent: list_zig.Id,
+    /// The workspace he chose for a new one, or empty for the one of the folder he chose.
+    in: list_zig.Id = .{},
+    term: ?*Term = null,
+    show_at: i64 = 0,
+};
+
+/// A new agent, or a shell, while he chooses what and where.
+const New = struct {
+    /// alt+a opened the list of roles, so left from it is the terminal and not the agents list.
+    by_key: bool = true,
+    /// What is to start: a role, or a shell.
+    what: list_zig.Id = .{},
+    home: sys.Path = .{},
+    /// The folder he has gone into, or null on the list of workspaces.
+    path: ?sys.Path = null,
+    /// The names of the folders in it, in order, once they have been read.
+    folders: []const []const u8 = &.{},
+    folders_text: []const u8 = "",
+    read: bool = false,
+    /// The folder he came up out of: the cursor goes on it.
+    out_of: ?list_zig.Id = null,
+
+    fn forget(self: *New) void {
+        alloc.free(self.folders);
+        alloc.free(self.folders_text);
+        self.folders = &.{};
+        self.folders_text = "";
+        self.read = false;
+        self.out_of = null;
+    }
+
+    /// `dev`, or `a shell`, as the titles and the row that starts it say it.
+    fn name(self: *const New) []const u8 {
+        return if (self.what.tag == .role) self.what.text() else "a shell";
+    }
+};
 const start_wait = 400;
 /// A program that ends within this, with no session heard of, did not start.
 const start_failed = 15_000;
@@ -223,6 +262,12 @@ const Listed = struct {
         return Thing.before({}, a.thing, b.thing);
     }
 };
+
+/// The list as a host that takes over is told of it. What he had chosen and the folder he was in
+/// are not carried, so where a new agent starts is the list before it again.
+fn carried(kind: List) []const u8 {
+    return @tagName(if (kind == .places) .roles else kind);
+}
 
 /// Sorts the rows and hands each section its own, in the order of `names`.
 fn sectioned(arena: std.mem.Allocator, names: []const []const u8, found: []Listed) []const list_zig.Section {
@@ -401,6 +446,10 @@ const LaunchFact = struct {
 };
 const launch_version = 1;
 
+/// What `boxstep roles --json` says: the roles a session can be started in.
+const RolesFact = struct { version: u32 = 0, roles: []const []const u8 = &.{} };
+const roles_version = 1;
+
 /// How long an agent may be quiet, in ms, with an answer it was sent not in the store.
 const sent_wait = 5000;
 /// The shape of the cursor on a line of the card's, as DECSCUSR numbers them. INVARIANT: BOX-15 AC40. It does not blink.
@@ -457,11 +506,16 @@ const Job = struct {
         line,
         /// What starts an agent.
         launch,
+        /// The roles a new agent can have.
+        roles,
+        /// The folders in one. The host's own, and not a run of boxstep.
+        folders,
 
         /// A query that takes longer than this, in ms, is ended. INVARIANT: a change never is.
         fn limit(kind: Kind) ?i64 {
             return switch (kind) {
-                .overview, .card => 10_000,
+                .overview, .card, .roles => 10_000,
+                .folders => 60_000, // macOS may be asking him whether it may be read
                 .line, .launch => 5_000,
                 .change => null,
             };
@@ -606,7 +660,7 @@ const Host = struct {
     listed: ?List = null,
     /// What he has done in each list. It is kept while he is in a row he went into; a list he
     /// opens afresh starts on its first row.
-    list_state: [3]list_zig.State = .{ .{}, .{}, .{} },
+    list_state: [std.enums.values(List).len]list_zig.State = @splat(.{}),
     /// The agent the view is of, as its row in the agents list names it.
     viewed: list_zig.Id = .{},
     /// A terminal a host of a version before ran a list or a card in: hung up on once this host
@@ -625,6 +679,11 @@ const Host = struct {
     naming: ?Naming = null,
     /// One at a time: a second press while one is on its way does nothing.
     starting: ?Starting = null,
+    new: New = .{},
+    /// The roles boxstep last named, whether they are to be asked for, and whether that failed.
+    roles: ?std.json.Parsed(RolesFact) = null,
+    roles_due: bool = false,
+    roles_failed: bool = false,
     /// The keys page is drawn over the terminal in view.
     keys_page: bool = false,
     /// Inside a bracketed paste, and how much of the mark that ends it has come.
@@ -849,7 +908,7 @@ const Host = struct {
         const default = [_:null]?[*:0]const u8{shell()};
         const run = argv orelse &default;
         var agent: [64:0]u8 = @splat(0);
-        @memcpy(agent[0..meant.len], meant.text());
+        if (meant.tag == .agent) @memcpy(agent[0..meant.len], meant.text());
         const started = pty.spawn(.{
             .argv = run,
             .folder = ws.folder.z(),
@@ -1212,8 +1271,7 @@ const Host = struct {
             .up => self.goUp(),
             .close => self.askClose(),
             .rename => self.askName(),
-            // Taken, so the map is boxstep's whole; the new agent list of BOX-17 is not built yet.
-            .agent => {},
+            .agent => if (self.listed == .roles or self.listed == .places) self.leaveList() else self.openRoles(true),
         }
     }
 
@@ -1842,6 +1900,8 @@ const Host = struct {
             .threads => self.threadsModel(arena),
             .agents => self.agentsModel(arena),
             .agent => self.viewModel(arena),
+            .roles => self.rolesModel(arena),
+            .places => self.placesModel(arena),
         };
     }
 
@@ -1903,9 +1963,9 @@ const Host = struct {
     /// The agents list: every agent the store gave, every session it does not name, and every
     /// workspace with no agent, so each can be reached from here.
     fn agentsModel(self: *const Host, arena: std.mem.Allocator) list_zig.Model {
-        const names = [_][]const u8{ row_zig.pin_mark ++ " pinned", "ready for you", "the rest", "no agent" };
+        const names = [_][]const u8{ row_zig.pin_mark ++ " pinned", "ready for you", "the rest", "no agent", "" };
         const agents: []const AgentFact = if (self.facts) |facts| facts.value.agents else &.{};
-        const found = arena.alloc(Listed, agents.len + self.terms.len + self.workspaces.len) catch return .{ .title = "agents", .sections = &.{}, .empty = self.emptyText("no agents") };
+        const found = arena.alloc(Listed, agents.len + self.terms.len + self.workspaces.len + 1) catch return .{ .title = "agents", .sections = &.{}, .empty = self.emptyText("no agents") };
         var n: usize = 0;
         for (agents) |agent| {
             if (n == found.len) break;
@@ -1925,9 +1985,9 @@ const Host = struct {
         }
         for (self.terms) |term| {
             if (n == found.len) break;
-            if (term.session_len == 0 or term.leaving or self.agentOf(term) != null) continue;
+            if (!term.isAgents() or term.leaving or self.agentOf(term) != null) continue;
             found[n] = self.agentRow(arena, .{
-                .name = term.name[0..term.name_len],
+                .name = self.nameOf(term),
                 .term = term,
                 .doing = self.wordOf(term),
                 .since = @floatFromInt(term.since),
@@ -1958,7 +2018,18 @@ const Host = struct {
             };
             n += 1;
         }
-        return .{ .title = "agents", .what_most = 48, .sections = sectioned(arena, &names, found[0..n]), .empty = self.emptyText("no agents") };
+        // INVARIANT: "not known" is never said as none, and this row must not hide it.
+        const unknown = if (n == 0) self.emptyText("") else "";
+        // Until the store has first been heard from the row is not there: the cursor would be on it.
+        if (n < found.len and (self.facts != null or self.facts_failed)) {
+            found[n] = .{
+                .section = 4,
+                .thing = .{ .pinned = false, .order = 0, .said = "", .about = "" },
+                .row = .{ .id = list_zig.Id.of(.new, "new", 0), .who = "new agent \u{2192}", .finds = .{ "new agent", "" }, .can_open = true },
+            };
+            n += 1;
+        }
+        return .{ .title = "agents", .title_right = unknown, .what_most = 48, .sections = sectioned(arena, &names, found[0..n]), .empty = self.emptyText("no agents") };
     }
 
     const AgentRow = struct {
@@ -2023,7 +2094,12 @@ const Host = struct {
             // Left clears what was typed to find; with nothing typed it leaves the list, and
             // an agent's view for the list it is under.
             .out => if (!list_zig.out(state)) {
-                if (kind == .agent) self.leaveView() else self.leaveList();
+                switch (kind) {
+                    .agent => self.leaveView(),
+                    .roles => self.leaveRoles(),
+                    .places => self.leavePlace(),
+                    else => self.leaveList(),
+                }
             },
             .in => {
                 const row = list_zig.current(arena.allocator(), model, state) orelse return;
@@ -2067,6 +2143,24 @@ const Host = struct {
                 self.view(std.mem.indexOfScalar(*Term, self.terms, term) orelse return);
             },
             .workspace => if (self.workspaceNamed(row.id.text())) |ws| self.viewWorkspace(ws),
+            .new => {
+                list_zig.acted(&self.list_state[@backingInt(kind)]); // left from there is this row
+                self.openRoles(false);
+            },
+            .role, .shell => {
+                list_zig.acted(&self.list_state[@backingInt(kind)]);
+                self.new.what = row.id;
+                self.showPlaces(list_zig.Id.of(.place, self.terms[self.active].workspace.name.slice(), 0));
+            },
+            .place => if (self.workspaceNamed(row.id.text())) |ws| self.startNew(ws, ws.folder),
+            .more => self.walk(self.new.home, null),
+            .folder => for (self.new.folders) |name| {
+                if (!list_zig.Id.hashed(.folder, name).same(row.id)) continue;
+                const at = self.new.path orelse return;
+                const into = sys.Path.from("{s}{s}{s}", .{ at.slice(), if (at.len == 1) "" else "/", name }) catch return self.say("that folder's path is too long");
+                return self.walk(into, null);
+            },
+            .start => self.startNew(null, self.new.path orelse return),
             .none => {},
         }
     }
@@ -2091,30 +2185,36 @@ const Host = struct {
         var job = self.take(.launch);
         defer job.said.deinit();
         self.dirty = true;
-        const agent = self.starting.?.agent;
+        const one = self.starting.?;
         self.starting = null;
-        const why = self.openAgent(agent, how, job.said.slice()) orelse return;
-        self.sayNotStarted(agent.text(), why);
+        const why = self.openAgent(one, how, job.said.slice()) orelse return;
+        self.sayNotStarted(one.agent.text(), why);
     }
 
     /// Returns why it was not started, or null when its program is running.
-    fn openAgent(self: *Host, agent: list_zig.Id, how: Ended, said: []const u8) ?[]const u8 {
+    fn openAgent(self: *Host, one: Starting, how: Ended, said: []const u8) ?[]const u8 {
         if (!how.ok) return self.refusedBy("launch", how, said);
         const parsed = std.json.parseFromSlice(LaunchFact, alloc, said, .{ .ignore_unknown_fields = true, .allocate = .alloc_always }) catch return "boxstep did not say what to run";
         defer parsed.deinit();
         const what = parsed.value;
         if (what.version != launch_version or what.run.len == 0 or what.folder.len == 0) return "boxstep did not say what to run";
+        const term = self.openIn(if (one.in.len > 0) one.in.text() else what.workspace, what.folder, what.run, false, one.agent) orelse return "the host could not start a terminal";
+        self.starting = .{ .agent = one.agent, .in = one.in, .term = term, .show_at = now() + start_wait };
+        return null;
+    }
+
+    /// Opens a terminal in the workspace of that name, or else in the folder's, making it when
+    /// there is none.
+    fn openIn(self: *Host, named: ?[]const u8, folder: []const u8, run: []const []const u8, show: bool, meant: list_zig.Id) ?*Term {
         const there = self.workspaces.len;
-        const ws = self.workspaceFor(what.workspace, what.folder) orelse return "the host could not make its workspace";
-        const term = self.openRunning(ws, what.run, false, agent) orelse {
+        const ws = self.workspaceFor(named, folder) orelse return null;
+        return self.openRunning(ws, run, show, meant) orelse {
             if (self.workspaces.len > there) {
                 self.workspaces = self.workspaces[0..there];
                 alloc.destroy(ws);
             }
-            return "the host could not start a terminal";
+            return null;
         };
-        self.starting = .{ .agent = agent, .term = term, .show_at = now() + start_wait };
-        return null;
     }
 
     /// The agent's workspace, made again when it is gone. For an agent that has been in none, the
@@ -2124,8 +2224,12 @@ const Host = struct {
         for (self.workspaces) |ws| {
             if (std.mem.eql(u8, ws.folder.slice(), folder)) return ws;
         }
-        const base = std.fs.path.basename(folder);
-        const name = if (validName(base)) base else "home";
+        // What a name can't have becomes `-`.
+        var made: [64]u8 = undefined;
+        const base = std.mem.trimStart(u8, std.fs.path.basename(folder), ".");
+        const plain = made[0..@min(base.len, made.len)];
+        for (plain, base[0..plain.len]) |*to, ch| to.* = if (std.ascii.isAlphanumeric(ch) or ch == '-' or ch == '_' or ch == '.') ch else '-';
+        const name = if (validName(plain)) plain else "home";
         if (self.workspaceNamed(name) == null) return self.addWorkspace(name, folder);
         for (2..100) |n| {
             var buf: [80]u8 = undefined;
@@ -2157,6 +2261,215 @@ const Host = struct {
         // A row full to its last column runs on into the next.
         while (row > 1 and grid[(row - 1) * cols - 1].char != ' ') row -= 1;
         return std.mem.trim(u8, screen_zig.cellsText(grid[(row - 1) * cols ..][0..wide], buf), " ");
+    }
+
+    // ---- a new agent, or a shell: what, then where (BOX-17 AC44 to AC49)
+
+    /// Draws the list of roles, on its first row.
+    fn openRoles(self: *Host, by_key: bool) void {
+        self.closeCard();
+        self.new.by_key = by_key;
+        self.list_state[@backingInt(List.roles)] = .{};
+        self.roles_due = true; // the ones it has are shown meanwhile
+        self.showList(.roles);
+    }
+
+    /// Left from the roles: where he opened them from.
+    fn leaveRoles(self: *Host) void {
+        if (self.new.by_key) return self.leaveList();
+        self.showList(.agents); // its cursor is on the row he went in by
+    }
+
+    fn rolesModel(self: *const Host, arena: std.mem.Allocator) list_zig.Model {
+        const roles: []const []const u8 = if (self.roles) |parsed| parsed.value.roles else &.{};
+        var model: list_zig.Model = .{ .title = "new agent", .sections = &.{} };
+        // Until they are known there are no rows: the cursor would be on the shell.
+        if (self.roles == null and !self.roles_failed) return model;
+        if (roles.len == 0 and self.roles_failed) model.title_right = "roles not known: host.log says why";
+        const rows = arena.alloc(list_zig.Row, roles.len) catch return model;
+        var n: usize = 0;
+        for (roles) |role| {
+            const id = list_zig.Id.of(.role, role, 0);
+            if (role.len == 0 or id.len < role.len) continue; // no name to start it by
+            rows[n] = .{ .id = id, .who = role, .finds = .{ role, "" }, .name = role, .can_open = true };
+            n += 1;
+        }
+        const alone = arena.dupe(list_zig.Row, &.{.{ .id = list_zig.Id.of(.shell, "shell", 0), .who = "shell", .finds = .{ "shell", "" }, .can_open = true }}) catch return model;
+        model.sections = arena.dupe(list_zig.Section, &.{ .{ .name = "role", .rows = rows[0..n] }, .{ .rows = alone } }) catch &.{};
+        return model;
+    }
+
+    fn endRoles(self: *Host, how: Ended) void {
+        var job = self.take(.roles);
+        defer job.said.deinit();
+        self.dirty = true;
+        self.roles_failed = true;
+        if (!how.ok) {
+            _ = self.refusedBy("roles", how, job.said.slice());
+            return;
+        }
+        const parsed = std.json.parseFromSlice(RolesFact, alloc, job.said.slice(), .{ .ignore_unknown_fields = true, .allocate = .alloc_always }) catch return;
+        if (parsed.value.version != roles_version) return parsed.deinit();
+        if (self.roles) |old| old.deinit();
+        self.roles = parsed;
+        self.roles_failed = false;
+    }
+
+    /// Draws the list of places to start it in: the workspaces.
+    fn showPlaces(self: *Host, on: list_zig.Id) void {
+        self.stopReading();
+        self.new.forget();
+        self.new.path = null;
+        self.new.home = sys.homeDir() orelse sys.Path.from("/", .{}) catch unreachable;
+        self.list_state[@backingInt(List.places)] = .{ .cursor = on, .fresh = false };
+        self.showList(.places);
+    }
+
+    /// Draws a folder: starting in it, and the folders in it. `out_of` is the one he came up from.
+    fn walk(self: *Host, path: sys.Path, out_of: ?list_zig.Id) void {
+        self.stopReading();
+        self.new.forget();
+        self.new.path = path;
+        self.new.out_of = out_of;
+        self.list_state[@backingInt(List.places)] = .{};
+        self.dirty = true;
+        const slot = self.running(.folders);
+        slot.* = self.begin(.{ .folders = self.new.path.?.z() });
+        if (slot.* == null) self.new.read = true;
+    }
+
+    /// A folder he has left is not waited for.
+    fn stopReading(self: *Host) void {
+        const slot = self.running(.folders);
+        if (slot.*) |*job| self.abandon(job);
+        slot.* = null;
+    }
+
+    fn endFolders(self: *Host, how: Ended) void {
+        var job = self.take(.folders);
+        defer job.said.deinit();
+        const new = &self.new;
+        self.dirty = true;
+        new.read = true;
+        defer new.out_of = null;
+        const path = new.path orelse return;
+        if (how.ok) take: {
+            const text = alloc.dupe(u8, job.said.slice()) catch break :take;
+            const names = alloc.alloc([]const u8, std.mem.countScalar(u8, text, 0)) catch {
+                alloc.free(text);
+                break :take;
+            };
+            var it = std.mem.splitScalar(u8, text, 0);
+            for (names) |*name| name.* = it.next().?;
+            std.mem.sort([]const u8, names, {}, struct {
+                fn before(_: void, a: []const u8, b: []const u8) bool {
+                    return switch (std.ascii.orderIgnoreCase(a, b)) {
+                        .lt => true,
+                        .gt => false,
+                        .eq => std.mem.lessThan(u8, a, b),
+                    };
+                }
+            }.before);
+            new.folders = names;
+            new.folders_text = text;
+        } else if (self.listed == .places) {
+            var arena = std.heap.ArenaAllocator.init(alloc);
+            defer arena.deinit();
+            self.say(std.fmt.allocPrint(arena.allocator(), "the folders in {s} can't be read", .{self.tilde(arena.allocator(), path.slice())}) catch "its folders can't be read");
+        }
+        const state = &self.list_state[@backingInt(List.places)];
+        if (new.out_of) |id| if (state.fresh) {
+            state.* = .{ .cursor = id, .fresh = false };
+        };
+    }
+
+    /// Left from a place: up one folder, on the one he was in; from the home folder the
+    /// workspaces, and from those the roles.
+    fn leavePlace(self: *Host) void {
+        const path = self.new.path orelse return self.showList(.roles); // on the row he went in by
+        if (path.len <= self.new.home.len) return self.showPlaces(list_zig.Id.of(.more, "more", 0));
+        const up = std.fs.path.dirname(path.slice()) orelse "/";
+        self.walk(sys.Path.from("{s}", .{up}) catch unreachable, list_zig.Id.hashed(.folder, std.fs.path.basename(path.slice())));
+    }
+
+    /// A path as he would write it: his home folder is `~`.
+    fn tilde(self: *const Host, arena: std.mem.Allocator, path: []const u8) []const u8 {
+        const home = self.new.home.slice();
+        if (home.len < 2 or !std.mem.startsWith(u8, path, home)) return path;
+        const rest = path[home.len..];
+        if (rest.len > 0 and rest[0] != '/') return path;
+        return std.fmt.allocPrint(arena, "~{s}", .{rest}) catch path;
+    }
+
+    fn placesModel(self: *const Host, arena: std.mem.Allocator) list_zig.Model {
+        const new = &self.new;
+        var model: list_zig.Model = .{ .title = std.fmt.allocPrint(arena, "start {s} in", .{new.name()}) catch "start in", .sections = &.{} };
+        if (new.path) |path| {
+            model.title_right = self.tilde(arena, path.slice());
+            // On the way up there are no rows until they are read: the cursor is to be on the
+            // folder he was in, and never meanwhile on the row that starts something.
+            if (new.out_of != null and !new.read) return model;
+            const start_row = arena.dupe(list_zig.Row, &.{.{
+                .id = list_zig.Id.of(.start, "start", 0),
+                .who = std.fmt.allocPrint(arena, "start {s} here \u{2192}", .{new.name()}) catch "start here",
+                .can_open = true,
+                .starts = true,
+            }}) catch return model;
+            const rows = arena.alloc(list_zig.Row, new.folders.len) catch return model;
+            for (rows, new.folders) |*row, name| row.* = .{
+                .id = list_zig.Id.hashed(.folder, name),
+                .who = std.fmt.allocPrint(arena, "{s} \u{2192}", .{name}) catch name,
+                .finds = .{ name, "" },
+                .name = name,
+                .can_open = true,
+            };
+            model.sections = arena.dupe(list_zig.Section, &.{ .{ .rows = start_row }, .{ .name = "folders", .rows = rows } }) catch &.{};
+            return model;
+        }
+        const rows = arena.alloc(list_zig.Row, self.workspaces.len) catch return model;
+        var n: usize = 0;
+        for (self.workspaces) |ws| {
+            const stays = for (self.terms) |term| {
+                if (term.workspace == ws and !term.leaving) break true;
+            } else false;
+            if (!stays) continue;
+            rows[n] = .{
+                .id = list_zig.Id.of(.place, ws.name.slice(), 0),
+                .who = ws.name.slice(),
+                .what = self.tilde(arena, ws.folder.slice()),
+                .tail = if (ws == self.terms[self.active].workspace) "here" else "",
+                .finds = .{ ws.name.slice(), "" },
+                .name = ws.name.slice(),
+                .can_open = true,
+                .starts = true,
+            };
+            n += 1;
+        }
+        const more = arena.dupe(list_zig.Row, &.{.{ .id = list_zig.Id.of(.more, "more", 0), .who = "another folder \u{2192}", .finds = .{ "another folder", "" }, .can_open = true }}) catch return model;
+        model.sections = arena.dupe(list_zig.Section, &.{ .{ .name = "workspaces", .rows = rows[0..n] }, .{ .rows = more } }) catch &.{};
+        return model;
+    }
+
+    /// Starts what he chose, in a workspace, or in a folder and so in that folder's workspace. A
+    /// shell opens at once; for an agent the core says what to run.
+    fn startNew(self: *Host, ws: ?*Workspace, in: sys.Path) void {
+        if (self.starting != null) return;
+        const what = self.new.what;
+        var buf: [c.PATH_MAX]u8 = undefined;
+        const real = sys.realpath(in.z(), &buf) orelse return self.sayNotStarted(self.new.name(), "its folder is gone");
+        const folder = std.mem.sliceTo(real, 0);
+        const named = if (ws) |one| one.name.slice() else null;
+        if (what.tag != .role) {
+            if (self.openIn(named, folder, &.{}, true, .{}) == null) self.sayNotStarted("a shell", "the host could not start a terminal");
+            return;
+        }
+        var role: [64:0]u8 = @splat(0);
+        @memcpy(role[0..what.len], what.text());
+        const argv = [_:null]?[*:0]const u8{ "boxstep", "launch", "--role", &role, "--in", real, "--json" };
+        const slot = self.running(.launch);
+        slot.* = self.start(&argv);
+        if (slot.* == null) return self.sayNotStarted(what.text(), "the host could not run boxstep");
+        self.starting = .{ .agent = what, .in = if (named) |name| list_zig.Id.of(.place, name, 0) else .{} };
     }
 
     // ---- an agent's view
@@ -2208,7 +2521,7 @@ const Host = struct {
     fn viewedName(self: *const Host) []const u8 {
         const who = self.agentOfId(self.viewed);
         if (who.fact) |fact| return fact.handle;
-        if (who.term) |term| return term.name[0..term.name_len];
+        if (who.term) |term| return self.nameOf(term);
         return self.viewed.key[0..self.viewed.len];
     }
 
@@ -2414,7 +2727,7 @@ const Host = struct {
             }
         }
         for (facts.value.agents) |agent| {
-            if ((agent.session == null or term.session_len == 0) and term.meant.tag != .none and std.mem.eql(u8, agent.handle, term.meant.text())) return agent;
+            if ((agent.session == null or term.session_len == 0) and term.meant.tag == .agent and std.mem.eql(u8, agent.handle, term.meant.text())) return agent;
         }
         return null;
     }
@@ -2422,6 +2735,7 @@ const Host = struct {
     /// What an agent's terminal is called: the agent's name. A shell's is its program's.
     fn nameOf(self: *const Host, term: *const Term) []const u8 {
         if (self.agentOf(term)) |agent| return agent.handle;
+        if (term.meant.tag == .role) return term.meant.text(); // until the store has named it
         return term.name[0..term.name_len];
     }
 
@@ -2625,6 +2939,12 @@ const Host = struct {
 
     /// Starts `boxstep` with these words, with what it prints going into a pipe the loop watches.
     fn start(self: *Host, argv: [*:null]const ?[*:0]const u8) ?Job {
+        return self.begin(.{ .boxstep = argv });
+    }
+
+    const Work = union(enum) { boxstep: [*:null]const ?[*:0]const u8, folders: [*:0]const u8 };
+
+    fn begin(self: *Host, work: Work) ?Job {
         var ends: [2]c_int = undefined;
         if (c.pipe(&ends) != 0) return null;
         sys.closeOnExec(ends[0]);
@@ -2633,7 +2953,10 @@ const Host = struct {
         if (pid == 0) {
             _ = c.dup2(ends[1], 1);
             _ = c.dup2(ends[1], 2); // a failure's last line is the reason the operator gets
-            _ = sys.execvp("boxstep", argv);
+            switch (work) {
+                .boxstep => |argv| _ = sys.execvp("boxstep", argv),
+                .folders => |path| c._exit(if (sys.printFolders(path)) |_| 0 else |_| 1),
+            }
             c._exit(127);
         }
         _ = c.close(ends[1]);
@@ -2663,6 +2986,8 @@ const Host = struct {
             .card => self.endCard(how),
             .line => self.endLine(how),
             .launch => self.endLaunch(how),
+            .roles => self.endRoles(how),
+            .folders => self.endFolders(how),
         }
     }
 
@@ -2849,7 +3174,8 @@ const Host = struct {
         if (self.starting) |one| if (one.term != null and now() >= one.show_at) {
             self.starting = null;
             // He is shown it while he is still where he started it from.
-            if (self.listed == .agent and self.viewed.same(one.agent)) self.view(std.mem.indexOfScalar(*Term, self.terms, one.term.?).?);
+            const still = if (one.agent.tag == .agent) self.listed == .agent and self.viewed.same(one.agent) else self.listed == .places and self.new.what.same(one.agent);
+            if (still) self.view(std.mem.indexOfScalar(*Term, self.terms, one.term.?).?);
         };
         for (Job.kinds) |kind| {
             const job = &(self.running(kind).* orelse continue);
@@ -2867,6 +3193,13 @@ const Host = struct {
                 self.orphans_len += 1;
             }
             self.endJob(kind, .{ .ok = false, .how = "did not finish, and was killed" });
+        }
+        if (self.roles_due and self.running(.roles).* == null) {
+            self.roles_due = false;
+            const argv = [_:null]?[*:0]const u8{ "boxstep", "roles", "--json" };
+            const slot = self.running(.roles);
+            slot.* = self.start(&argv);
+            if (slot.* == null) self.roles_failed = true;
         }
         if (self.running(.change).* == null and self.changes_len > 0) {
             const next = self.changes[0];
@@ -3185,14 +3518,14 @@ const Host = struct {
         handover.putNumber(&out, 0);
         // From here on the file is pairs of a name and a value, so that a later version adds
         // names and no positions: `term.<id>.<what>`.
-        handover.putNumber(&out, @intCast(self.terms.len * 4 + 8));
+        handover.putNumber(&out, @intCast(self.terms.len * 5 + 8));
         // What the store last said, so the row does not go to `?` and back.
         handover.put(&out, "overview");
         handover.put(&out, if (self.facts_failed) "" else self.facts_text);
         // The list that is drawn, or the card with the list he came to it from, and where back
         // goes. Where the cursor was in a list is not carried, nor what was typed on a card.
         handover.put(&out, "list");
-        handover.put(&out, if (self.listed) |kind| @tagName(kind) else "");
+        handover.put(&out, if (self.listed) |kind| carried(kind) else "");
         handover.put(&out, "viewed");
         handover.put(&out, self.viewed.key[0..self.viewed.len]);
         handover.put(&out, "viewed_term");
@@ -3203,7 +3536,7 @@ const Host = struct {
         handover.put(&out, "card_thread");
         handover.put(&out, if (self.card) |*card| card.id.text() else "");
         handover.put(&out, "card_from");
-        handover.put(&out, if (self.card != null and self.card.?.from != null) @tagName(self.card.?.from.?) else "");
+        handover.put(&out, if (self.card != null and self.card.?.from != null) carried(self.card.?.from.?) else "");
         handover.put(&out, "on");
         handover.putNumber(&out, if (self.on) |term| @intCast(term.pty.id) else 0);
         for (self.terms) |term| {
@@ -3215,7 +3548,9 @@ const Host = struct {
             handover.put(&out, std.fmt.bufPrint(&key, "term.{d}.visited", .{term.pty.id}) catch unreachable);
             handover.putNumber(&out, @intCast(term.visited));
             handover.put(&out, std.fmt.bufPrint(&key, "term.{d}.meant", .{term.pty.id}) catch unreachable);
-            handover.put(&out, term.meant.text());
+            handover.put(&out, if (term.meant.tag == .agent) term.meant.text() else "");
+            handover.put(&out, std.fmt.bufPrint(&key, "term.{d}.role", .{term.pty.id}) catch unreachable);
+            handover.put(&out, if (term.meant.tag == .role) term.meant.text() else "");
         }
         if (out.failed) return "the host is out of memory";
         if (!sys.writeFile(&file, out.slice())) return "the host could not write its state down";
@@ -3359,10 +3694,11 @@ const Host = struct {
                     viewed_name = text;
                     continue;
                 }
-                if (std.mem.startsWith(u8, key, "term.") and std.mem.endsWith(u8, key, ".meant")) {
-                    const id = std.fmt.parseInt(u64, key["term.".len .. key.len - ".meant".len], 10) catch continue;
+                if (std.mem.startsWith(u8, key, "term.") and (std.mem.endsWith(u8, key, ".meant") or std.mem.endsWith(u8, key, ".role"))) {
+                    const dot = std.mem.lastIndexOfScalar(u8, key, '.').?;
+                    const id = std.fmt.parseInt(u64, key["term.".len..@max(dot, "term.".len)], 10) catch continue;
                     if (self.termWith(id)) |term| if (text.len > 0) {
-                        term.meant = list_zig.Id.of(.agent, text, 0);
+                        term.meant = list_zig.Id.of(if (key[dot + 1] == 'r') .role else .agent, text, 0);
                     };
                     continue;
                 }
@@ -3410,6 +3746,7 @@ const Host = struct {
             self.on = term;
             if (self.terms[self.active] == self.leftover) self.active = i;
         }
+        self.roles_due = self.listed == .roles or card_from == .roles;
         // A view is of an agent: one handed over with none named is the list it is under.
         if (viewed_name.len > 0 or viewed_term != 0) self.viewed = list_zig.Id.of(.agent, viewed_name, viewed_term);
         if (self.viewed.tag == .none) {
@@ -3629,7 +3966,11 @@ const Host = struct {
         }
         // A list is named where the workspace is, and an agent's view by its agent; a card is a
         // thread's, and reads as the threads list does.
-        const where = if (self.listed) |kind| (if (kind == .agent) self.viewedName() else @tagName(kind)) else if (self.card != null) "threads" else active.workspace.name.slice();
+        const where = if (self.listed) |kind| (switch (kind) {
+            .agent => self.viewedName(),
+            .roles, .places => "new agent",
+            else => @tagName(kind),
+        }) else if (self.card != null) "threads" else active.workspace.name.slice();
         _ = row_zig.draw(row, where, cells[0..n], right);
     }
 

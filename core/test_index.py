@@ -633,6 +633,27 @@ class CommandTest(unittest.TestCase):
         self.assertEqual(self.boxstep("launch", "nobody", "--json").returncode, 1)
         self.assertEqual(self.boxstep("launch", "dev").returncode, 2)
 
+    def test_roles_are_those_a_session_can_be_started_in(self):
+        self.assertEqual(json.loads(self.boxstep("roles", "--json").stdout), {"version": 1, "roles": []})
+        self.role("qa", "dev", "not a role")
+        self.assertEqual(json.loads(self.boxstep("roles", "--json").stdout)["roles"], ["dev", "qa"])
+
+    def test_launch_says_what_starts_a_new_agent_in_a_folder(self):
+        self.role("dev")
+        home = os.path.realpath(self.tmp.name)
+        os.mkdir(os.path.join(home, "my app"))
+        def launch(folder):
+            return json.loads(self.boxstep("launch", "--role", "dev", "--in", folder, "--json").stdout)
+        self.assertEqual(launch(os.path.join(self.tmp.name, "my app")), {
+            "version": 1, "handle": None, "run": ["claude", "--agent", "dev", "--name", "dev-my-app"],
+            "workspace": None, "folder": os.path.join(home, "my app")})
+        self.assertEqual(launch(home)["run"][-1], "dev")
+        for args, why in ((("ops", home), "no harness here has a role called ops"), (("dev", "/nonexistent/x"), "there is no folder /nonexistent/x")):
+            res = self.boxstep("launch", "--role", args[0], "--in", args[1], "--json")
+            self.assertEqual((res.returncode, res.stdout, res.stderr.strip()), (3, "", "refused, nothing written: " + why))
+        self.assertEqual(self.boxstep("launch", "--role", "dev", "--json").returncode, 2)
+        self.assertEqual(self.boxstep("launch", "--role", "--json").returncode, 2)
+
     def test_a_session_started_for_an_agent_is_that_agent(self):
         self.ran("a", "dev")
         self.hook(hook_event_name="SessionStart", session_id="b", source="startup", agent_type="dev")

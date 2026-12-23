@@ -1833,14 +1833,12 @@ time.sleep(60)
         w.type(b"echo typed-$((7 + 7))\n")
         w.until("typed-14")
 
-    def test_the_keys_not_built_yet_are_taken_and_alt_left_is_the_programs(self):
+    def test_alt_left_is_the_programs(self):
         w = self.window()
         w.until("ready$")
         w.type(b"cat -v\n")
         time.sleep(0.3)
         w.type(b"a")
-        w.type(ALT + b"a")  # a new agent: in the map, nothing to do yet
-        w.type(PREFIX + b"a")
         w.type(b"b")
         w.type(ALT_LEFT)  # BOX-18 AC7: alt+left is not a key of boxstep's
         w.type(b"c\n")
@@ -2455,14 +2453,16 @@ time.sleep(60)
             " agents",
             "─" * 80,
             " ready for you",
-            " > ops     not here  asked 9m",  # AC16; its session is in no terminal of this host
+            " > ops   not here  asked 9m",  # AC16; its session is in no terminal of this host
             "",
             " the rest",  # AC7: whatever its word
-            "   dev               working <1m   work   here",  # AC17, and AC18: its threads are the other list's
-            "   qa      not here",
+            "   dev             working <1m   work   here",  # AC17, and AC18: its threads are the other list's
+            "   qa    not here",
             "",
             " no agent",  # AC8
             "   other",
+            "",
+            "   new agent →",  # BOX-17 AC42
         ])
         w.type(RIGHT)  # BOX-13 AC1: an agent's view opens, with a terminal here or without
         w.until(" > #1")
@@ -2472,13 +2472,13 @@ time.sleep(60)
         rows = w.until("paused")
         self.assertEqual(self.body(rows)[2:5], [
             " ready for you",  # AC6, AC18: paused, with threads that ask, is one row
-            " > ops     not here  asked 9m",
-            "   dev               paused <1m   work   here",
+            " > ops   not here  asked 9m",
+            "   dev             paused <1m   work   here",
         ])
         self.assertRegex(rows[-1], edge(" agents", "4"))
         w.type(DOWN + b"k")  # AC13: the agent under the cursor
         rows = w.until("◆ pinned", wait=5)
-        self.assertEqual(self.body(rows)[2:4], [" ◆ pinned", " > dev               paused <1m   work   here"])
+        self.assertEqual(self.body(rows)[2:4], [" ◆ pinned", " > dev             paused <1m   work   here"])
         w.type(b"k")
         self.until_gone(w, "◆ pinned")
         w.type(b"/")
@@ -2499,7 +2499,7 @@ time.sleep(60)
         w.until("working")
         self.ctl("status", "1", "s1", "idle")  # BOX-12 AC22: under a list its terminal is not in view
         rows = w.until(edge(" agents", "1"))
-        self.assertEqual(self.body(rows)[2:], [" ready for you", " > dev     ready <1m   work   here"])
+        self.assertEqual(self.body(rows)[2:], [" ready for you", " > dev     ready <1m   work   here", "", "   new agent →"])
         w.type(LEFT)
         w.until(edge(" work [dev]", ""))  # now he has looked
 
@@ -2556,7 +2556,7 @@ time.sleep(60)
         self.assertEqual(w.later(), rows)  # BOX-16 AC4, AC25: nothing, and no word about it
         w.type(ALT + b"1")
         rows = w.until("no agent")
-        self.assertEqual(self.body(rows), [" agents", "─" * 80, " no agent", " > work"])
+        self.assertEqual(self.body(rows), [" agents", "─" * 80, " no agent", " > work", "", "   new agent →"])
         self.assertEqual(rows[-2], " ↑↓ move   → open   ← back   / find")  # BOX-16 AC6
         w.type(b"k")
         self.assertEqual(w.later(), rows)
@@ -3208,7 +3208,7 @@ hook() { echo "{\\"hook_event_name\\": \\"$1\\", \\"session_id\\": \\"new$$\\", 
 ROLE=$2
 hook SessionStart '"source": "startup"'
 trap 'hook SessionEnd "\\"reason\\": \\"other\\""; exit' HUP EXIT
-echo "up-$*-in-$BOXSTEP_WORKSPACE-$(basename $PWD)-for-$BOXSTEP_AGENT"
+echo "up-$*-in-$BOXSTEP_WORKSPACE-$(basename "$PWD")-for-$BOXSTEP_AGENT"
 while read line; do [ "$line" = exit ] && exit; echo "heard-$line"; done
 """))
         os.chmod(path, 0o755)
@@ -3369,6 +3369,205 @@ while read line; do [ "$line" = exit ] && exit; echo "heard-$line"; done
         w.type(RIGHT)
         w.until(edge(" work  sh [dev]", ""))
 
+    # ---- a new agent, a new shell, a new workspace (BOX-17 AC42 to AC49)
+
+    def newcomers(self, *folders, **size):
+        """Two roles, folders in the home folder, and a window with two workspaces: work, and errands."""
+        self.harness(role="qa")
+        self.harness(role="dev")
+        for folder in folders:
+            os.makedirs(os.path.join(self.tmp, folder))
+        os.makedirs(os.path.join(self.tmp, "errands"), exist_ok=True)
+        w = self.window(**size)
+        w.until("ready$")
+        self.ctl("workspace", "errands", os.path.join(self.tmp, "errands"), "hidden")
+        return w
+
+    def test_the_agents_list_ends_with_the_way_to_a_new_agent_and_find_reaches_it(self):
+        w = self.newcomers()
+        w.type(ALT + b"1")
+        rows = w.until("new agent →")
+        self.assertEqual(self.body(rows)[2:], [" no agent", " > work", "   errands", "", "   new agent →"])  # AC42
+        w.type(b"/new")
+        rows = w.until("find: new_")
+        self.assertEqual(self.body(rows)[2:], [" find: new_", "", " > new agent →"])  # AC43
+        w.type(b"\r")
+        rows = w.until(" > dev")
+        self.assertEqual(self.body(rows), [" new agent", "─" * 80, " role", " > dev", "   qa", "", "   shell"])  # AC44
+        self.assertEqual(rows[-2], " ↑↓ move   → open   ← back   / find")
+        self.assertRegex(rows[-1], edge(" new agent", ""))
+        self.assertEqual(self.listed(), "roles")
+        w.type(b"/sh")
+        self.assertEqual(self.body(w.until("find: sh_"))[2:], [" find: sh_", "", " > shell"])
+        w.type(LEFT)
+        w.until(" > shell")
+        w.type(LEFT)  # AC48, BOX-18 AC11: out to the row he went in by, as he left it
+        rows = w.until(" agents")
+        self.assertEqual(self.body(rows)[2:], [" find: new", "", " > new agent →"])
+
+    def test_a_role_is_started_in_the_workspace_he_picks_with_the_one_he_is_in_first(self):
+        w = self.newcomers()
+        w.type(ALT + b"a")  # AC49
+        w.until(" > dev")
+        w.type(DOWN + RIGHT)
+        rows = w.until("start qa in")
+        self.assertEqual(self.body(rows), [  # AC45, AC46
+            " start qa in", "─" * 80, " workspaces", " > work      ~/work        here", "   errands   ~/errands", "", "   another folder →"])
+        self.assertEqual(rows[-2], " ↑↓ move   → start   ← back   / find")  # AC48
+        w.type(LEFT)
+        w.until(" > qa")  # AC48: on the role's row
+        w.type(RIGHT)
+        w.until("start qa in")
+        w.type(DOWN + RIGHT)
+        w.until("up---agent qa --name qa-errands-in-errands-errands-for-")
+        w.until(edge(" errands  sh [qa]", ""))
+        self.gone([1, 2, 3])
+        self.assertIsNone(self.listed())
+        self.assertEqual([a["handle"] for a in json.loads(self.boxstep("overview", "--json"))["agents"]], ["qa"])
+
+    def test_the_key_leaves_the_lists_and_left_after_it_is_the_terminal(self):
+        w = self.newcomers()
+        w.type(ALT + b"1")
+        w.until("new agent →")
+        w.type(ALT + b"a")
+        w.until(" > dev")
+        w.type(ALT + b"a")  # BOX-18 AC11
+        w.until("ready$")
+        self.assertIsNone(self.listed())
+        w.type(ALT + b"a")
+        w.until(" > dev")
+        w.type(LEFT)
+        w.until("ready$")
+        self.assertIsNone(self.listed())
+        w.type(ALT + b"a")
+        w.until(" > dev")
+        w.type(RIGHT)
+        w.until("start dev in")
+        w.type(ALT + b"a")
+        w.until("ready$")
+        self.assertIsNone(self.listed())
+        w.type(ALT + b"/a")  # and after the prefix
+        w.until(" > dev")
+
+    def test_a_folder_is_walked_to_and_a_workspace_is_made_for_it(self):
+        w = self.newcomers("code/api/deep", "code/Web app", "code/.git", "notes")
+        open(os.path.join(self.tmp, "code", "a file"), "w").close()
+        os.symlink(os.path.join(self.tmp, "notes"), os.path.join(self.tmp, "code", "linked"))
+        w.type(ALT + b"a")
+        w.until(" > dev")
+        w.type(RIGHT)
+        w.until("another folder →")
+        w.type(DOWN + DOWN + RIGHT)
+        rows = w.until("   work →")  # AC47
+        self.assertEqual(rows[0], " start dev in" + " " * 65 + "~")
+        self.assertEqual(self.body(rows)[2:], [" > start dev here →", "", " folders", "   bin →", "   boxstep →", "   code →",
+                                               "   errands →", "   notes →", "   work →"])
+        self.assertEqual(rows[-2], " ↑↓ move   → start   ← back   / find")
+        w.type(DOWN * 3)
+        self.assertEqual(w.until(" > code →")[-2], " ↑↓ move   → open   ← back   / find")
+        w.type(RIGHT)
+        rows = w.until("   Web app →")
+        self.assertEqual(rows[0], " start dev in" + " " * 60 + "~/code")
+        self.assertEqual(self.body(rows)[2:], [" > start dev here →", "", " folders", "   api →", "   linked →", "   Web app →"])
+        w.type(LEFT)
+        w.until(" > code →")  # AC48: on the folder he was in
+        w.type(LEFT)
+        w.until(" > another folder →")
+        w.type(RIGHT)
+        w.until("   code →")
+        w.type(b"/code\r")
+        w.until("   Web app →")
+        w.type(b"/web\r")
+        rows = w.until("~/code/Web app")
+        self.assertEqual(self.body(rows)[2:], [" > start dev here →"])
+        w.type(RIGHT)
+        w.until("--name dev-Web-app-in-Web-app-Web app-for-")
+        w.until(edge(" Web-app [dev]", ""))
+        self.assertEqual([ws["name"] for ws in self.ctl("list")["workspaces"]], ["work", "errands", "Web-app"])
+
+    def test_a_folder_that_is_a_workspaces_joins_it(self):
+        w = self.newcomers()
+        w.type(ALT + b"a")
+        w.until(" > dev")
+        w.type(RIGHT)
+        w.until("another folder →")
+        w.type(DOWN + DOWN + RIGHT)
+        w.until("   errands →")
+        w.type(b"/errands\r")
+        w.until("~/errands")
+        w.type(RIGHT)
+        w.until(edge(" errands  sh [dev]", ""))
+        self.assertEqual([ws["name"] for ws in self.ctl("list")["workspaces"]], ["work", "errands"])
+
+    def test_a_shell_is_started_the_same_way(self):
+        w = self.newcomers("notes")
+        w.type(ALT + b"a")
+        w.until(" > dev")
+        w.type(b"/shell\r")
+        w.until("start a shell in")
+        w.type(DOWN + DOWN + RIGHT)
+        w.until("   notes →")
+        w.until(" > start a shell here →")
+        w.type(b"/notes\r")
+        w.until("~/notes")
+        w.type(RIGHT)
+        w.until(edge(" notes [sh]", ""))
+        w.type(b"echo in-$(basename $PWD)-$BOXSTEP_WORKSPACE-$BOXSTEP_AGENT-\n")
+        w.until("in-notes-notes--")
+
+    def test_a_new_agent_that_does_not_start_leaves_him_on_the_list_with_the_reason(self):
+        w = self.newcomers()
+        self.harness("echo 'no such model'; exit 1")
+        w.type(ALT + b"a")
+        w.until(" > dev")
+        w.type(RIGHT)
+        w.until("start dev in")
+        w.type(RIGHT)
+        rows = w.until("dev did not start: no such model")
+        self.assertIn(" > work ", "\n".join(rows))
+        self.assertEqual(self.listed(), "places")
+        self.gone([1, 2])
+
+    def test_with_no_roles_known_the_list_says_so_and_still_has_the_shell(self):
+        self.env["PATH"] = "/usr/bin:/bin"  # no boxstep there
+        w = self.window()
+        w.until("ready$")
+        w.type(ALT + b"a")
+        rows = w.until("roles not known: host.log says why")
+        self.assertEqual(self.body(rows)[2:], [" > shell"])
+        self.logged("boxstep roles could not be run (exit 127)")
+
+    def test_the_folders_are_in_reach_in_a_small_window_and_a_folder_that_cannot_be_read_is_said(self):
+        w = self.newcomers(*["many/f%02d" % n for n in range(40)], rows=12, cols=60)
+        shut = os.path.join(self.tmp, "many", "f39")
+        w.type(ALT + b"a")
+        w.until(" > dev")
+        w.type(RIGHT)
+        w.until("another folder →")
+        w.type(DOWN + DOWN + RIGHT)
+        w.until("   many →")
+        w.type(b"/many\r")
+        w.until("more below")
+        w.type(DOWN * 40)
+        rows = w.until(" > f39 →")
+        self.assertEqual(rows[-2], " ↑↓ move   → open   ← back   / find")
+        os.chmod(shut, 0o300)  # it can be entered and not read
+        self.addCleanup(lambda: os.path.isdir(shut) and os.chmod(shut, 0o700))
+        w.type(RIGHT)
+        rows = w.until("~/many/f39 can't be read")
+        self.assertIn(" > start dev here →", "\n".join(rows))
+        os.chmod(shut, 0o700)
+
+    def test_an_upgrade_where_a_new_agent_starts_is_the_list_of_roles(self):
+        w = self.newcomers()
+        w.type(ALT + b"a")
+        w.until(" > dev")
+        w.type(RIGHT)
+        w.until("start dev in")
+        self.assertEqual(self.ctl("upgrade")["upgraded"], True)
+        rows = w.until(" > dev")
+        self.assertEqual((self.listed(), rows[0]), ("roles", " new agent"))
+
     def test_the_shells_of_its_workspace_are_rows_of_the_view_and_up_from_one_lands_on_its_row(self):
         w = self.dev()
         w.type(ALT + b"c")
@@ -3414,7 +3613,7 @@ while read line; do [ "$line" = exit ] && exit; echo "heard-$line"; done
         w.until(edge(" work [sh]", "3"))
         w.type(PREFIX + b"v")  # BOX-17 AC10
         rows = w.until("no agent")
-        self.assertEqual(self.body(rows)[-2:], [" no agent", " > work"])
+        self.assertEqual(self.body(rows)[-4:], [" no agent", " > work", "", "   new agent →"])
         self.assertEqual(self.listed(), "agents")
         w.type(RIGHT)
         w.until(edge(" work [sh]", "3"))
