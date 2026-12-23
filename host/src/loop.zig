@@ -114,6 +114,13 @@ const Term = struct {
     settled: bool = true,
     /// A shell: the agent whose view he came into it from, which is where up goes from it.
     via: list_zig.Id = .{},
+    /// The agent he started it for. Until the store says which session is that agent's, this is
+    /// how its terminal is known.
+    meant: list_zig.Id = .{},
+    /// A session has run in it.
+    held: bool = false,
+    /// When it was opened, on `now`'s clock; 0 in a host that took it over from another.
+    opened: i64 = 0,
     /// What was typed and its program has not taken yet, from `owed_from` on.
     owed: render.Out = .{ .alloc = alloc },
     owed_from: usize = 0,
@@ -138,6 +145,11 @@ const Term = struct {
         self.owed.deinit();
         self.owed = .{ .alloc = alloc };
         self.owed_from = 0;
+    }
+
+    /// It is an agent's terminal, and not a shell of his: a session is in it, or is to be.
+    fn isAgents(self: *const Term) bool {
+        return self.session_len > 0 or self.meant.tag != .none;
     }
 
     /// What a key the operator pressed does to an agent's status, when no hook will say.
@@ -187,6 +199,14 @@ const Naming = struct { term: *Term, line: line_zig.State = .{} };
 
 /// The card a discuss sent him from.
 const Discussed = struct { id: list_zig.Id, from: ?List, viewed: list_zig.Id };
+
+/// An agent he started, on its way to a terminal.
+/// INVARIANT: nothing is shown until its program has run a moment, so one that can't be run
+/// leaves him where he pressed the key, with the reason on the row.
+const Starting = struct { agent: list_zig.Id, term: ?*Term = null, show_at: i64 = 0 };
+const start_wait = 400;
+/// A program that ends within this, with no session heard of, did not start.
+const start_failed = 15_000;
 
 /// How long a program he closed may take to end, in ms, before it is killed.
 const close_wait = 5000;
@@ -371,6 +391,16 @@ const Sent = struct {
         alloc.free(self.line);
     }
 };
+/// What `boxstep launch <handle> --json` says: what starts a session for an agent, and where.
+const LaunchFact = struct {
+    version: u32 = 0,
+    run: []const []const u8 = &.{},
+    /// The agent's workspace, or null for one that has been in none.
+    workspace: ?[]const u8 = null,
+    folder: []const u8 = "",
+};
+const launch_version = 1;
+
 /// How long an agent may be quiet, in ms, with an answer it was sent not in the store.
 const sent_wait = 5000;
 /// The shape of the cursor on a line of the card's, as DECSCUSR numbers them. INVARIANT: BOX-15 AC40. It does not blink.
@@ -425,12 +455,14 @@ const Job = struct {
         card,
         /// The line that carries his answer.
         line,
+        /// What starts an agent.
+        launch,
 
         /// A query that takes longer than this, in ms, is ended. INVARIANT: a change never is.
         fn limit(kind: Kind) ?i64 {
             return switch (kind) {
                 .overview, .card => 10_000,
-                .line => 5_000,
+                .line, .launch => 5_000,
                 .change => null,
             };
         }
@@ -591,6 +623,8 @@ const Host = struct {
     /// INVARIANT: at most one of these two is set, and never with a list, a card or the keys page.
     closing: ?Closing = null,
     naming: ?Naming = null,
+    /// One at a time: a second press while one is on its way does nothing.
+    starting: ?Starting = null,
     /// The keys page is drawn over the terminal in view.
     keys_page: bool = false,
     /// Inside a bracketed paste, and how much of the mark that ends it has come.
@@ -800,7 +834,8 @@ const Host = struct {
 
     /// Opens a terminal in a workspace and brings it into view. It runs `argv`, or the shell
     /// when there is none, in the workspace's folder.
-    fn open(self: *Host, ws: *Workspace, argv: ?[*:null]const ?[*:0]const u8, show: bool) ?*Term {
+    /// `meant` is the agent it is started for, or none.
+    fn open(self: *Host, ws: *Workspace, argv: ?[*:null]const ?[*:0]const u8, show: bool, meant: list_zig.Id) ?*Term {
         const term = alloc.create(Term) catch return null;
         const grown = alloc.realloc(self.terms, self.terms.len + 1) catch {
             alloc.destroy(term);
@@ -813,17 +848,21 @@ const Host = struct {
         };
         const default = [_:null]?[*:0]const u8{shell()};
         const run = argv orelse &default;
+        var agent: [64:0]u8 = @splat(0);
+        @memcpy(agent[0..meant.len], meant.text());
         const started = pty.spawn(.{
             .argv = run,
             .folder = ws.folder.z(),
-            // How a program, and a hook it runs, learns which workspace it is in.
-            .env = &.{ .{ "BOXSTEP_WORKSPACE", ws.name.z() }, .{ "BOXSTEP_WORKSPACE_FOLDER", ws.folder.z() } },
+            // How a program, and a hook it runs, learns which workspace it is in, and which agent
+            // it was started for. Set to nothing when that is none: the host may have been
+            // started in a terminal of one.
+            .env = &.{ .{ "BOXSTEP_WORKSPACE", ws.name.z() }, .{ "BOXSTEP_WORKSPACE_FOLDER", ws.folder.z() }, .{ "BOXSTEP_AGENT", &agent } },
         }, pty.nextId(self.state.slice()), self.termRows(), self.cols) catch {
             blank.deinit();
             alloc.destroy(term);
             return null;
         };
-        term.* = .{ .pty = started, .screen = blank, .workspace = ws };
+        term.* = .{ .pty = started, .screen = blank, .workspace = ws, .meant = meant, .opened = now() };
         const name = std.fs.path.basename(std.mem.span(run[0].?));
         term.name_len = @min(name.len, term.name.len);
         @memcpy(term.name[0..term.name_len], name[0..term.name_len]);
@@ -874,6 +913,9 @@ const Host = struct {
         if (self.naming) |asked| if (asked.term == term) {
             self.naming = null;
         };
+        if (self.starting) |one| if (one.term == term) {
+            self.starting = null;
+        };
     }
 
     /// What is drawn stays drawn, over whichever terminal comes into view.
@@ -892,6 +934,16 @@ const Host = struct {
         const ws = term.workspace;
         var next: ?Next = if (index == self.active) self.nextTo(index) orelse .{ .index = if (index == 0) 1 else 0 } else null;
         const code = term.pty.reap();
+        // One he closed himself needs no word, nor one that ran a while.
+        if (term.meant.tag != .none and !term.held and !term.leaving and term.opened > 0 and now() - term.opened < start_failed) {
+            var buf: [400]u8 = undefined;
+            var why = lastShown(term, &buf);
+            if (why.len == 0) why = if (code == 127) // what the child ends with when there is no such program
+                std.fmt.bufPrint(&buf, "{s} could not be run", .{term.name[0..term.name_len]}) catch ""
+            else
+                "its program ended at once";
+            self.sayNotStarted(term.meant.text(), why);
+        }
         self.forgetTerm(term);
         term.screen.deinit();
         term.owed.deinit();
@@ -967,7 +1019,7 @@ const Host = struct {
         // workspace with a shell in it.
         if (self.terms.len == 0) {
             const ws = self.firstWorkspace();
-            if (ws == null or self.open(ws.?, null, true) == null) {
+            if (ws == null or self.open(ws.?, null, true, .{}) == null) {
                 self.dismiss("the host could not start a shell");
                 self.done = 1;
             }
@@ -1151,7 +1203,7 @@ const Host = struct {
             .before => self.step(-1),
             .after => self.step(1),
             .pin => self.pin(),
-            .shell => _ = self.open(self.terms[self.active].workspace, null, true),
+            .shell => _ = self.open(self.terms[self.active].workspace, null, true, .{}),
             .look => self.lookBack(),
             .page => {
                 self.keys_page = true;
@@ -1256,7 +1308,7 @@ const Host = struct {
     fn askName(self: *Host) void {
         const term = self.terms[self.active];
         // INVARIANT: BOX-17 AC37. An agent's terminal has the agent's name.
-        if (self.naming != null or self.covered() or term.session_len > 0) return;
+        if (self.naming != null or self.covered() or term.isAgents()) return;
         if (self.termRows() == self.rows) return; // no status row to type on
         self.naming = .{ .term = term };
         self.dirty = true;
@@ -1656,21 +1708,20 @@ const Host = struct {
         if (shown) self.card.?.due = true;
     }
 
+    /// What a run that failed gives as the reason. One that is not a refusal goes to host.log.
+    fn refusedBy(_: *const Host, verb: []const u8, how: Ended, said: []const u8) []const u8 {
+        const last = lastLine(said);
+        const refusal = "refused, nothing written: ";
+        if (std.mem.startsWith(u8, last, refusal)) return last[refusal.len..];
+        for ([_][]const u8{ "boxstep ", verb, " ", how.how, ": ", last[0..@min(last.len, 160)], "\n" }) |part| sys.writeAll(2, part) catch {};
+        return "host.log says why";
+    }
+
     /// Returns why nothing was typed, or null when it was.
     /// INVARIANT: I-D. A line goes only into the terminal that holds the session the core named, as
     /// the host knows it now: its agent may have ended, and the terminal be a shell.
     fn typeLine(self: *Host, made: Making, how: Ended, job: *const Job, shown: bool) ?[]const u8 {
-        if (!how.ok) {
-            const last = lastLine(job.said.slice());
-            const refusal = "refused, nothing written: ";
-            if (std.mem.startsWith(u8, last, refusal)) return last[refusal.len..];
-            sys.writeAll(2, "boxstep line ") catch {};
-            sys.writeAll(2, how.how) catch {};
-            sys.writeAll(2, ": ") catch {};
-            sys.writeAll(2, last[0..@min(last.len, 160)]) catch {};
-            sys.writeAll(2, "\n") catch {};
-            return "host.log says why";
-        }
+        if (!how.ok) return self.refusedBy("line", how, job.said.slice());
         const parsed = std.json.parseFromSlice(LineFact, alloc, job.said.slice(), .{ .ignore_unknown_fields = true, .allocate = .alloc_always }) catch return "boxstep gave no line this host can read";
         defer parsed.deinit();
         const line = parsed.value.line;
@@ -1767,9 +1818,16 @@ const Host = struct {
         return null;
     }
 
-    /// The terminal that holds an agent's session, when this host has it.
+    /// The terminal that holds an agent's session, when this host has it, or the one he started
+    /// for an agent while the store and the terminal have not both said which session is in it.
     fn termOf(self: *const Host, agent: AgentFact) ?*Term {
-        return self.termHolding(agent.session orelse return null);
+        if (agent.session) |session| if (self.termHolding(session)) |term| return term;
+        for (self.terms) |term| {
+            if (term.meant.tag == .none or term.leaving) continue;
+            const whose = self.agentOf(term) orelse continue;
+            if (std.mem.eql(u8, whose.handle, agent.handle)) return term;
+        }
+        return null;
     }
 
     fn termHolding(self: *const Host, session: []const u8) ?*Term {
@@ -1884,7 +1942,7 @@ const Host = struct {
             const has_agent = for (self.terms) |term| {
                 if (term.workspace != ws or term.leaving) continue;
                 stays = true;
-                if (term.session_len > 0) break true;
+                if (term.isAgents()) break true;
             } else false;
             if (has_agent or !stays) continue;
             found[n] = .{
@@ -2000,7 +2058,7 @@ const Host = struct {
                 self.showView(row.id);
             },
             .action => {
-                const term = self.agentOfId(self.viewed).term orelse return;
+                const term = self.agentOfId(self.viewed).term orelse return self.startAgent();
                 self.view(std.mem.indexOfScalar(*Term, self.terms, term) orelse return);
             },
             .terminal => {
@@ -2011,6 +2069,94 @@ const Host = struct {
             .workspace => if (self.workspaceNamed(row.id.text())) |ws| self.viewWorkspace(ws),
             .none => {},
         }
+    }
+
+    // ---- starting an agent
+
+    /// Starts a session for the agent the view is of. The core says what to run and where.
+    fn startAgent(self: *Host) void {
+        const fact = self.agentOfId(self.viewed).fact orelse return;
+        if (self.starting != null or fact.session != null) return;
+        var handle: [64:0]u8 = @splat(0);
+        if (fact.handle.len > handle.len) return;
+        @memcpy(handle[0..fact.handle.len], fact.handle);
+        const argv = [_:null]?[*:0]const u8{ "boxstep", "launch", &handle, "--json" };
+        const slot = self.running(.launch);
+        slot.* = self.start(&argv);
+        if (slot.* == null) return self.sayNotStarted(fact.handle, "the host could not run boxstep");
+        self.starting = .{ .agent = list_zig.Id.of(.agent, fact.handle, 0) };
+    }
+
+    fn endLaunch(self: *Host, how: Ended) void {
+        var job = self.take(.launch);
+        defer job.said.deinit();
+        self.dirty = true;
+        const agent = self.starting.?.agent;
+        self.starting = null;
+        const why = self.openAgent(agent, how, job.said.slice()) orelse return;
+        self.sayNotStarted(agent.text(), why);
+    }
+
+    /// Returns why it was not started, or null when its program is running.
+    fn openAgent(self: *Host, agent: list_zig.Id, how: Ended, said: []const u8) ?[]const u8 {
+        if (!how.ok) return self.refusedBy("launch", how, said);
+        const parsed = std.json.parseFromSlice(LaunchFact, alloc, said, .{ .ignore_unknown_fields = true, .allocate = .alloc_always }) catch return "boxstep did not say what to run";
+        defer parsed.deinit();
+        const what = parsed.value;
+        if (what.version != launch_version or what.run.len == 0 or what.folder.len == 0) return "boxstep did not say what to run";
+        const there = self.workspaces.len;
+        const ws = self.workspaceFor(what.workspace, what.folder) orelse return "the host could not make its workspace";
+        const term = self.openRunning(ws, what.run, false, agent) orelse {
+            if (self.workspaces.len > there) {
+                self.workspaces = self.workspaces[0..there];
+                alloc.destroy(ws);
+            }
+            return "the host could not start a terminal";
+        };
+        self.starting = .{ .agent = agent, .term = term, .show_at = now() + start_wait };
+        return null;
+    }
+
+    /// The agent's workspace, made again when it is gone. For an agent that has been in none, the
+    /// one of the folder it ran in, or a new one named for that folder.
+    fn workspaceFor(self: *Host, named: ?[]const u8, folder: []const u8) ?*Workspace {
+        if (named) |name| if (validName(name)) return self.workspaceNamed(name) orelse self.addWorkspace(name, folder);
+        for (self.workspaces) |ws| {
+            if (std.mem.eql(u8, ws.folder.slice(), folder)) return ws;
+        }
+        const base = std.fs.path.basename(folder);
+        const name = if (validName(base)) base else "home";
+        if (self.workspaceNamed(name) == null) return self.addWorkspace(name, folder);
+        for (2..100) |n| {
+            var buf: [80]u8 = undefined;
+            const next = std.fmt.bufPrint(&buf, "{s}-{d}", .{ name[0..@min(name.len, 60)], n }) catch return null;
+            if (self.workspaceNamed(next) == null) return self.addWorkspace(next, folder);
+        }
+        return null;
+    }
+
+    fn sayNotStarted(self: *Host, agent: []const u8, why: []const u8) void {
+        var buf: [120]u8 = undefined;
+        const head = std.fmt.bufPrint(&buf, "{s} did not start: ", .{agent}) catch return;
+        const n = @min(why.len, buf.len - head.len);
+        @memcpy(buf[head.len..][0..n], why[0..n]);
+        self.say(buf[0 .. head.len + n]);
+    }
+
+    /// The last line a terminal showed, from its beginning when it takes several rows: what a
+    /// program that gave up said of it.
+    fn lastShown(term: *const Term, buf: *[400]u8) []const u8 {
+        const seen = &term.screen;
+        const grid = seen.grids[@intFromBool(seen.alt)];
+        const cols: usize = seen.cols;
+        const wide = @min(cols, buf.len / 4);
+        var row: usize = seen.rows;
+        while (row > 0) : (row -= 1) {
+            if (std.mem.trim(u8, screen_zig.cellsText(grid[(row - 1) * cols ..][0..wide], buf), " ").len > 0) break;
+        } else return "";
+        // A row full to its last column runs on into the next.
+        while (row > 1 and grid[(row - 1) * cols - 1].char != ' ') row -= 1;
+        return std.mem.trim(u8, screen_zig.cellsText(grid[(row - 1) * cols ..][0..wide], buf), " ");
     }
 
     // ---- an agent's view
@@ -2032,7 +2178,7 @@ const Host = struct {
         if (id.tag != .agent) return .{};
         if (id.len == 0) {
             const term = self.termWith(id.also) orelse return .{};
-            return if (term.session_len == 0) .{} else .{ .fact = self.agentOf(term), .term = term };
+            return if (!term.isAgents()) .{} else .{ .fact = self.agentOf(term), .term = term };
         }
         const facts = self.facts orelse return .{};
         for (facts.value.agents) |agent| {
@@ -2101,6 +2247,22 @@ const Host = struct {
                 },
             };
             n += 1;
+        } else if (who.fact != null and who.fact.?.session == null) {
+            // INVARIANT: BOX-17 AC38. The same row, so the cursor stays on it once there is a way in.
+            const doing = self.doingOf(who.fact, null);
+            found[n] = .{
+                .section = 0,
+                .thing = .{ .pinned = false, .order = 0, .said = "", .about = "" },
+                .row = .{
+                    .id = list_zig.Id.of(.action, "go", 0),
+                    .who = "start agent \u{2192}",
+                    .when = if (doing.word == .none) "no session" else ago(arena, @tagName(doing.word), doing.since, at),
+                    .can_pin = true,
+                    .pinned = who.fact.?.pinned_at != null,
+                    .can_open = true,
+                },
+            };
+            n += 1;
         }
         for (threads) |thread| {
             if (handle.len == 0 or !std.mem.eql(u8, thread.agent, handle)) continue;
@@ -2132,7 +2294,7 @@ const Host = struct {
         // INVARIANT: BOX-17 AC5. Every shell of its workspace is a row here, so none is without a way in.
         if (self.placeOf(who)) |ws| {
             for (self.terms) |term| {
-                if (term.workspace != ws or term.session_len > 0 or term.leaving) continue;
+                if (term.workspace != ws or term.isAgents() or term.leaving) continue;
                 found[n] = .{
                     .section = 5,
                     .thing = .{ .pinned = false, .order = @floatFromInt(term.pty.id), .said = "", .about = "" },
@@ -2192,13 +2354,13 @@ const Host = struct {
         if (self.covered()) return;
         // Left from the view is the agents list as if opened now, not as he last left it.
         self.list_state[@backingInt(List.agents)] = .{};
-        if (term.session_len > 0)
+        if (term.isAgents())
             return self.showView(list_zig.Id.of(.agent, if (self.agentOf(term)) |agent| agent.handle else "", term.pty.id));
         // INVARIANT: BOX-17 AC9. Out through the view he went in by, while that agent is still of this workspace.
         var who: ?list_zig.Id = if (self.placeOf(self.agentOfId(term.via))) |ws| (if (ws == term.workspace) term.via else null) else null;
         if (who == null) {
             for (self.terms) |other| {
-                if (other.workspace != term.workspace or other.session_len == 0 or other.leaving) continue;
+                if (other.workspace != term.workspace or !other.isAgents() or other.leaving) continue;
                 who = list_zig.Id.of(.agent, if (self.agentOf(other)) |agent| agent.handle else "", other.pty.id);
                 break;
             }
@@ -2234,6 +2396,8 @@ const Host = struct {
     fn say(self: *Host, text: []const u8) void {
         self.notice_ended = false;
         self.notice_len = @min(text.len, self.notice.len);
+        // Cut between characters: half of one would keep the whole sentence off the row.
+        while (self.notice_len > 0 and !std.unicode.utf8ValidateSlice(text[0..self.notice_len])) self.notice_len -= 1;
         @memcpy(self.notice[0..self.notice_len], text[0..self.notice_len]);
         self.dirty = true;
     }
@@ -2242,12 +2406,15 @@ const Host = struct {
 
     /// The agent a terminal holds, as the store names it, when the store has been heard from.
     fn agentOf(self: *const Host, term: *const Term) ?AgentFact {
-        if (term.session_len == 0) return null;
+        if (!term.isAgents()) return null;
         const facts = self.facts orelse return null;
         for (facts.value.agents) |agent| {
             if (agent.session) |session| {
-                if (std.mem.eql(u8, session, term.session[0..term.session_len])) return agent;
+                if (term.session_len > 0 and std.mem.eql(u8, session, term.session[0..term.session_len])) return agent;
             }
+        }
+        for (facts.value.agents) |agent| {
+            if ((agent.session == null or term.session_len == 0) and term.meant.tag != .none and std.mem.eql(u8, agent.handle, term.meant.text())) return agent;
         }
         return null;
     }
@@ -2495,6 +2662,7 @@ const Host = struct {
             .change => self.endChange(how),
             .card => self.endCard(how),
             .line => self.endLine(how),
+            .launch => self.endLaunch(how),
         }
     }
 
@@ -2678,6 +2846,11 @@ const Host = struct {
             _ = c.kill(-term.pty.pid, .KILL);
             term.kill_at = 0;
         }
+        if (self.starting) |one| if (one.term != null and now() >= one.show_at) {
+            self.starting = null;
+            // He is shown it while he is still where he started it from.
+            if (self.listed == .agent and self.viewed.same(one.agent)) self.view(std.mem.indexOfScalar(*Term, self.terms, one.term.?).?);
+        };
         for (Job.kinds) |kind| {
             const job = &(self.running(kind).* orelse continue);
             if (job.fd < 0) {
@@ -2744,6 +2917,9 @@ const Host = struct {
         if (self.orphans_len > 0) at = @min(at, now() + 200);
         for (self.terms) |term| if (term.kill_at > 0) {
             at = @min(at, term.kill_at);
+        };
+        if (self.starting) |one| if (one.term != null) {
+            at = @min(at, one.show_at);
         };
         if (at == never) return -1;
         return @intCast(std.math.clamp(at - now(), 0, 60_000));
@@ -2831,7 +3007,7 @@ const Host = struct {
                 const folder = sys.Path.from("{s}", .{plain[1]}) catch return "the folder's path is too long";
                 if (plain[1].len == 0 or plain[1][0] != '/' or c.access(folder.z(), 0) != 0) return "the folder must be a full path to one that exists";
                 const ws = self.addWorkspace(plain[0], plain[1]) orelse return "the host is out of memory";
-                term = self.openRunning(ws, run, !hidden) orelse {
+                term = self.openRunning(ws, run, !hidden, .{}) orelse {
                     self.workspaces = self.workspaces[0 .. self.workspaces.len - 1];
                     alloc.destroy(ws);
                     return "the host could not start a terminal";
@@ -2845,7 +3021,7 @@ const Host = struct {
         }
         if (std.mem.eql(u8, verb, "open") and plain.len == 1) {
             const ws = self.workspaceNamed(plain[0]) orelse return "there is no workspace of that name";
-            const term = self.openRunning(ws, run, !hidden) orelse return "the host could not start a terminal";
+            const term = self.openRunning(ws, run, !hidden, .{}) orelse return "the host could not start a terminal";
             out.fmt("{{\"terminal\": {d}}}", .{term.pty.id});
             return null;
         }
@@ -2893,6 +3069,7 @@ const Host = struct {
                     }
                     @memcpy(term.session[0..session.len], session);
                     term.session_len = session.len;
+                    if (session.len > 0) term.held = true;
                     self.dirty = true;
                 }
                 out.add("{}");
@@ -3008,7 +3185,7 @@ const Host = struct {
         handover.putNumber(&out, 0);
         // From here on the file is pairs of a name and a value, so that a later version adds
         // names and no positions: `term.<id>.<what>`.
-        handover.putNumber(&out, @intCast(self.terms.len * 3 + 8));
+        handover.putNumber(&out, @intCast(self.terms.len * 4 + 8));
         // What the store last said, so the row does not go to `?` and back.
         handover.put(&out, "overview");
         handover.put(&out, if (self.facts_failed) "" else self.facts_text);
@@ -3037,6 +3214,8 @@ const Host = struct {
             handover.putNumber(&out, @intFromBool(term.looked));
             handover.put(&out, std.fmt.bufPrint(&key, "term.{d}.visited", .{term.pty.id}) catch unreachable);
             handover.putNumber(&out, @intCast(term.visited));
+            handover.put(&out, std.fmt.bufPrint(&key, "term.{d}.meant", .{term.pty.id}) catch unreachable);
+            handover.put(&out, term.meant.text());
         }
         if (out.failed) return "the host is out of memory";
         if (!sys.writeFile(&file, out.slice())) return "the host could not write its state down";
@@ -3125,6 +3304,7 @@ const Host = struct {
             @memcpy(term.name[0..term.name_len], name[0..term.name_len]);
             term.session_len = @min(session.len, term.session.len);
             @memcpy(term.session[0..term.session_len], session[0..term.session_len]);
+            term.held = term.session_len > 0;
             // The screen comes back the way it was first made: by reading what was printed.
             term.parser.feed(&term.screen, drawn);
             term.parser = .{};
@@ -3177,6 +3357,13 @@ const Host = struct {
                 }
                 if (std.mem.eql(u8, key, "viewed")) {
                     viewed_name = text;
+                    continue;
+                }
+                if (std.mem.startsWith(u8, key, "term.") and std.mem.endsWith(u8, key, ".meant")) {
+                    const id = std.fmt.parseInt(u64, key["term.".len .. key.len - ".meant".len], 10) catch continue;
+                    if (self.termWith(id)) |term| if (text.len > 0) {
+                        term.meant = list_zig.Id.of(.agent, text, 0);
+                    };
                     continue;
                 }
                 const value = std.fmt.parseInt(i64, text, 10) catch continue;
@@ -3249,8 +3436,8 @@ const Host = struct {
     }
 
     /// Opens a terminal running the words of `run`, or the shell when there are none.
-    fn openRunning(self: *Host, ws: *Workspace, run: []const []const u8, show: bool) ?*Term {
-        if (run.len == 0) return self.open(ws, null, show);
+    fn openRunning(self: *Host, ws: *Workspace, run: []const []const u8, show: bool, meant: list_zig.Id) ?*Term {
+        if (run.len == 0) return self.open(ws, null, show, meant);
         // exec wants each word ending in a zero byte, and a null after the last.
         const argv = alloc.allocSentinel(?[*:0]const u8, run.len, null) catch return null;
         defer alloc.free(argv);
@@ -3262,7 +3449,7 @@ const Host = struct {
             argv[made] = copy.ptr;
             made += 1;
         }
-        return self.open(ws, argv.ptr, show);
+        return self.open(ws, argv.ptr, show, meant);
     }
 
     fn firstOf(self: *const Host, ws: *const Workspace) *Term {
@@ -3525,7 +3712,7 @@ const Host = struct {
             var says: [80]u8 = undefined;
             const what = std.fmt.bufPrint(&says, "close {s}?", .{self.nameOf(asked.term)}) catch "close this terminal?";
             const lines = [_][]const u8{ what, "its session ends" };
-            const agents = asked.term.session_len > 0;
+            const agents = asked.term.isAgents();
             box_zig.draw(cells[0 .. @as(usize, self.termRows()) * cols], cols, .{ .says = lines[0..if (agents) 2 else 1], .buttons = .{ "back", "close" } }, asked.state);
         }
 
@@ -3718,7 +3905,10 @@ test "an agent's view: those that ask oldest first, then an outcome not yet seen
     try std.testing.expectEqualStrings("docs", model.title);
     try std.testing.expectEqualStrings("docs-site   no session", model.title_right);
     try std.testing.expectEqual(@as(usize, 5), model.sections.len);
-    try std.testing.expectEqual(@as(usize, 0), model.sections[0].rows.len); // no terminal here: no way in
+    try std.testing.expectEqual(@as(usize, 1), model.sections[0].rows.len);
+    const first = model.sections[0].rows[0];
+    try std.testing.expectEqualStrings("start agent \u{2192}", first.who);
+    try std.testing.expect(std.mem.startsWith(u8, first.when, "asked ") and first.can_open and first.can_pin);
     const ready = model.sections[1].rows;
     try std.testing.expectEqualStrings("ready for you", model.sections[1].name);
     try std.testing.expectEqual(@as(usize, 3), ready.len);
@@ -3739,6 +3929,7 @@ test "an agent's view: those that ask oldest first, then an outcome not yet seen
     host.viewed = list_zig.Id.of(.agent, "qa", 0);
     const other = host.viewModel(arena.allocator());
     try std.testing.expectEqualStrings("not here", other.title_right);
+    try std.testing.expectEqual(@as(usize, 0), other.sections[0].rows.len); // it runs elsewhere: no way in, and no second one
     try std.testing.expectEqual(@as(usize, 1), other.sections[1].rows.len);
 
     host.viewed = list_zig.Id.of(.agent, "gone", 0);
@@ -3748,7 +3939,7 @@ test "an agent's view: those that ask oldest first, then an outcome not yet seen
     for (none.sections) |section| try std.testing.expectEqual(@as(usize, 0), section.rows.len);
 }
 
-test "an agent with no session and nothing open says so" {
+test "an agent with no session and nothing open has the row that starts it, and no other" {
     var host = try testHost(
         \\{"version": 1, "pins": 0, "threads": [], "agents": [{"handle": "shop", "session": null, "asked": 0, "workspace": "errands"}]}
     );
@@ -3756,7 +3947,10 @@ test "an agent with no session and nothing open says so" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     host.viewed = list_zig.Id.of(.agent, "shop", 0);
-    try std.testing.expectEqualStrings("no session, and no open threads", host.viewModel(arena.allocator()).empty);
+    const model = host.viewModel(arena.allocator());
+    try std.testing.expectEqualStrings("start agent \u{2192}", model.sections[0].rows[0].who);
+    try std.testing.expectEqualStrings("no session", model.sections[0].rows[0].when);
+    for (model.sections[1..]) |section| try std.testing.expectEqual(@as(usize, 0), section.rows.len);
 }
 
 /// What a host of 0.5.0 wrote for a host that takes over, with these three numbers and pairs last.

@@ -24,7 +24,7 @@ class HookEventsTest(unittest.TestCase):
         (ev,) = self.events(hook_event_name="SessionStart", source="resume", session_title="fix", agent_type="dev")
         self.assertEqual(ev, {"event": "SessionStarted", "session_id": "s1", "harness": "claude-code",
                               "source": "resume", "role": "dev", "title": "fix",
-                              "transcript_path": "/t/s1.jsonl"})
+                              "transcript_path": "/t/s1.jsonl", "folder": "/w"})
 
     def test_the_title_is_the_role_when_there_is_no_agent_type(self):
         (ev,) = self.events(hook_event_name="SessionStart", source="startup", session_title="dev")

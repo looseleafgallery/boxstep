@@ -53,6 +53,12 @@ class SurfaceTest(unittest.TestCase):
         self.assertIsNone(adapter.workspace({}))
         self.assertIsNone(adapter.workspace({"BOXSTEP_WORKSPACE": "api"}))  # a stray variable, outside the host
 
+    def test_a_terminal_says_which_agent_it_was_started_for(self):
+        self.assertEqual(adapter.meant(dict(self.env, BOXSTEP_AGENT="dev.2")), "dev.2")
+        self.assertIsNone(adapter.meant(dict(self.env, BOXSTEP_AGENT="")))
+        self.assertIsNone(adapter.meant(self.env))
+        self.assertIsNone(adapter.meant({"BOXSTEP_AGENT": "dev.2"}))  # a stray variable, outside the host
+
     def test_every_terminal_is_listed_with_the_session_the_host_was_told_of(self):
         self.assertEqual(adapter.pane_sessions(self.env), {"1": None, "3": "s1", "4": None})
         self.assertEqual(adapter.pane_ids(self.env), ["1", "3", "4"])

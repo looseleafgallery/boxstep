@@ -37,6 +37,7 @@ def hook_events(payload):
         "role": payload.get("agent_type") or title,
         "title": title,
         "transcript_path": payload.get("transcript_path"),
+        "folder": payload.get("cwd") or None,
     }
     if kind == "SessionStart":
         return [started]
@@ -113,6 +114,27 @@ def roles(env):
 def launch(role, name):
     """(the executable, its arguments) that start a session in `role`, called `name`."""
     return "claude", ["--agent", role, "--name", name]
+
+
+def session_folder(transcript_path):
+    """The folder a session started in, as its transcript says, or None: for a session of before
+    the hook's own word for it was kept."""
+    try:
+        with open(transcript_path) as f:
+            for n, line in enumerate(f):
+                if n >= LINK_LINES:
+                    break
+                if '"cwd"' not in line:
+                    continue
+                try:
+                    cwd = json.loads(line).get("cwd")
+                except (ValueError, AttributeError):
+                    continue
+                if isinstance(cwd, str) and cwd:
+                    return cwd
+    except (OSError, TypeError):
+        pass
+    return None
 
 
 def is_harness(comm):

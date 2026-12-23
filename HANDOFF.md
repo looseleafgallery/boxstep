@@ -1,6 +1,6 @@
 # boxstep handoff
 
-Updated 2026-12-23T15:21Z.
+Updated 2026-12-23T15:39Z.
 
 ## State
 
@@ -18,8 +18,7 @@ Updated 2026-12-23T15:21Z.
 - **BOX-13, the agent's view** (2026-12-21T15:19Z): right on an agent in the agents list draws that
   agent's view, the same list component with other rows: `go to agent →`, its open threads,
   and the shells of its workspace under `terminals`. alt+`v` goes up to it from a terminal.
-  Not built: `start agent →` for an agent with no session, which is BOX-17's by the
-  operator's ruling. `core/ui.py`'s tabbed agent view is untouched. Detail: `host/HANDOFF.md`.
+  `core/ui.py`'s tabbed agent view is untouched. Detail: `host/HANDOFF.md`.
 - **BOX-15, the card** (2026-12-21T21:25Z): the host draws a thread's card itself, and he answers,
   discusses or drops on one line at its end. `boxstep card` gives the thread whole, as facts,
   and `boxstep line` the one line that answers it and the session to type it into; the host
@@ -35,7 +34,8 @@ Updated 2026-12-23T15:21Z.
   in a plain terminal shows the host's agents while a host runs; inside herdr nothing changes. Detail: `host/HANDOFF.md`.
 - **BOX-17, closing and renaming** (2026-12-22T23:38Z): alt+`x` closes the terminal in view after a box asks,
   alt+`r` renames a shell on the status row, and back is the card again, once, after a discuss.
-  Of BOX-17 not built: `start agent →` and the new agent lists. Detail: `host/HANDOFF.md`.
+  `start agent →` (2026-12-23T15:35Z), the first row of the view of an agent with no session, starts it
+  again in its workspace. Of BOX-17 not built: the new agent lists. Detail: `host/HANDOFF.md`.
 - **BOX-18, the keys** (2026-12-15T01:24Z): one map, in `host/src/keys.zig`. Every key of boxstep's is
   pressed with alt held or after alt+`/`; ctrl-b is the program's again, and with it went the
   detach key, the workspace keys and the terminal numbers. All of them act but `a`,

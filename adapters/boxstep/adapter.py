@@ -29,6 +29,11 @@ def workspace(env):
     return {"name": name, "folder": env.get("BOXSTEP_WORKSPACE_FOLDER") or None}
 
 
+def meant(env):
+    """The handle of the agent the operator started the caller's terminal for, or None."""
+    return (env.get("BOXSTEP_AGENT") or None) if env.get("BOXSTEP_TERMINAL") else None
+
+
 def _binary(env):
     built = os.path.join(os.path.dirname(os.path.dirname(HERE)), "host", "zig-out", "bin", "boxstep-host")
     for path in (env.get("BOXSTEP_HOST_BIN"), shutil.which("boxstep-host", path=env.get("PATH")), built):
