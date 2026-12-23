@@ -1,6 +1,6 @@
 # Inbox handoff
 
-Updated 2026-12-23T16:05Z.
+Updated 2026-12-23T16:43Z.
 
 ## State
 
@@ -10,6 +10,11 @@ Updated 2026-12-23T16:05Z.
   goes in the instance it was started for (`meant`, from the surface's adapter; `_place_fresh`)
   and not in whichever of the role's the fresh-start rule takes, when it has that role and is
   free (I1).
+- `boxstep launch <handle> --again --json` (2026-12-23T16:43Z, BOX-22): the same for an agent whose session the host is about to
+  end. The host asks before it ends anything, so what would stop the start leaves the agent as it
+  was. A restart rests on two rules already here: the new session is placed by `meant`, and
+  `reconcile`, run at its start, ends the old one when its terminal's id is gone and its process
+  is too. A surface that restarts a session must see to both first.
 - `boxstep roles --json` and `boxstep launch --role <role> --in <folder> --json` (2026-12-23T15:58Z, BOX-17): what the
   host's new agent lists read. `launch_new` and `start_agent` name a session alike (`name_in`). A
   session he starts that way is always a new instance (the operator, 2026-12-23T16:05Z): `meant_new`, from the

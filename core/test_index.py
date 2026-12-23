@@ -643,6 +643,19 @@ class CommandTest(unittest.TestCase):
         self.assertEqual(self.boxstep("launch", "nobody", "--json").returncode, 1)
         self.assertEqual(self.boxstep("launch", "dev").returncode, 2)
 
+    def test_launch_again_is_for_an_agent_whose_session_still_runs(self):
+        self.role("dev")
+        self.hook(hook_event_name="SessionStart", session_id="a", source="startup", agent_type="dev", cwd=self.tmp.name, session_title="dev-app")
+        self.assertEqual(self.refusal("dev"), "a session is running in dev")
+        before = self.index()
+        doc = json.loads(self.boxstep("launch", "dev", "--again", "--json").stdout)
+        self.assertEqual((doc["handle"], doc["run"], doc["folder"]),
+                         ("dev", ["claude", "--agent", "dev", "--name", "dev-app"], os.path.realpath(self.tmp.name)))
+        self.assertEqual(self.index(), before)
+        self.hook(hook_event_name="SessionStart", session_id="b", source="startup", agent_type="ops", cwd="/")
+        res = self.boxstep("launch", "ops", "--again", "--json")  # what would stop the start still does
+        self.assertEqual((res.returncode, res.stdout), (3, ""))
+
     def test_roles_are_those_a_session_can_be_started_in(self):
         self.assertEqual(json.loads(self.boxstep("roles", "--json").stdout), {"version": 1, "roles": []})
         self.role("qa", "dev", "not a role")

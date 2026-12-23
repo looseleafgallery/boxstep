@@ -87,6 +87,8 @@ pub const Row = struct {
     can_open: bool = false,
     /// Right on it starts something, and the footer says so.
     starts: bool = false,
+    /// What the key that restarts does to the agent it stands for: nothing, or this.
+    session: enum { none, start, restart } = .none,
     /// It asks something of the operator. See `State.came_from`.
     asks: bool = false,
 };
@@ -226,9 +228,12 @@ pub fn canFind(model: Model, state: *const State) bool {
     return model.can_find and (state.filter_len > 0 or count(model, "") > 0);
 }
 
+/// The most keys a list's footer names.
+pub const footer_most = 6;
+
 /// The keys that work now, on the row under the cursor, as the footer names them.
 /// INVARIANT: BOX-16 AC4. A letter it does not name does nothing, and `listKey` holds to that.
-pub fn footer(alloc: std.mem.Allocator, model: Model, state: *State, buf: *[5][]const u8) []const []const u8 {
+pub fn footer(alloc: std.mem.Allocator, model: Model, state: *State, buf: *[footer_most][]const u8) []const []const u8 {
     const row = current(alloc, model, state);
     var parts: std.ArrayList([]const u8) = .initBuffer(buf);
     if (state.finding) parts.appendAssumeCapacity("type to find");
@@ -237,6 +242,12 @@ pub fn footer(alloc: std.mem.Allocator, model: Model, state: *State, buf: *[5][]
     parts.appendAssumeCapacity(if (state.finding or state.filter_len > 0) "\u{2190} clear" else "\u{2190} back");
     if (state.finding) return parts.items; // his letters are what he types
     if (row != null and row.?.can_pin) parts.appendAssumeCapacity(if (row.?.pinned) "k unpin" else "k pin");
+    // INVARIANT: BOX-22 AC6, AC7.
+    if (row != null) switch (row.?.session) {
+        .none => {},
+        .start => parts.appendAssumeCapacity("s start"),
+        .restart => parts.appendAssumeCapacity("s restart"),
+    };
     if (canFind(model, state)) parts.appendAssumeCapacity("/ find");
     return parts.items;
 }
@@ -514,7 +525,7 @@ fn expectLines(want: []const []const u8, got: []const []const u8) !void {
 fn expectFooter(want: []const u8, comptime cols: usize, model: Model, state: *State) !void {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
-    var parts: [5][]const u8 = undefined;
+    var parts: [footer_most][]const u8 = undefined;
     var row: [cols]Cell = @splat(.{});
     row_zig.entries(&row, 1, footer(arena.allocator(), model, state, &parts), .{});
     var buf: [cols * 4]u8 = undefined;
@@ -748,6 +759,23 @@ test "the footer names the keys that work on the row under the cursor, and no wo
     try expectFooter("← clear   / find", 60, model, &state);
     try t.expect(out(&state));
     try expectFooter("↑↓ move   → open   ← back   k unpin   / find", 60, model, &state);
+}
+
+test "BOX-22 AC6, AC7: a row whose agent can be started or restarted says so, after the pin's word and before find" {
+    const rows = [_]Row{
+        .{ .id = Id.of(.agent, "dev", 0), .who = "dev", .can_pin = true, .can_open = true, .session = .restart },
+        .{ .id = Id.of(.agent, "docs", 0), .who = "docs", .can_pin = true, .can_open = true, .session = .start },
+        .{ .id = Id.of(.workspace, "scratch", 0), .who = "scratch", .can_open = true },
+    };
+    const model: Model = .{ .title = "agents", .sections = &.{.{ .rows = &rows }} };
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    var state: State = .{};
+    try expectFooter("\u{2191}\u{2193} move   \u{2192} open   \u{2190} back   k pin   s restart   / find", 60, model, &state);
+    move(arena.allocator(), model, &state, 1);
+    try expectFooter("\u{2191}\u{2193} move   \u{2192} open   \u{2190} back   k pin   s start   / find", 60, model, &state);
+    move(arena.allocator(), model, &state, 1);
+    try expectFooter("\u{2191}\u{2193} move   \u{2192} open   \u{2190} back   / find", 60, model, &state);
 }
 
 test "an empty list says so, and a section with no rows is not shown" {

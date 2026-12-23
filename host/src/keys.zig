@@ -31,6 +31,8 @@ pub const Key = enum {
     close,
     /// Rename the shell in view.
     rename,
+    /// A new session for the agent in view, or for the one whose row the cursor is on.
+    restart,
     /// Up from a terminal, to its agent's view.
     up,
     /// Look back through what scrolled away.
@@ -41,15 +43,15 @@ pub const Key = enum {
     prefix,
 };
 
-/// The keys page's two columns, in the footer's words.
+/// The keys page's two columns, in the footer's words. Its own key is not there: he is on it.
 pub const named = [_][2][]const u8{
     .{ "i threads", "k pin" },
     .{ "1 agents", "c shell" },
     .{ "n next", "a agent" },
-    .{ "b back", "x close" },
-    .{ "q e terminals", "r rename" },
-    .{ "v up", "\u{2192} go to" },
-    .{ "? keys", "\u{2191} look back" },
+    .{ "b back", "s restart" },
+    .{ "q e terminals", "x close" },
+    .{ "v up", "r rename" },
+    .{ "\u{2192} go to", "\u{2191} look back" },
 };
 pub const how = "hold alt (option), or press alt+/ first";
 
@@ -70,6 +72,7 @@ fn letter(byte: u8) ?Key {
         'c' => .shell,
         'x' => .close,
         'r' => .rename,
+        's' => .restart,
         'v' => .up,
         '?' => .page,
         // INVARIANT: alt+f is only ever alt+right: some emulators send option+right as it.
@@ -131,12 +134,13 @@ pub fn bare(bytes: []const u8) Typed {
 }
 
 /// A list's own letters, while it is not typing on its find line.
-/// INVARIANT: BOX-14 AC13. The key that pins is the letter that pins with alt held.
-pub const InList = enum { pin, find };
+/// INVARIANT: BOX-14 AC13, BOX-22 AC4. The keys that pin and restart are the letters that do so with alt held.
+pub const InList = enum { pin, restart, find };
 
 pub fn inList(byte: u8) ?InList {
     return switch (byte) {
         'k' => .pin,
+        's' => .restart,
         '/' => .find,
         else => null,
     };
@@ -176,11 +180,11 @@ test "a key with alt held is escape and the key, together" {
     try std.testing.expectEqual(Found{ .key = .prefix, .len = 2 }, held("\x1b/", false).?);
 }
 
-test "the map: every letter of the fourteen, and no other" {
+test "the map: every letter of the fifteen, and no other" {
     const map = [_]struct { u8, Key }{
         .{ 'i', .threads }, .{ '1', .agents }, .{ 'a', .agent }, .{ 'b', .back },  .{ 'q', .before },
         .{ 'e', .after },   .{ 'n', .next },   .{ 'k', .pin },   .{ 'c', .shell }, .{ 'x', .close },
-        .{ 'r', .rename },  .{ 'v', .up },     .{ '?', .page },  .{ 'f', .go },
+        .{ 'r', .rename },  .{ 'v', .up },     .{ '?', .page },  .{ 'f', .go },    .{ 's', .restart },
     };
     var byte: u8 = 0x20;
     while (byte < 0x7f) : (byte += 1) {
@@ -239,13 +243,15 @@ test "a bare key in a drawn screen: enter is right, escape is left" {
     try std.testing.expectEqual(Typed{ .key = .other, .len = 6 }, bare("\x1b[1;3D"));
 }
 
-test "a list's letters: the one that pins is the map's, and find" {
+test "a list's letters: those that pin and restart are the map's, and find" {
     try std.testing.expectEqual(InList.pin, inList('k').?);
     try std.testing.expectEqual(Key.pin, held("\x1bk", false).?.key);
+    try std.testing.expectEqual(InList.restart, inList('s').?);
+    try std.testing.expectEqual(Key.restart, held("\x1bs", false).?.key);
     try std.testing.expectEqual(InList.find, inList('/').?);
     var byte: u8 = 0x20;
     while (byte < 0x7f) : (byte += 1) {
-        if (byte != 'k' and byte != '/') try std.testing.expect(inList(byte) == null);
+        if (byte != 'k' and byte != 's' and byte != '/') try std.testing.expect(inList(byte) == null);
     }
 }
 

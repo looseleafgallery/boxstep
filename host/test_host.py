@@ -1799,10 +1799,10 @@ time.sleep(60)
         " i threads      k pin",
         " 1 agents       c shell",
         " n next         a agent",
-        " b back         x close",
-        " q e terminals  r rename",
-        " v up           \u2192 go to",
-        " ? keys         \u2191 look back",
+        " b back         s restart",  # BOX-22 AC22, AC23
+        " q e terminals  x close",
+        " v up           r rename",
+        " \u2192 go to        \u2191 look back",
         " \u2190 back",
     ]
 
@@ -3042,7 +3042,7 @@ time.sleep(60)
             " held up",  # as the threads list has it
             "   #4              ask  Ship the blocked thing?  asked 2h",
         ])  # AC20: and nothing of its screen
-        self.assertEqual(rows[-2], " ↑↓ move   → open   ← back   k pin")  # BOX-16 AC9: no find
+        self.assertEqual(rows[-2], " ↑↓ move   → open   ← back   k pin   s restart")  # BOX-16 AC9: no find
         self.assertRegex(rows[-1], edge(" dev", "3"))  # AC3: the status row is under it
         found = self.ctl("list")
         self.assertEqual((found["list"], found["agent"], found["view"]), ("agent", "dev", 1))
@@ -3242,7 +3242,7 @@ while read line; do [ "$line" = exit ] && exit; echo "heard-$line"; done
             "─" * 80,
             " > start agent →     no session",  # AC38
         ])
-        self.assertEqual(rows[-2], " ↑↓ move   → open   ← back   k pin")
+        self.assertEqual(rows[-2], " ↑↓ move   → open   ← back   k pin   s start")
         w.type(RIGHT)  # AC39, AC41
         w.until("up---agent dev --name dev-in-api-api-for-dev")
         w.until(edge(" api [dev]", ""))  # AC40: its workspace had gone, and is made again
@@ -3368,6 +3368,288 @@ while read line; do [ "$line" = exit ] && exit; echo "heard-$line"; done
         w.until(" > go to agent →")
         w.type(RIGHT)
         w.until(edge(" work  sh [dev]", ""))
+
+    # ---- a new session for an agent (BOX-22)
+
+    def session_of(self, handle):
+        return {a["handle"]: a["session"] for a in json.loads(self.boxstep("overview", "--json"))["agents"]}[handle]
+
+    def another(self, handle, before, wait=10):
+        """Waits until a session that is not `before` runs in an agent, and returns it."""
+        end = time.time() + wait
+        while self.session_of(handle) in (None, before):
+            self.assertLess(time.time(), end, "no new session in %s: %s" % (handle, self.boxstep("overview", "--json")))
+            time.sleep(0.1)
+        return self.session_of(handle)
+
+    def running(self, body=None, **size):
+        """A window with a shell, `dev` started from its view and in view, and a shell after it."""
+        self.harness(body)
+        self.idle("s1", "dev", self.work, "work")
+        w = self.window(**size)
+        w.until("ready$")
+        self.agents_view(w, RIGHT)
+        w.until(" > start agent →")
+        w.type(RIGHT)
+        w.until("-for-dev")
+        w.until(edge(" work  sh [dev]", ""))
+        self.ctl("open", "work", "hidden")
+        w.until(edge(" work  sh [dev] sh", ""))
+        return w
+
+    BOX = [
+        "┌───────────────────────────────────┐",
+        "│                                   │",
+        "│  restart dev?                     │",
+        "│  it is working now                │",
+        "│  a new session; its threads stay  │",
+        "│                                   │",
+        "│  [ back ]      restart            │",
+        "│                                   │",
+        "│  ←→ choose   enter select         │",
+        "└───────────────────────────────────┘",
+    ]
+
+    def box(self, rows):
+        """The box in the middle of a window, without what is drawn round it."""
+        return [found.group() for found in (re.search("[┌│└].*[┐│┘]", row) for row in rows) if found]
+
+    def test_a_restart_from_its_row_is_the_same_agent_in_the_same_place_with_a_new_session(self):
+        w = self.running()
+        first = self.session_of("dev")
+        self.propose(first, {"question": "Which key?"})
+        self.boxstep("pin", "dev")
+        w.type(ALT + b"1")
+        rows = w.until("◆ pinned")
+        self.assertRegex("\n".join(rows), r"(?m)^ > dev ")
+        self.assertEqual(rows[-2], " ↑↓ move   → open   ← back   k unpin   s restart   / find")  # AC6, AC7
+        before = w.until("asked")
+        w.type(b"s")
+        rows = w.until("restart dev?")
+        self.assertEqual(self.box(rows), self.BOX[:3] + self.BOX[4:])  # AC10, AC12; AC11: not working, no line
+        self.assertEqual(rows[0], " agents")  # the screen stays drawn round it
+        w.type(b"zs" + ALT + b"s" + b"\r")  # AC13: no other key does anything, and it opens on back
+        self.assertEqual(self.until_gone(w, "restart dev?"), before)  # AC20
+        self.assertEqual(self.session_of("dev"), first)
+        w.type(b"s")
+        w.until("restart dev?")
+        w.type(b"\x1b")  # escape is back
+        self.until_gone(w, "restart dev?")
+        w.type(ALT + b"s")  # AC4
+        w.until("restart dev?")
+        w.type(RIGHT)
+        w.until("[ restart ]")
+        w.type(b"\r")
+        second = self.another("dev", first)
+        self.gone([1, 4, 3])  # AC16: a new terminal in the old one's place
+        rows = w.later(1)
+        self.assertEqual((self.listed(), rows[0]), ("agents", " agents"))  # AC18
+        self.assertRegex("\n".join(rows), r"(?m)^ > dev +.*asked")
+        self.assertNotIn("start", rows[-1])  # AC19
+        facts = json.loads(self.boxstep("overview", "--json"))
+        self.assertEqual([(a["handle"], a["session"], a["pinned_at"] is not None) for a in facts["agents"]], [("dev", second, True)])  # AC17
+        self.assertEqual([(t["title"], t["state"]) for t in facts["threads"]], [("Which key?", "asked")])
+        w.type(RIGHT)
+        w.until(" > go to agent →")
+        w.type(RIGHT)
+        w.until("up---agent dev --name dev-in-work-work-for-dev")  # AC15
+        w.until(edge(" work  sh [● dev] sh", "◆1"))
+
+    def test_a_restart_from_its_terminal_says_what_it_is_doing_and_shows_the_new_session(self):
+        w = self.running(rows=12, cols=60)
+        first = self.session_of("dev")
+        w.type(b"one\n")
+        w.until("heard-one")
+        self.ctl("status", "2", first, "working")
+        w.until(edge(" work  sh [○ dev] sh", ""))
+        w.type(ALT + b"s")
+        rows = w.until("restart dev?")
+        self.assertEqual(self.box(rows), self.BOX)  # AC11, AC14: whole at 60 by 12
+        self.ctl("status", "2", first, "blocked")
+        w.until("it is paused now")
+        w.type(b"two\r")  # AC13: none of it is the program's, and enter is back
+        self.until_gone(w, "restart dev?")
+        self.assertNotIn("two", "\n".join(w.later()))
+        w.type(b"y")  # what he types may have answered it: the host only guesses
+        w.type(PREFIX + b"s")  # AC3: after the prefix too
+        w.until("it may be working")
+        w.type(b"\t\r")
+        second = self.another("dev", first)
+        w.until(edge(" work  sh [dev] sh", ""))
+        rows = w.until("-for-dev")  # AC18
+        self.assertNotIn("heard-one", "\n".join(rows))
+        self.gone([1, 4, 3])
+        w.type(b"three\n")
+        w.until("heard-three")
+        self.assertEqual(self.session_of("dev"), second)
+        w.type(ALT + b"q")
+        w.until(edge(" work [sh] dev  sh", ""))
+        w.type(ALT + b"b")  # back still knows the terminal
+        w.until(edge(" work  sh [dev] sh", ""))
+
+    def test_s_on_an_agent_with_no_session_starts_it_and_he_stays_on_its_row(self):
+        self.harness()
+        self.idle("s1", "dev", os.path.join(self.tmp, "api"), "api")
+        self.idle("q1", "ops", self.work)
+        w = self.window()
+        w.until("ready$")
+        self.agents_view(w)
+        rows = w.until("s start")
+        self.assertRegex("\n".join(rows), r"(?m)^ > dev +no session")
+        self.assertTrue(rows[-2].endswith("k pin   s start   / find"), rows[-2])  # AC6
+        w.type(b"s")  # AC8: it asks nothing
+        self.another("dev", None)
+        rows = w.until("s restart")
+        self.assertEqual([(ws["name"], len(ws["terminals"])) for ws in self.ctl("list")["workspaces"]], [("work", 1), ("api", 1)])
+        rows = w.later(1)
+        self.assertEqual((self.listed(), self.ctl("list")["view"]), ("agents", 1))  # AC9
+        self.assertRegex("\n".join(rows), r"(?m)^ > dev ")
+
+    def test_in_an_agents_view_the_key_is_the_agents_on_its_own_row_and_no_other(self):
+        w = self.running()
+        first = self.session_of("dev")
+        self.propose(first, {"question": "Which key?"})
+        w.type(ALT + b"v")
+        w.until("Which key?")
+        rows = w.until("s restart")
+        self.assertEqual(rows[-2], " ↑↓ move   → open   ← back   k pin   s restart")
+        w.type(DOWN)
+        rows = self.until_gone(w, "s restart")  # AC2: a thread's row
+        w.type(b"s" + ALT + b"s")
+        self.assertEqual(w.later()[:-1], rows[:-1])
+        w.type(DOWN)
+        rows = self.until_gone(w, "k pin")  # and a shell's
+        w.type(b"s" + ALT + b"s")
+        self.assertEqual(w.later()[:-1], rows[:-1])
+        w.type(b"\x1b[A\x1b[A" + b"s")
+        w.until("restart dev?")
+        w.type(LEFT + b"\r")
+        self.another("dev", first)
+        rows = w.until("s restart")
+        self.assertEqual(self.listed(), "agent")
+        self.assertIn(" > go to agent →", "\n".join(rows))
+
+    def test_the_key_does_nothing_where_there_is_no_agent_of_this_host(self):
+        self.harness()
+        self.store()  # its two agents run in no terminal of this host
+        w = self.window()
+        w.until(edge(" work [sh]", "3"))
+        before = w.later()
+        w.type(ALT + b"s")  # AC3: a shell
+        self.assertEqual(w.later(), before)
+        w.type(ALT + b"i")
+        w.until("Ship the first thing?")
+        before = w.later()
+        w.type(b"s" + ALT + b"s")  # AC5: the threads list, and a card
+        self.assertEqual(w.later(), before)
+        w.type(RIGHT)
+        w.until("\n Ship the first thing?")
+        before = w.later()
+        w.type(b"s" + ALT + b"s")
+        self.assertEqual(w.later(), before)
+        w.type(ALT + b"1")
+        w.until("new agent →")
+        for _ in range(4):  # dev and ops, which are not here, the workspace, and the way to a new agent
+            before = w.later()
+            self.assertNotIn(" s ", before[-2])
+            w.type(b"s" + ALT + b"s")
+            self.assertEqual(w.later(), before)
+            w.type(DOWN)
+        self.assertEqual(self.ids(), [1])
+
+    def test_a_restart_that_is_refused_ends_nothing_and_says_so(self):
+        w = self.running()
+        first = self.session_of("dev")
+        os.unlink(os.path.join(self.tmp, ".claude", "agents", "dev.md"))
+        w.type(ALT + b"s")
+        w.until("restart dev?")
+        w.type(RIGHT + b"\r")
+        rows = w.until("dev goes on, not restarted: no harness here has a role called dev")  # AC21
+        self.assertIn("dev goes on", rows[-1])  # in a terminal, the status row
+        w.type(b"still\n")
+        rows = w.until("heard-still")
+        self.assertNotIn("dev goes on", rows[-1])  # until the next key
+        w.type(ALT + b"1")
+        w.until("s restart")
+        w.type(b"s")
+        w.until("restart dev?")
+        w.type(RIGHT + b"\r")
+        rows = w.until("dev goes on, not restarted")
+        self.assertIn("dev goes on", rows[-2])  # on a drawn screen, the footer's place
+        self.assertNotIn("dev goes on", rows[-1])
+        w.type(DOWN)
+        w.until("← back")
+        self.assertEqual(self.session_of("dev"), first)
+        self.gone([1, 2, 3])
+
+    def test_a_restart_whose_new_program_fails_says_the_session_has_ended(self):
+        w = self.running()
+        w.type(ALT + b"1")
+        w.until("s restart")
+        self.harness("echo 'no such model'; exit 1")
+        w.type(b"s")
+        w.until("restart dev?")
+        w.type(RIGHT + b"\r")
+        rows = w.until("dev ended and did not start again: no such model")
+        self.assertIn("dev ended", rows[-2])
+        self.gone([1, 3])
+        w.type(b"\x1b[A")
+        rows = w.until("s start")
+        self.assertRegex("\n".join(rows), r"(?m)^ > dev +no session")
+
+    SLOW = """
+hook() { echo "{\\"hook_event_name\\": \\"$1\\", \\"session_id\\": \\"new$$\\", \\"agent_type\\": \\"$2\\", \\"cwd\\": \\"$PWD\\", \\"source\\": \\"startup\\"}" | CLAUDE_PID=$$ boxstep hook claude-code; }
+hook SessionStart $2
+trap '%s' HUP
+echo "up-$$-for-$BOXSTEP_AGENT"
+while :; do sleep 0.1; done
+"""
+
+    def test_an_agent_he_ran_in_a_shell_is_waited_for_when_it_outlives_the_shell(self):
+        self.harness(self.SLOW % "sleep 1.5; exit")  # and it never says that its session ended
+        w = self.window()
+        w.until("ready$")
+        self.ctl("open", "work", "hidden")
+        w.type(b"claude --agent dev --name dev\n")
+        w.until("up-")
+        w.until(edge(" work [dev] sh", ""))
+        first = self.session_of("dev")
+        w.type(ALT + b"s")
+        w.until("restart dev?")
+        w.type(RIGHT + b"\r")
+        w.until("-for-dev")
+        self.assertNotEqual(self.another("dev", first), first)
+        w.until(edge(" work [dev] sh", ""))
+        self.assertEqual([a["handle"] for a in json.loads(self.boxstep("overview", "--json"))["agents"]], ["dev"])  # and not dev.2
+
+    def test_one_that_will_not_hang_up_is_killed_and_an_upgrade_waits_for_the_restart(self):
+        w = self.running(self.SLOW % ":")
+        first = self.session_of("dev")
+        w.type(ALT + b"s")
+        w.until("restart dev?")
+        w.type(RIGHT + b"\r")
+        self.until_gone(w, "restart dev?")
+        time.sleep(0.5)
+        w.type(ALT + b"s")  # it is on its way: a second press does nothing
+        self.assertNotIn("restart dev?", "\n".join(w.later()))
+        out = subprocess.run([BIN, "ctl", "upgrade"], env=self.env, capture_output=True, text=True, timeout=20)
+        self.assertTrue(json.loads(out.stdout)["upgraded"], out.stderr)
+        self.another("dev", first)
+        self.gone([1, 4, 3])
+        w.until(edge(" work  sh [dev] sh", ""))
+
+    def test_closing_it_on_its_way_ends_the_restart(self):
+        w = self.running(self.SLOW % ":")
+        w.type(ALT + b"s")
+        w.until("restart dev?")
+        w.type(RIGHT + b"\r")
+        self.until_gone(w, "restart dev?")
+        time.sleep(0.5)
+        w.type(ALT + b"x" + RIGHT + b"\r")
+        w.until(edge(" work [sh] sh", ""))
+        self.gone([1, 3], wait=9)
+        time.sleep(0.5)
+        self.gone([1, 3])
 
     # ---- a new agent, a new shell, a new workspace (BOX-17 AC42 to AC49)
 
