@@ -3425,6 +3425,21 @@ while read line; do [ "$line" = exit ] && exit; echo "heard-$line"; done
         self.assertIsNone(self.listed())
         self.assertEqual([a["handle"] for a in json.loads(self.boxstep("overview", "--json"))["agents"]], ["qa"])
 
+    def test_a_new_agent_is_new_though_one_of_its_role_is_idle_with_a_thread_open(self):
+        w = self.newcomers()
+        self.hook("s1", "dev", "SessionStart", source="startup")
+        self.propose("s1", {"question": "Which key?"})
+        self.hook("s1", "dev", "SessionEnd", reason="other")
+        w.type(ALT + b"a")
+        w.until(" > dev")
+        w.type(RIGHT)
+        w.until("start dev in")
+        w.type(RIGHT)
+        w.until(edge(" work  sh [dev.2]", "1"))
+        live = {a["handle"]: a["session"] for a in json.loads(self.boxstep("overview", "--json"))["agents"]}
+        self.assertIsNone(live["dev"])
+        self.assertTrue(live["dev.2"].startswith("new"))
+
     def test_the_key_leaves_the_lists_and_left_after_it_is_the_terminal(self):
         w = self.newcomers()
         w.type(ALT + b"1")

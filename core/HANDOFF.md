@@ -1,6 +1,6 @@
 # Inbox handoff
 
-Updated 2026-12-23T15:58Z.
+Updated 2026-12-23T16:05Z.
 
 ## State
 
@@ -12,7 +12,9 @@ Updated 2026-12-23T15:58Z.
   free (I1).
 - `boxstep roles --json` and `boxstep launch --role <role> --in <folder> --json` (2026-12-23T15:58Z, BOX-17): what the
   host's new agent lists read. `launch_new` and `start_agent` name a session alike (`name_in`). A
-  new session goes by the fresh-start rule, so one of a role with an idle instance continues it.
+  session he starts that way is always a new instance (the operator, 2026-12-23T16:05Z): `meant_new`, from the
+  surface's adapter, counted once for each terminal (`_first_there`). Every other new session
+  still goes by the fresh-start rule.
 - `boxstep inherited --json` (2026-12-21T23:20Z) names the caller's variables that belong to a surface's own
   panes, from each adapter's optional `inherited(env)`. The host drops them as it starts.
 - A thread whole, and the line that answers it (2026-12-21T20:17Z), for the card the host will

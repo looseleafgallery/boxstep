@@ -909,13 +909,15 @@ const Host = struct {
         const run = argv orelse &default;
         var agent: [64:0]u8 = @splat(0);
         if (meant.tag == .agent) @memcpy(agent[0..meant.len], meant.text());
+        var role: [64:0]u8 = @splat(0);
+        if (meant.tag == .role) @memcpy(role[0..meant.len], meant.text());
         const started = pty.spawn(.{
             .argv = run,
             .folder = ws.folder.z(),
             // How a program, and a hook it runs, learns which workspace it is in, and which agent
-            // it was started for. Set to nothing when that is none: the host may have been
+            // it was started for, or that it is a new one's. Set to nothing when that is none: the host may have been
             // started in a terminal of one.
-            .env = &.{ .{ "BOXSTEP_WORKSPACE", ws.name.z() }, .{ "BOXSTEP_WORKSPACE_FOLDER", ws.folder.z() }, .{ "BOXSTEP_AGENT", &agent } },
+            .env = &.{ .{ "BOXSTEP_WORKSPACE", ws.name.z() }, .{ "BOXSTEP_WORKSPACE_FOLDER", ws.folder.z() }, .{ "BOXSTEP_AGENT", &agent }, .{ "BOXSTEP_NEW_AGENT", &role } },
         }, pty.nextId(self.state.slice()), self.termRows(), self.cols) catch {
             blank.deinit();
             alloc.destroy(term);

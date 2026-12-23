@@ -58,6 +58,9 @@ class SurfaceTest(unittest.TestCase):
         self.assertIsNone(adapter.meant(dict(self.env, BOXSTEP_AGENT="")))
         self.assertIsNone(adapter.meant(self.env))
         self.assertIsNone(adapter.meant({"BOXSTEP_AGENT": "dev.2"}))  # a stray variable, outside the host
+        self.assertEqual(adapter.meant_new(dict(self.env, BOXSTEP_NEW_AGENT="dev")), "dev")
+        self.assertIsNone(adapter.meant_new(dict(self.env, BOXSTEP_NEW_AGENT="")))
+        self.assertIsNone(adapter.meant_new({"BOXSTEP_NEW_AGENT": "dev"}))
 
     def test_every_terminal_is_listed_with_the_session_the_host_was_told_of(self):
         self.assertEqual(adapter.pane_sessions(self.env), {"1": None, "3": "s1", "4": None})

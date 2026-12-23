@@ -363,6 +363,7 @@ def hooked(mods, mod, events):
     place, surface = first(mods, "placement", os.environ)
     workspace = getattr(surface, "workspace", lambda env: None)(os.environ) if surface else None
     meant = getattr(surface, "meant", lambda env: None)(os.environ) if surface else None
+    meant_new = getattr(surface, "meant_new", lambda env: None)(os.environ) if surface else None
     # The process is read at each start a harness reports, and at a prompt only for a session
     # that has none recorded or was ended: a resumed session runs in a new process.
     proc = None
@@ -371,14 +372,14 @@ def hooked(mods, mod, events):
            for ev in events):
         proc = dict(getattr(mod, "process", lambda env: None)(os.environ) or {})
     if (proc or {}).pop("spare", False):
-        place = workspace = meant = None  # its environment is that of whatever started the spare process
+        place = workspace = meant = meant_new = None  # its environment is that of whatever started the spare process
     with index.changing() as idx:
         import_lists(idx)  # before any start is placed: the continue rule looks at open threads
         for ev in events:
             if ev["event"] == "SessionStarted":
                 if ev["session_id"] not in idx["sessions"] and surface:
                     reconcile(idx, mods, surface)
-                told(index.session_started(idx, dict(ev, placement=place, workspace=workspace, meant=meant, **(proc or {}))))
+                told(index.session_started(idx, dict(ev, placement=place, workspace=workspace, meant=meant, meant_new=meant_new, **(proc or {}))))
                 noted(surface, place, ev["session_id"])
                 if place is None and surface and not (idx["sessions"].get(ev["session_id"]) or {}).get("placement"):
                     reconcile(idx, mods, surface)  # the surface may say where it is shown
@@ -1366,7 +1367,7 @@ def launch(mods, handle):
 
 def launch_new(mods, role, folder):
     """What starts a new session in a role, in a folder. Raises Refused. Which instance it is in is
-    decided when it starts, by the rule for its role."""
+    decided when it starts: a new one, when the surface says that is what was asked for."""
     harness = harness_for(mods, role)
     if not harness:
         raise threads.Refused("no harness here has a role called %s" % role)

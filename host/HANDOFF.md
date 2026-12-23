@@ -1,6 +1,6 @@
 # Terminal host handoff
 
-Updated 2026-12-23T15:58Z.
+Updated 2026-12-23T16:05Z.
 
 ## State
 
@@ -183,7 +183,8 @@ Stages 1 to 5 and 7 of [`docs/terminal-host.md`](../docs/terminal-host.md).
   is drawn until they are read, so the cursor is never on `start here` when he meant the folder.
   `startNew` starts it: a shell at once, an agent as `startAgent` does (`Starting.in` is the
   workspace he picked). Until the store names it, its terminal has its role's name (`Term.meant`
-  of tag `role`, `term.<id>.role` in `host.resume`). A row that is a name alone no longer widens a
+  of tag `role`, `term.<id>.role` in `host.resume`), and its program has `BOXSTEP_NEW_AGENT`, by which
+  the store makes it a new agent even when one of its role is idle. A row that is a name alone no longer widens a
   list's columns.
 - Starting an agent again, of BOX-17 (2026-12-23T15:35Z), 0.11.0, AC38 to AC41. The first row of the view of an
   agent with no session is `start agent →` (`viewModel`). Right on it runs `boxstep launch`
@@ -502,10 +503,10 @@ presentation phase is where they get looked at properly.
   program that gives up, one that is not there and a refusal; two presses, and leaving before
   it is up; an upgrade while it starts. Not run: a real Claude Code session started this way.
 - 2026-12-23T15:58Z, macOS arm64, Zig 0.17.1: `zig build test` (144 tests) and the whole test line of `CLAUDE.md`
-  (700 tests, of which `host/test_host.py` adds ten), for the new agent lists, with a stand-in for
+  (702 tests, of which `host/test_host.py` adds eleven), for the new agent lists, with a stand-in for
   `claude`: the row and find, a role in a workspace, folders walked in and out of with a link, a
   file, a hidden one, a space in a name and forty in a small window, one that can't be read, a
-  folder that is a workspace's, a shell, one that does not start, no roles known, the key again
+  folder that is a workspace's, a shell, a new one beside an idle one of its role, one that does not start, no roles known, the key again
   and left, and an upgrade. Not run: a real Claude Code session, and macOS asking for a folder.
 - 2026-12-12, once, not in the suite: vim (syntax colours, splits, wide characters), nano,
   less and tmux with three panes run inside the host under `script`, and what the window was
