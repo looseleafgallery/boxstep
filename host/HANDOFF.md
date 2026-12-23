@@ -1,6 +1,6 @@
 # Terminal host handoff
 
-Updated 2026-12-22T23:23Z.
+Updated 2026-12-23T15:21Z.
 
 ## State
 
@@ -176,6 +176,22 @@ Stages 1 to 5 and 7 of [`docs/terminal-host.md`](../docs/terminal-host.md).
   an agent, and one whose session is in no terminal here, has no first row, and its first
   line says `no session` or `not here`), `holds N`, colour (BOX-19).
   `core/ui.py`'s own agent view, with its tabs, is untouched: it is what `boxstep ui` shows.
+- Closing and renaming, of BOX-17 (2026-12-22T23:38Z), 0.10.0. alt+`x` asks in the box of `box.zig` over the
+  terminal in view (`Host.closing`, AC28 to AC33), and alt+`r` opens a line on the status row to
+  rename a shell on (`Host.naming`, `row.zig`'s `typing`, AC34 to AC37). At most one of them is
+  open, and it goes when another terminal comes into view. While the box asks, no key but its own
+  does anything, boxstep's own included; a key of boxstep's leaves the rename line and acts.
+  A terminal he closes is hung up on and left at once (`hangUp`, `Term.leaving`); its program is
+  killed when it has not ended after 5 seconds (`Term.kill_at`, `tick`). Where he goes when a
+  terminal closes is one rule, `nextTo`, whether he closed it or its program ended: the one before
+  it on the row (it was the one after), else the one after, else where back goes, else the agents
+  list. Back goes by each terminal's last visit (`Term.visited`), where the host kept one terminal
+  before: after a close it still has somewhere to go. After a discuss, back is the card, once
+  (`Host.discussed`, AC16). `host.resume` gains `term.<id>.visited` and no longer writes `before`,
+  which is still read from an older host.
+  Decided while building: closing the last terminal of all asks the same question and ends
+  boxstep, as the ticket suggests; a name is at most 24 columns and 32 bytes. Of BOX-17 not built:
+  `start agent →` (AC38 to AC41) and the new agent lists (AC42 to AC49).
 - The footers of BOX-16 (2026-12-22T00:32Z), 0.9.0. The lists and the agent's view now name their keys on the
   row above the status row, as the card and the keys page did: `list.zig`'s `footer`, for the
   row under the cursor, drawn by `row.zig`'s `entries`. `Model.can_find` says a list has a find
@@ -268,9 +284,8 @@ presentation phase is where they get looked at properly.
 - Ruled since by the designer's tickets (BOX-12, BOX-18) and no longer open: what the status
   row says, the words for an agent, the keys. The items below that they replace stay
   only until the ticket that removes them.
-- Picked while building BOX-18, where the tickets leave it open: `a`, `x`, `r` and `v` are
-  taken and do nothing until built, not left to the program; back remembers one terminal, so
-  after that one closes back does nothing; a key of boxstep's pressed while looking back or
+- Picked while building BOX-18, where the tickets leave it open: `a` is taken and does nothing
+  until built, not left to the program; a key of boxstep's pressed while looking back or
   on the keys page leaves that and acts (the prefix and alt+up do not leave looking back);
   alt+`?` opens the keys page as the prefix's `?` does; a page of looking back is half a
   window; the row no longer says how many lines back.
@@ -320,6 +335,12 @@ presentation phase is where they get looked at properly.
   the store is next heard from, every two seconds.
 - An agent whose session is in no terminal of this host reads `not here`. Its view has its
   threads and no way in: there is no terminal to show, and nothing starts one yet (BOX-17).
+- Between a close and its harness's word to the store that the session ended, that agent reads
+  `not here`, and then `no session`. A harness killed after the 5 seconds says nothing, so its
+  agent reads `not here` until the store finds out by itself.
+- An open close box, a rename line, the way back to a card after a discuss, and the 5 seconds a
+  closing program has are not carried across an upgrade: a program still closing then is back on
+  the row until it ends.
 - Which view a shell was reached through (`Term.via`) is not carried across an upgrade: up
   from it then goes to its workspace's first agent.
 - alt+`1` from an agent's view opens the agents list afresh, on its first row; left is the way

@@ -1,6 +1,6 @@
 # boxstep handoff
 
-Updated 2026-12-22T23:23Z.
+Updated 2026-12-23T15:21Z.
 
 ## State
 
@@ -33,11 +33,13 @@ Updated 2026-12-22T23:23Z.
   `~/.local/bin`, and has a host that is running become the new one, so `git pull && ./install.sh`
   is the whole update. Without Zig it says so and skips it. And `boxstep ui`
   in a plain terminal shows the host's agents while a host runs; inside herdr nothing changes. Detail: `host/HANDOFF.md`.
+- **BOX-17, closing and renaming** (2026-12-22T23:38Z): alt+`x` closes the terminal in view after a box asks,
+  alt+`r` renames a shell on the status row, and back is the card again, once, after a discuss.
+  Of BOX-17 not built: `start agent →` and the new agent lists. Detail: `host/HANDOFF.md`.
 - **BOX-18, the keys** (2026-12-15T01:24Z): one map, in `host/src/keys.zig`. Every key of boxstep's is
   pressed with alt held or after alt+`/`; ctrl-b is the program's again, and with it went the
-  detach key, the workspace keys and the terminal numbers. Ten of the fourteen act (threads,
-  agents, back, the terminals, next, go to, pin, a shell, look back, the keys page); `a`, `x`
-  and `r` are taken and wait for BOX-17 (`v` acts since BOX-13). Detail: `host/HANDOFF.md`.
+  detach key, the workspace keys and the terminal numbers. All of them act but `a`,
+  which is taken and waits for BOX-17's new agent lists. Detail: `host/HANDOFF.md`.
 - **The move off herdr has begun** (2026-12-12T00:38Z). The operator decided boxstep will host
   its own terminals: a long-running host process that owns the pseudo-terminals and draws them,
   a thin client, and the store as it is, with workspaces (a folder, its agents and the operator's

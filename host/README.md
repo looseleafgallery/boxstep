@@ -55,7 +55,7 @@ in Terminal, "Use Option as Meta key"). The map is `BOX-18`'s, and `src/keys.zig
 |---|---|
 | alt+`i` | the threads list, drawn over the terminal in view; left or escape, or alt+`i` again, leaves it for that terminal |
 | alt+`1` | the agents list, the same way. Right or enter on an agent opens its view, and again there goes to its terminal, in whatever workspace; on a workspace with no agent, to its terminal |
-| alt+`b` | back: the terminal you were on before. Again returns. From a list or a thread's card, the terminal you left |
+| alt+`b` | back: the terminal you were on before. Again returns. From a list or a thread's card, the terminal you left. After a discuss sent you from a card to its agent's terminal, that card, once |
 | alt+`q`, alt+`e` | the terminal before, the next one, in this workspace |
 | alt+`n` | the next thing that is ready, on the status row; after the last, the count again |
 | alt+right | go to the thing the row shows. With nothing on show the key is the program's |
@@ -64,7 +64,9 @@ in Terminal, "Use Option as Meta key"). The map is `BOX-18`'s, and `src/keys.zig
 | alt+up | look back through what has scrolled away, half a window up; again, another. Then up and down a line, page up and page down half a window, left or escape to leave. Nothing reaches the program meanwhile. Not over a list or a card |
 | alt+`?` or alt+`/` `?` | the keys page. Any key leaves it |
 | alt+`v` | up from a terminal: an agent's view, on its first row; from a shell, the view of the agent you came through (else the workspace's first), on that shell's row; with no agent there, the agents list |
-| alt+`a`, alt+`x`, alt+`r` | taken, and do nothing yet: a new agent, close, rename |
+| alt+`x` | close the terminal in view. A box asks first, and opens on `back`: left, right or tab choose, enter selects, escape is `back`, and no other key does anything. The terminal before it on the row comes into view |
+| alt+`r` | rename the shell in view, on the status row: enter sets the name, an empty one keeps the old, up or escape leaves. An agent's terminal has the agent's name, so there the key does nothing |
+| alt+`a` | taken, and does nothing yet: a new agent |
 
 In a list the bare keys are boxstep's (`BOX-14`). The row above the status row names the ones
 that work on the row under the cursor, and a letter not named there does nothing:
@@ -195,9 +197,12 @@ What happens on `attach`, in order:
 7. When the host says `bye` (another window attached, or its last terminal closed) the
    client switches off what the host switched on in your terminal, leaves the alternate
    screen, and exits. A closed window just looks like a hang-up from the client.
-8. When a terminal's program exits the terminal goes, and the one beside it in its workspace
-   comes into view, or another workspace when that was its last. When the last terminal of
-   all goes the host says `bye`, removes its socket and exits.
+8. When a terminal's program exits the terminal goes, and the one before it in its workspace
+   comes into view, or else the one after. When that was the workspace's last, you are where
+   back goes, or on the agents list if that is nowhere. When the last terminal of all goes the
+   host says `bye`, removes its socket and exits. Closing one with alt+`x` hangs up on its
+   program and takes it off the screen at once; a program that has not ended 5 seconds later
+   is killed.
 
 A call (`ctl`) is a second kind of connection to the same socket. Whatever connects says who
 it is by its first message: a `call` gets one `answer` or `refused` back and is hung up on;
