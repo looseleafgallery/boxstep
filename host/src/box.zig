@@ -4,6 +4,7 @@ const std = @import("std");
 const screen_zig = @import("screen.zig");
 const Cell = screen_zig.Cell;
 const row_zig = @import("row.zig");
+const look = @import("look.zig");
 
 const how = "\u{2190}\u{2192} choose   enter select";
 const margin = 2;
@@ -30,6 +31,7 @@ pub fn key(state: *State, bytes: []const u8) ?u1 {
 pub fn draw(cells: []Cell, cols: usize, model: Model, state: State) void {
     if (cols == 0) return;
     const rows = cells.len / cols;
+    const frame = look.of(.frame);
     var wide = row_zig.cols(how);
     for (model.says) |line| wide = @max(wide, row_zig.cols(line));
     wide = @max(wide, row_zig.cols(model.buttons[0]) + row_zig.cols(model.buttons[1]) + 12);
@@ -39,23 +41,24 @@ pub fn draw(cells: []Cell, cols: usize, model: Model, state: State) void {
     const top = (rows -| h) / 2;
     for (0..@min(h, rows)) |y| {
         const row = cells[(top + y) * cols ..][left..][0..w];
-        @memset(row, Cell{});
+        @memset(row, look.blank);
         const edge = y == 0 or y == h - 1;
         if (edge) for (1..w - 1) |x| {
-            _ = row_zig.put(row, x, "\u{2500}", .{}, 1);
+            _ = row_zig.put(row, x, "\u{2500}", frame, 1);
         };
-        _ = row_zig.put(row, 0, if (y == 0) "\u{250c}" else if (edge) "\u{2514}" else "\u{2502}", .{}, 1);
-        _ = row_zig.put(row, w - 1, if (y == 0) "\u{2510}" else if (edge) "\u{2518}" else "\u{2502}", .{}, 1);
+        _ = row_zig.put(row, 0, if (y == 0) "\u{250c}" else if (edge) "\u{2514}" else "\u{2502}", frame, 1);
+        _ = row_zig.put(row, w - 1, if (y == 0) "\u{2510}" else if (edge) "\u{2518}" else "\u{2502}", frame, 1);
         const inside = row[1..w -| 1];
-        if (y >= 2 and y < 2 + model.says.len) _ = row_zig.put(inside, margin, model.says[y - 2], .{}, cols);
-        if (y == h - 2) _ = row_zig.put(inside, margin, how, .{}, cols);
+        if (y >= 2 and y < 2 + model.says.len) _ = row_zig.put(inside, margin, model.says[y - 2], look.of(if (y == 2) .title else .text), cols);
+        if (y == h - 2) _ = row_zig.put(inside, margin, how, look.of(.keys), cols);
         if (y == h - 4) {
             var at: usize = margin;
             for (model.buttons, 0..) |name, i| {
                 const on = state.chosen == i;
-                at = row_zig.put(inside, at, if (on) "[ " else "  ", .{}, cols);
-                at = row_zig.put(inside, at, name, .{}, cols);
-                at = row_zig.put(inside, at, if (on) " ]" else "  ", .{}, cols) + 4;
+                const attr = look.of(if (on) .here else .text);
+                at = row_zig.put(inside, at, if (on) "[ " else "  ", attr, cols);
+                at = row_zig.put(inside, at, name, attr, cols);
+                at = row_zig.put(inside, at, if (on) " ]" else "  ", attr, cols) + 4;
             }
         }
     }
@@ -105,4 +108,17 @@ test "AC30: it opens on back; left, right and tab choose, enter selects, escape 
     }
     try t.expectEqual(@as(?u1, 0), key(&s, "\x1b"));
     try t.expectEqual(@as(?u1, 1), key(&s, "\r"));
+}
+
+test "BOX-19 AC3, AC15, AC16: the look of each part of the box, and none for danger" {
+    var cells: [11 * 60]Cell = undefined;
+    var buf: [60]look.Look = undefined;
+    for ([_]u1{ 0, 1 }) |chosen| {
+        draw(&cells, 60, .{ .says = &.{ "drop qa #4?", "without a ruling" }, .buttons = .{ "back", "drop" } }, .{ .chosen = chosen });
+        const want = [_][]const look.Look{
+            &.{.frame},                                                                                  &.{.frame}, &.{ .frame, .title, .frame }, &.{ .frame, .text, .frame }, &.{.frame},
+            if (chosen == 0) &.{ .frame, .here, .text, .frame } else &.{ .frame, .text, .here, .frame }, &.{.frame}, &.{ .frame, .keys, .frame },  &.{.frame},
+        };
+        for (want, 1..) |line, row| try t.expectEqualSlices(look.Look, line, look.seen(cells[row * 60 ..][15..45], &buf));
+    }
 }

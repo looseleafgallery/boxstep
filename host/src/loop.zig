@@ -33,6 +33,7 @@ const handover = @import("handover.zig");
 const keys_zig = @import("keys.zig");
 const row_zig = @import("row.zig");
 const page_zig = @import("page.zig");
+const look = @import("look.zig");
 const list_zig = @import("list.zig");
 const card_zig = @import("card.zig");
 const box_zig = @import("box.zig");
@@ -47,6 +48,14 @@ const Client = struct {
     decoder: proto.Decoder = .{},
     /// What this client's terminal shows now. It has no size until the client says its own.
     shown: render.Shown = .{ .alloc = alloc },
+    /// The colors its window can show, and what boxstep's looks are in them. A client of a host up
+    /// to 0.13.0 never says: until one does, it is what the host itself was started from.
+    colors: look.Colors,
+    looks: look.Table,
+
+    fn on(fd: c_int, colors: look.Colors) Client {
+        return .{ .fd = fd, .colors = colors, .looks = look.table(.{}, colors) };
+    }
 
     fn send(self: *const Client, kind: proto.Kind, payload: []const u8) bool {
         return sendTo(self.fd, kind, payload);
@@ -299,8 +308,13 @@ fn carried(kind: List) []const u8 {
     return @tagName(if (kind == .places) .roles else kind);
 }
 
+// The sections with a meaning of their own, the same in every list.
+const pinned_section: list_zig.Section = .{ .name = row_zig.pin_mark ++ " pinned", .look = .pinned };
+const ready_section: list_zig.Section = .{ .name = "ready for you", .look = .ready };
+const ruled_section: list_zig.Section = .{ .name = "ruled, not done", .look = .moving };
+
 /// Sorts the rows and hands each section its own, in the order of `names`.
-fn sectioned(arena: std.mem.Allocator, names: []const []const u8, found: []Listed) []const list_zig.Section {
+fn sectioned(arena: std.mem.Allocator, names: []const list_zig.Section, found: []Listed) []const list_zig.Section {
     std.mem.sort(Listed, found, {}, Listed.before);
     const rows = arena.alloc(list_zig.Row, found.len) catch return &.{};
     const sections = arena.alloc(list_zig.Section, names.len) catch return &.{};
@@ -308,7 +322,7 @@ fn sectioned(arena: std.mem.Allocator, names: []const []const u8, found: []Liste
     for (names, 0..) |name, s| {
         const from = at;
         while (at < found.len and found[at].section == s) : (at += 1) rows[at] = found[at].row;
-        sections[s] = .{ .name = name, .rows = rows[from..at] };
+        sections[s] = .{ .name = name.name, .look = name.look, .rows = rows[from..at] };
     }
     return sections;
 }
@@ -853,7 +867,8 @@ const Host = struct {
             // Anything else makes it the client. There is one client at a time, and the newest
             // wins: a window left attached somewhere else must not lock you out.
             self.dismiss("another window attached");
-            self.client = .{ .fd = caller.fd, .decoder = caller.decoder };
+            self.client = .on(caller.fd, look.colorsHere());
+            self.client.?.decoder = caller.decoder;
             self.ask_due = 0; // what is ready may have changed while nobody looked
             if (self.terms.len > 0 and !self.covered()) self.terms[self.active].looked = true;
             self.onMessage(msg); // while the caller, whose bytes the message points into, is still here
@@ -884,6 +899,13 @@ const Host = struct {
         switch (msg.kind) {
             .resize => if (proto.parseResize(msg.payload)) |size| self.onResize(size.rows, size.cols),
             .input => self.onInput(msg.payload),
+            .colors => if (msg.payload.len == 1) {
+                const colors = std.enums.fromInt(look.Colors, msg.payload[0]) orelse return;
+                const cl = &(self.client orelse return);
+                cl.colors = colors;
+                cl.looks = look.table(.{}, colors);
+                self.dirty = true;
+            },
             else => {},
         }
     }
@@ -1772,7 +1794,7 @@ const Host = struct {
     fn cardParts(self: *const Host, arena: std.mem.Allocator, card: CardFact) error{OutOfMemory}![]const card_zig.Part {
         const thread = card.thread;
         var parts: std.ArrayList(card_zig.Part) = .empty;
-        try parts.append(arena, .{ .text = thread.title });
+        try parts.append(arena, .{ .text = thread.title, .look = .title });
         var key_w: usize = 1;
         for (card.options) |option| key_w = @max(key_w, row_zig.cols(option.key orelse ""));
         for (card.options, 0..) |option, i| {
@@ -1790,32 +1812,32 @@ const Host = struct {
 
         const facts_from = parts.items.len;
         const add = struct {
-            fn add(to: *std.ArrayList(card_zig.Part), in: std.mem.Allocator, named: []const u8, text: []const u8) !void {
-                try to.append(in, .{ .label = named, .text = text, .indent = 11 });
+            fn add(to: *std.ArrayList(card_zig.Part), in: std.mem.Allocator, which: look.Look, named: []const u8, text: []const u8) !void {
+                try to.append(in, .{ .label = named, .text = text, .indent = 11, .look = which });
             }
         }.add;
         if (thread.holds_up.len > 0) {
             var names: std.ArrayList(u8) = .empty;
             for (thread.holds_up, 0..) |held_up, i| try names.print(arena, "{s}{s} #{s}", .{ if (i > 0) ", " else "", held_up.agent, held_up.number });
-            try add(&parts, arena, "holds up", names.items);
+            try add(&parts, arena, .quiet, "holds up", names.items);
         }
         if (card.waits_on) |on| {
             const named = on.agent != null and on.number != null;
-            try add(&parts, arena, "held by", if (named) try std.fmt.allocPrint(arena, "{s} #{s}", .{ on.agent.?, on.number.? }) else on.text);
+            try add(&parts, arena, .quiet, "held by", if (named) try std.fmt.allocPrint(arena, "{s} #{s}", .{ on.agent.?, on.number.? }) else on.text);
         }
-        if (thread.version > 1) try add(&parts, arena, "version", try std.fmt.allocPrint(arena, "{d}", .{thread.version}));
-        if (card.ruling) |ruling| try add(&parts, arena, "recorded", ruling.said orelse ruling.choice orelse "");
+        if (thread.version > 1) try add(&parts, arena, .quiet, "version", try std.fmt.allocPrint(arena, "{d}", .{thread.version}));
+        if (card.ruling) |ruling| try add(&parts, arena, .title, "recorded", ruling.said orelse ruling.choice orelse "");
         const dropped_as: []const u8 = if (card.dropped) |dropped| dropped.said orelse "" else "";
-        if (dropped_as.len > 0) try add(&parts, arena, "recorded", dropped_as);
+        if (dropped_as.len > 0) try add(&parts, arena, .title, "recorded", dropped_as);
         if (std.mem.eql(u8, thread.state, "asked")) {
             var ref: [64]u8 = undefined;
             const id = list_zig.Id.of(.thread, std.fmt.bufPrint(&ref, "{s}#{s}", .{ thread.agent, thread.number }) catch "", 0);
-            if (self.sentTo(id, thread.version)) |sent| try add(&parts, arena, "sent", sent.line);
+            if (self.sentTo(id, thread.version)) |sent| try add(&parts, arena, .title, "sent", sent.line);
         }
-        if (card.outcome) |outcome| try add(&parts, arena, "outcome", outcome);
+        if (card.outcome) |outcome| try add(&parts, arena, .text, "outcome", outcome);
         // The operator's own reason is on the line that is recorded.
         if (card.dropped) |dropped| if (dropped.reason) |reason| {
-            if (std.mem.indexOf(u8, dropped_as, reason) == null) try add(&parts, arena, "reason", reason);
+            if (std.mem.indexOf(u8, dropped_as, reason) == null) try add(&parts, arena, .title, "reason", reason);
         };
         if (facts_from < parts.items.len) parts.items[facts_from].gap = true;
         return parts.items;
@@ -2029,7 +2051,7 @@ const Host = struct {
     /// The threads list: every thread the store gave, each in one section.
     /// INVARIANT: BOX-14 AC10. A pinned thread is in the pinned section and no other.
     fn threadsModel(self: *const Host, arena: std.mem.Allocator) list_zig.Model {
-        const names = [_][]const u8{ row_zig.pin_mark ++ " pinned", "ready for you", "ruled, not done", "held up", "closed today" };
+        const names = [_]list_zig.Section{ pinned_section, ready_section, ruled_section, .{ .name = "held up" }, .{ .name = "closed today" } };
         const threads: []const ThreadFact = if (self.facts) |facts| facts.value.threads else &.{};
         const found = arena.alloc(Listed, threads.len) catch return .{ .title = "threads", .sections = &.{}, .empty = self.emptyText("no threads") };
         const at = wall();
@@ -2062,8 +2084,8 @@ const Host = struct {
                     // One that waits on another thread still asks; the store's word for it is not shown.
                     .when = ago(arena, if (state == .blocked) "asked" else thread.state, thread.since, at),
                     .finds = .{ thread.agent, thread.title },
-                    // INVARIANT: BOX-14 AC11. A closed thread is dim, but a pinned outcome not yet seen.
-                    .dim = closed and !thread.ready,
+                    // INVARIANT: BOX-14 AC11. A closed thread is quiet, but a pinned outcome not yet seen.
+                    .quiet = closed and !thread.ready,
                     .can_pin = pinned or !closed,
                     .pinned = pinned,
                     .can_open = true,
@@ -2078,7 +2100,7 @@ const Host = struct {
     /// The agents list: every agent the store gave, every session it does not name, and every
     /// workspace with no agent, so each can be reached from here.
     fn agentsModel(self: *const Host, arena: std.mem.Allocator) list_zig.Model {
-        const names = [_][]const u8{ row_zig.pin_mark ++ " pinned", "ready for you", "the rest", "no agent", "" };
+        const names = [_]list_zig.Section{ pinned_section, ready_section, .{ .name = "the rest" }, .{ .name = "no agent" }, .{} };
         const agents: []const AgentFact = if (self.facts) |facts| facts.value.agents else &.{};
         const found = arena.alloc(Listed, agents.len + self.terms.len + self.workspaces.len + 1) catch return .{ .title = "agents", .sections = &.{}, .empty = self.emptyText("no agents") };
         var n: usize = 0;
@@ -2090,8 +2112,7 @@ const Host = struct {
                 .name = agent.handle,
                 .handle = agent.handle,
                 .term = term,
-                .doing = doing.word,
-                .since = doing.since,
+                .doing = doing,
                 .pinned_at = agent.pinned_at,
                 .task = if (term) |held_in| held_in.screen.title[0..held_in.screen.title_len] else if (agent.session == null) "no session" else "not here",
                 .place = if (term) |held_in| held_in.workspace.name.slice() else agent.workspace orelse "",
@@ -2104,8 +2125,7 @@ const Host = struct {
             found[n] = self.agentRow(arena, .{
                 .name = self.nameOf(term),
                 .term = term,
-                .doing = self.wordOf(term),
-                .since = @floatFromInt(term.since),
+                .doing = self.doingOf(null, term),
                 .task = term.screen.title[0..term.screen.title_len],
                 .place = term.workspace.name.slice(),
             });
@@ -2152,8 +2172,7 @@ const Host = struct {
         /// The store's name for it, or empty for a session the store does not name.
         handle: []const u8 = "",
         term: ?*Term,
-        doing: Word,
-        since: f64,
+        doing: Doing,
         pinned_at: ?f64 = null,
         task: []const u8,
         place: []const u8,
@@ -2162,7 +2181,7 @@ const Host = struct {
     fn agentRow(self: *const Host, arena: std.mem.Allocator, agent: AgentRow) Listed {
         const pinned = agent.pinned_at != null;
         // INVARIANT: BOX-14 AC6, AC7. What is ready for him is an agent that asked, paused or is ready.
-        const ready = agent.doing == .asked or agent.doing == .paused or agent.doing == .ready;
+        const ready = agent.doing.word == .asked or agent.doing.word == .paused or agent.doing.word == .ready;
         const here = self.terms.len > 0 and agent.term != null and agent.term.? == self.terms[self.active];
         const tail = if (!here) agent.place else if (agent.place.len == 0) "here" else std.fmt.allocPrint(arena, "{s}   here", .{agent.place}) catch agent.place;
         return .{
@@ -2170,7 +2189,7 @@ const Host = struct {
             .thing = .{
                 .pinned = pinned,
                 // One with no time to go by is after those that have one.
-                .order = agent.pinned_at orelse if (agent.since > 0) agent.since else std.math.inf(f64),
+                .order = agent.pinned_at orelse if (agent.doing.since > 0) agent.doing.since else std.math.inf(f64),
                 .whose = agent.name,
                 .number = if (agent.term) |term| term.pty.id else 0,
                 .said = "",
@@ -2180,7 +2199,7 @@ const Host = struct {
                 .id = list_zig.Id.of(.agent, agent.handle, if (agent.term) |term| term.pty.id else 0),
                 .who = agent.name,
                 .what = agent.task,
-                .when = if (agent.doing == .none) "" else ago(arena, @tagName(agent.doing), agent.since, wall()),
+                .when = if (agent.doing.word == .none) "" else agent.doing.said(arena),
                 .tail = tail,
                 .finds = .{ agent.name, agent.place },
                 .name = agent.name,
@@ -2681,14 +2700,29 @@ const Host = struct {
         return self.workspaceNamed(fact.workspace orelse return null);
     }
 
-    const Doing = struct { word: Word, since: f64 };
+    const Doing = struct {
+        word: Word,
+        since: f64,
+        guessed: bool = false,
+
+        /// INVARIANT: BOX-19 AC9. A word the host only guesses at is never said without its `?`.
+        fn said(self: Doing, arena: std.mem.Allocator) []const u8 {
+            const name = @tagName(self.word);
+            const word = if (self.guessed) std.fmt.allocPrint(arena, "{s}?", .{name}) catch name else name;
+            return ago(arena, word, self.since, wall());
+        }
+    };
 
     /// What an agent is doing and since when, as its row says it in the list and in its view.
     fn doingOf(self: *const Host, fact: ?AgentFact, term: ?*const Term) Doing {
         const asked = if (fact) |agent| agent.asked > 0 else false;
         const word: Word = if (term) |held_in| self.wordOf(held_in) else if (asked) .asked else .none;
         const since: f64 = if (word == .asked and fact != null) fact.?.asked_since orelse 0 else if (term) |held_in| @floatFromInt(held_in.since) else 0;
-        return .{ .word = word, .since = since };
+        return .{ .word = word, .since = since, .guessed = if (term) |held_in| guessing(held_in) else false };
+    }
+
+    fn guessing(term: *const Term) bool {
+        return term.guessed and term.session_len > 0;
     }
 
     /// The name on the view's first line: the agent's, or its program's until the store names it.
@@ -2727,7 +2761,7 @@ const Host = struct {
                     .id = list_zig.Id.of(.action, "go", 0),
                     .who = "go to agent \u{2192}",
                     .what = term.screen.title[0..term.screen.title_len],
-                    .when = if (doing.word == .none) "" else ago(arena, @tagName(doing.word), doing.since, at),
+                    .when = if (doing.word == .none) "" else doing.said(arena),
                     .can_pin = handle.len > 0,
                     .pinned = who.fact != null and who.fact.?.pinned_at != null,
                     .can_open = true,
@@ -2744,7 +2778,7 @@ const Host = struct {
                 .row = .{
                     .id = list_zig.Id.of(.action, "go", 0),
                     .who = "start agent \u{2192}",
-                    .when = if (doing.word == .none) "no session" else ago(arena, @tagName(doing.word), doing.since, at),
+                    .when = if (doing.word == .none) "no session" else doing.said(arena),
                     .can_pin = true,
                     .pinned = who.fact.?.pinned_at != null,
                     .can_open = true,
@@ -2804,12 +2838,12 @@ const Host = struct {
             counted[one.section] += 1;
         }
         // An outcome not yet seen follows the threads that ask, in their section.
-        const names = [_][]const u8{ "", "ready for you", "ruled, not done", "held up", "terminals" };
+        const names = [_]list_zig.Section{ .{}, ready_section, ruled_section, .{ .name = "held up" }, .{ .name = "terminals" } };
         const sizes = [_]usize{ counted[0], counted[1] + counted[2], counted[3], counted[4], counted[5] };
         const sections = arena.alloc(list_zig.Section, names.len) catch return model;
         var from: usize = 0;
         for (names, sizes, sections) |name, size, *section| {
-            section.* = .{ .name = name, .rows = rows[from..][0..size] };
+            section.* = .{ .name = name.name, .look = name.look, .rows = rows[from..][0..size] };
             from += size;
         }
         model.sections = sections;
@@ -3719,7 +3753,7 @@ const Host = struct {
         handover.putNumber(&out, 0);
         // From here on the file is pairs of a name and a value, so that a later version adds
         // names and no positions: `term.<id>.<what>`.
-        handover.putNumber(&out, @intCast(self.terms.len * 5 + 8));
+        handover.putNumber(&out, @intCast(self.terms.len * 5 + 9));
         // What the store last said, so the row does not go to `?` and back.
         handover.put(&out, "overview");
         handover.put(&out, if (self.facts_failed) "" else self.facts_text);
@@ -3738,6 +3772,8 @@ const Host = struct {
         handover.put(&out, if (self.card) |*card| card.id.text() else "");
         handover.put(&out, "card_from");
         handover.put(&out, if (self.card != null and self.card.?.from != null) carried(self.card.?.from.?) else "");
+        handover.put(&out, "colors");
+        handover.putNumber(&out, if (self.client) |*cl| @backingInt(cl.colors) else -1);
         handover.put(&out, "on");
         handover.putNumber(&out, if (self.on) |term| @intCast(term.pty.id) else 0);
         for (self.terms) |term| {
@@ -3855,6 +3891,7 @@ const Host = struct {
         var viewed_term: u64 = 0;
         var card_thread: []const u8 = "";
         var card_from: ?List = null;
+        var colors: ?look.Colors = null;
         if (r.number(i64)) |_| {
             // A host up to 0.5.0 ran its list as `boxstep ui` in a terminal. That list is drawn
             // in its place, over the terminal it opened over, and its terminal is hung up on.
@@ -3918,6 +3955,10 @@ const Host = struct {
                     }
                     continue;
                 }
+                if (std.mem.eql(u8, key, "colors")) {
+                    colors = std.enums.fromInt(look.Colors, value);
+                    continue;
+                }
                 if (std.mem.eql(u8, key, "on")) {
                     on = @intCast(@max(value, 0));
                     continue;
@@ -3964,7 +4005,7 @@ const Host = struct {
             term.visited = self.visits;
         }
         if (client_fd >= 0) {
-            self.client = .{ .fd = client_fd };
+            self.client = .on(client_fd, colors orelse look.colorsHere());
             // Nothing is known of what its window shows, so the next render draws it all.
             self.client.?.shown.resize(self.rows, self.cols) catch return bad;
             _ = self.client.?.decoder.feed(unread);
@@ -4104,8 +4145,8 @@ const Host = struct {
     fn footerLine(self: *const Host, row: []Cell) bool {
         var parts: [5][]const u8 = undefined;
         if (self.prefix) {
-            @memset(row, Cell{});
-            row_zig.entries(row, 1, self.prefixKeys(&parts), .{});
+            @memset(row, look.blank);
+            row_zig.entries(row, 1, self.prefixKeys(&parts), look.of(.keys));
             return true;
         }
         if (self.notice_len == 0 or !self.notice_footed) return false;
@@ -4135,10 +4176,11 @@ const Host = struct {
             right = .{
                 .count = false,
                 .said = std.fmt.bufPrint(&said, "{s}{s}", .{ if (thing.pinned) row_zig.pin_mark ++ " " else "", thing.said }) catch "",
+                .pinned = if (thing.pinned) row_zig.pin_mark.len else 0,
                 .about = thing.about,
                 .place = std.fmt.bufPrint(&place, "  {d}/{d}", .{ shown.at + 1, shown.things.len }) catch "",
             };
-        } else right.said = self.countsText(&said);
+        } else right = self.countsText(&said);
 
         var cells: [64]row_zig.Term = undefined;
         var n: usize = 0;
@@ -4151,7 +4193,7 @@ const Host = struct {
                     .working => .moving,
                     .idle, .none => .none,
                 },
-                .guessed = term.guessed and term.session_len > 0,
+                .guessed = guessing(term),
                 .here = term == active,
             };
             n += 1;
@@ -4169,20 +4211,18 @@ const Host = struct {
     /// The right edge when nothing is on show: `◆` when anything is pinned, with how many
     /// pinned things are ready, then how many other things are. `?` when that is not known.
     /// INVARIANT: BOX-12 AC10. Empty only means nothing is pinned and nothing is ready.
-    fn countsText(self: *const Host, buf: []u8) []const u8 {
-        const facts = self.facts orelse return "?";
-        if (self.facts_failed) return "?";
+    fn countsText(self: *const Host, buf: []u8) row_zig.Right {
+        // Not known is no count of what is ready, and does not look like one.
+        const unknown: row_zig.Right = .{ .said = "?", .count = false };
+        const facts = self.facts orelse return unknown;
+        if (self.facts_failed) return unknown;
         const n = self.counts();
-        var out: []const u8 = "";
-        if (facts.value.pins > 0 or n.pinned > 0) {
-            out = if (n.pinned > 0) std.fmt.bufPrint(buf, row_zig.pin_mark ++ "{d}", .{n.pinned}) catch "?" else row_zig.pin_mark;
-        }
-        if (n.rest == 0) return out;
-        if (out.len == 0) return std.fmt.bufPrint(buf, "{d}", .{n.rest}) catch "?";
-        const pinned_len = out.len;
-        if (n.pinned == 0) @memcpy(buf[0..pinned_len], out);
-        const rest = std.fmt.bufPrint(buf[pinned_len..], "  {d}", .{n.rest}) catch return "?";
-        return buf[0 .. pinned_len + rest.len];
+        var out: std.ArrayList(u8) = .initBuffer(buf);
+        if (facts.value.pins > 0 or n.pinned > 0) out.appendSliceBounded(row_zig.pin_mark) catch return unknown;
+        if (n.pinned > 0) out.printBounded("{d}", .{n.pinned}) catch return unknown;
+        const pinned = out.items.len;
+        if (n.rest > 0) out.printBounded("{s}{d}", .{ if (pinned > 0) "  " else "", n.rest }) catch return unknown;
+        return .{ .said = out.items, .pinned = pinned };
     }
 
     /// Makes the client's terminal show the terminal in view and the status line.
@@ -4214,9 +4254,10 @@ const Host = struct {
             const state = &self.list_state[@backingInt(kind)];
             // INVARIANT: BOX-14 AC40. The row above the status row is the footer's (BOX-16): no row of a list is drawn on it.
             const mine: usize = self.footerRow() orelse self.termRows();
+            @memset(cells[mine * cols .. @as(usize, self.termRows()) * cols], look.blank);
             list_zig.draw(arena.allocator(), cells[0 .. mine * cols], cols, model, state);
             var parts: [list_zig.footer_most][]const u8 = undefined;
-            if (self.footerRow()) |row| row_zig.entries(cells[row * cols ..][0..cols], 1, list_zig.footer(arena.allocator(), model, state, &parts), .{});
+            if (self.footerRow()) |row| row_zig.entries(cells[row * cols ..][0..cols], 1, list_zig.footer(arena.allocator(), model, state, &parts), look.of(.keys));
         } else if (self.card) |*card| {
             var arena = std.heap.ArenaAllocator.init(alloc);
             defer arena.deinit();
@@ -4282,6 +4323,7 @@ const Host = struct {
             modes.mouse_all = false;
         }
 
+        look.paint(cells, &cl.looks);
         var out: render.Out = .{ .alloc = alloc };
         defer out.deinit();
         render.render(&out, &cl.shown, .{
@@ -4384,11 +4426,11 @@ test "the threads list: each thread in one section, in the status row's order" {
         for (section[1], got.rows) |who, row| try std.testing.expectEqualStrings(who, row.who);
     }
     const outcome = model.sections[0].rows[1];
-    try std.testing.expect(!outcome.dim and outcome.pinned and outcome.can_pin and !outcome.asks); // AC11: not yet seen
+    try std.testing.expect(!outcome.quiet and outcome.pinned and outcome.can_pin and !outcome.asks); // AC11: not yet seen
     const closed = model.sections[4].rows[0];
-    try std.testing.expect(closed.dim and !closed.pinned and !closed.can_pin); // the store pins nothing that has closed
+    try std.testing.expect(closed.quiet and !closed.pinned and !closed.can_pin); // the store pins nothing that has closed
     const held = model.sections[3].rows[0];
-    try std.testing.expect(std.mem.startsWith(u8, held.when, "asked ") and !held.asks and !held.dim); // the store's word is not shown
+    try std.testing.expect(std.mem.startsWith(u8, held.when, "asked ") and !held.asks and !held.quiet); // the store's word is not shown
     try std.testing.expect(model.sections[1].rows[0].asks and model.sections[1].rows[0].can_pin);
     try std.testing.expectEqualStrings("go", model.sections[2].rows[0].kind);
     try std.testing.expectEqualStrings("no threads", model.empty);

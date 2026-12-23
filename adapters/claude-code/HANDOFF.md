@@ -1,6 +1,6 @@
 # Claude Code adapter handoff
 
-Updated 2026-12-23T15:35Z.
+Updated 2026-12-23T18:21Z.
 
 ## adapter.py: the index hook
 
@@ -24,8 +24,9 @@ hook that logged `prompt`: typed text arrives bare; a one-line paste arrives bar
 42-line paste arrives as `\n\n<pasted_content id="eab9">\n…\n</pasted_content id="eab9">\n`; a
 message from another session fires the hook with a prompt that is
 `<cross-session-message from="…" from-name="…" from-mode="…">\n…\n</cross-session-message>`.
-Not measured: where the paste threshold is, and whether a background task's notification fires
-the hook (a prompt that begins with any tag is dropped, so it would record nothing). It also reads
+Not measured: where the paste threshold is. A background task that ends after its turn does fire
+the hook (2.1.357, 2026-12-23), then Stop; a prompt that begins with any tag is dropped, so it
+records nothing. It also reads
 `CLAUDE_PID` and the pids above it (`ps`), once per session, and the `derived-from` record near the
 top of a session's transcript, to tell a child, a `/clear` and a fork, and `continued-in` in the
 earlier session's transcript, to tell a move from a copy.
@@ -96,6 +97,12 @@ once the answer is in `docs/design-record.md`.
   - Both end at the next prompt, or at the `idle_prompt` notification, seen once about a
     minute after the session went idle.
   - `/clear`: SessionEnd for the old session and SessionStart for a new one 0.08s later.
+- Measured 2026-12-23, one interactive session of 2.1.357 in a host terminal:
+  - `permission_prompt` came 6.1s after the PreToolUse of the tool it asks about, twice. Until
+    then the session reads as working.
+  - A terminal that is hung up on: SessionEnd, with the reason `other`.
+  - The question whether to trust a new folder: no hook until it is answered.
+- More of 2026-12-12:
   - A session that worked with no prompt at all (three tool calls): its PreToolUse events
     showed it working. The summary flags it; the flag means only that a prompt is not the
     one thing that starts work.
