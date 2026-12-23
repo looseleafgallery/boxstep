@@ -66,7 +66,7 @@ in Terminal, "Use Option as Meta key"). The map is `BOX-18`'s, and `src/keys.zig
 | alt+`v` | up from a terminal: an agent's view, on its first row; from a shell, the view of the agent you came through (else the workspace's first), on that shell's row; with no agent there, the agents list |
 | alt+`x` | close the terminal in view. A box asks first, and opens on `back`: left, right or tab choose, enter selects, escape is `back`, and no other key does anything. The terminal before it on the row comes into view |
 | alt+`r` | rename the shell in view, on the status row: enter sets the name, an empty one keeps the old, up or escape leaves. An agent's terminal has the agent's name, so there the key does nothing |
-| alt+`a` | taken, and does nothing yet: a new agent |
+| alt+`a` | a new agent, or a shell: what, then the workspace or the folder it starts in. Again leaves. The last row of the agents list, `new agent →`, goes there too |
 
 In a list the bare keys are boxstep's (`BOX-14`). The row above the status row names the ones
 that work on the row under the cursor, and a letter not named there does nothing:

@@ -64,6 +64,34 @@ pub const Path = struct {
     }
 };
 
+/// The home folder, by its real path, as a workspace's is.
+pub fn homeDir() ?Path {
+    const home = c.getenv("HOME") orelse return null;
+    var buf: [c.PATH_MAX]u8 = undefined;
+    const real = realpath(home, &buf) orelse return null;
+    return Path.from("{s}", .{std.mem.sliceTo(real, 0)}) catch null;
+}
+
+/// Prints the name of each folder in one, with a zero byte after each. For a child: reading a
+/// folder may wait, on a disk that is far away or on a question macOS puts to the operator.
+pub fn printFolders(path: [*:0]const u8) error{Unreadable}!void {
+    if (c.chdir(path) != 0) return error.Unreadable;
+    const dir = c.opendir(".") orelse return error.Unreadable;
+    while (c.readdir(dir)) |entry| {
+        const name = std.mem.sliceTo(@as([*:0]const u8, @ptrCast(&entry.name)), 0);
+        if (name.len == 0 or name[0] == '.' or !std.unicode.utf8ValidateSlice(name)) continue;
+        const plain = for (name) |byte| {
+            if (byte < 0x20 or byte == 0x7f) break false;
+        } else true;
+        var buf: [1100]u8 = undefined;
+        // Only a folder has a `.` in it: this follows a link, and leaves out one that can't be entered.
+        const inside = std.fmt.bufPrint(&buf, "{s}/.\x00", .{name}) catch continue;
+        if (!plain or c.access(@ptrCast(inside.ptr), 1) != 0) continue;
+        writeAll(1, name) catch return error.Unreadable;
+        writeAll(1, "\x00") catch return error.Unreadable;
+    }
+}
+
 fn env(name: [*:0]const u8) ?[]const u8 {
     const value = c.getenv(name) orelse return null;
     const text = std.mem.span(value);

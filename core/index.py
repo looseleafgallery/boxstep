@@ -134,9 +134,7 @@ def continue_or_new(idx, role, now):
         return open_[0], []
     if idle and not open_:
         return idle[0], []
-    handle = next_handle(idx, role)
-    idx["instances"][handle] = {"role": role, "created_at": now}
-    return handle, open_
+    return _new_instance(idx, role, now), open_
 
 
 def _shown(idx, handle):
@@ -169,10 +167,24 @@ def _placed(idx, sid, handle):
         idx["instances"][handle]["workspace"] = session["workspace"]
 
 
-def _place_fresh(idx, sid, now, meant=None):
+def _new_instance(idx, role, now):
+    handle = next_handle(idx, role)
+    idx["instances"][handle] = {"role": role, "created_at": now}
+    return handle
+
+
+def _first_there(idx, sid):
+    """True when no other session has been where this one is shown."""
+    place = idx["sessions"][sid].get("placement")
+    return bool(place) and not any(o.get("placement") == place for other, o in idx["sessions"].items() if other != sid)
+
+
+def _place_fresh(idx, sid, now, meant=None, meant_new=None):
     """Places an unplaced session by the fresh-start rule, or in `meant`, the instance the operator
-    started it for. Returns what the session is told.
-    INVARIANT: I1. `meant` counts only for its own role and while no session holds it."""
+    started it for, or in a new one when he asked for a new agent of the role `meant_new`. Returns
+    what the session is told.
+    INVARIANT: I1. `meant` counts only for its own role and while no session holds it.
+    INVARIANT: he asked for one new agent: `meant_new` counts for the first session of its place."""
     role = idx["sessions"][sid].get("role")
     if not role:
         idx["sessions"][sid].pop("pending", None)
@@ -180,6 +192,10 @@ def _place_fresh(idx, sid, now, meant=None):
     if (idx["instances"].get(meant) or {}).get("role") == role and not writer(idx, meant):
         _placed(idx, sid, meant)
         return {"handle": meant, "session_id": sid, "created": False, "earlier": []}
+    if meant_new == role and _first_there(idx, sid):
+        handle = _new_instance(idx, role, now)
+        _placed(idx, sid, handle)
+        return {"handle": handle, "session_id": sid, "created": True, "earlier": []}
     before = set(idx["instances"])
     handle, earlier = continue_or_new(idx, role, now)
     _placed(idx, sid, handle)
@@ -193,7 +209,7 @@ def session_started(idx, ev, now=None):
     pid, pid_started (when that process began, as the harness adapter words it), ancestors (the
     pids above pid), workspace ({"name", "folder"} where the surface groups its terminals, else
     None), folder (the one it started in), meant (the instance the operator started it for, or
-    None). Returns {handle, session_id, created, earlier}; handle
+    None), meant_new (the role he asked for a new agent of, or None). Returns {handle, session_id, created, earlier}; handle
     is None for a session that is pending or a child. Returns None when a session with no role
     has nothing to join."""
     now = now or now_iso()
@@ -272,7 +288,7 @@ def _session_started(idx, ev, now):
     _live(idx, session)
     if session.get("pending") or session.get("child_of"):
         return result
-    return _place_fresh(idx, sid, now, ev.get("meant"))
+    return _place_fresh(idx, sid, now, ev.get("meant"), ev.get("meant_new"))
 
 
 def session_linked(idx, sid, link, now=None):

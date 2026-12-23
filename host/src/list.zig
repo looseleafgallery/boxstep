@@ -24,7 +24,28 @@ pub const Id = struct {
     /// in which the store first names the agent.
     also: u64 = 0,
 
-    pub const Tag = enum(u8) { none, thread, agent, workspace, action, terminal };
+    pub const Tag = enum(u8) {
+        none,
+        thread,
+        agent,
+        workspace,
+        action,
+        terminal,
+        /// The way to a new agent, and the rows of the lists behind it: a role, a shell with no
+        /// agent, a workspace to start in, the way to any folder, a folder, and starting in it.
+        new,
+        role,
+        shell,
+        place,
+        more,
+        folder,
+        start,
+    };
+
+    /// For a name that may not fit in `key`: known by its hash.
+    pub fn hashed(tag: Tag, name: []const u8) Id {
+        return .{ .tag = tag, .also = std.hash.Wyhash.hash(0, name) | 1 };
+    }
 
     pub fn of(tag: Tag, key: []const u8, also: u64) Id {
         var id: Id = .{ .tag = tag, .also = also };
@@ -64,6 +85,8 @@ pub const Row = struct {
     can_pin: bool = false,
     pinned: bool = false,
     can_open: bool = false,
+    /// Right on it starts something, and the footer says so.
+    starts: bool = false,
     /// It asks something of the operator. See `State.came_from`.
     asks: bool = false,
 };
@@ -210,7 +233,7 @@ pub fn footer(alloc: std.mem.Allocator, model: Model, state: *State, buf: *[5][]
     var parts: std.ArrayList([]const u8) = .initBuffer(buf);
     if (state.finding) parts.appendAssumeCapacity("type to find");
     if (row != null) parts.appendAssumeCapacity("\u{2191}\u{2193} move");
-    if (row != null and row.?.can_open) parts.appendAssumeCapacity("\u{2192} open");
+    if (row != null and row.?.can_open) parts.appendAssumeCapacity(if (row.?.starts) "\u{2192} start" else "\u{2192} open");
     parts.appendAssumeCapacity(if (state.finding or state.filter_len > 0) "\u{2190} clear" else "\u{2190} back");
     if (state.finding) return parts.items; // his letters are what he types
     if (row != null and row.?.can_pin) parts.appendAssumeCapacity(if (row.?.pinned) "k unpin" else "k pin");
@@ -395,7 +418,8 @@ pub fn draw(alloc: std.mem.Allocator, cells: []Cell, cols: usize, model: Model, 
     var tail_w: usize = 0;
     for (shown) |ref| {
         const row = rowOf(model, ref);
-        who_w = @max(who_w, row_zig.cols(row.who));
+        // A row that is a name alone has nothing beside it to line up, and moves no column.
+        if (row.kind.len + row.what.len + row.when.len + row.tail.len > 0) who_w = @max(who_w, row_zig.cols(row.who));
         kind_w = @max(kind_w, row_zig.cols(row.kind));
         what_w = @max(what_w, row_zig.cols(row.what));
         when_w = @max(when_w, row_zig.cols(row.when));

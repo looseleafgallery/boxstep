@@ -30,6 +30,9 @@ Usage:
                                  the session to type it into; from a terminal only, and it types nothing
   boxstep launch HANDLE --json   what starts a session for an agent that has none, and where; it
                                  starts nothing
+  boxstep launch --role ROLE --in FOLDER --json
+                                 the same for a new session in a role, in a folder
+  boxstep roles --json           the roles a session can be started in here
   boxstep inherited --json       the environment's variables that say which pane a caller is in
   boxstep pin HANDLE [N]         pins an agent, or its thread N; from a terminal only
   boxstep unpin HANDLE [N]       ends that pin
@@ -360,6 +363,7 @@ def hooked(mods, mod, events):
     place, surface = first(mods, "placement", os.environ)
     workspace = getattr(surface, "workspace", lambda env: None)(os.environ) if surface else None
     meant = getattr(surface, "meant", lambda env: None)(os.environ) if surface else None
+    meant_new = getattr(surface, "meant_new", lambda env: None)(os.environ) if surface else None
     # The process is read at each start a harness reports, and at a prompt only for a session
     # that has none recorded or was ended: a resumed session runs in a new process.
     proc = None
@@ -368,14 +372,14 @@ def hooked(mods, mod, events):
            for ev in events):
         proc = dict(getattr(mod, "process", lambda env: None)(os.environ) or {})
     if (proc or {}).pop("spare", False):
-        place = workspace = meant = None  # its environment is that of whatever started the spare process
+        place = workspace = meant = meant_new = None  # its environment is that of whatever started the spare process
     with index.changing() as idx:
         import_lists(idx)  # before any start is placed: the continue rule looks at open threads
         for ev in events:
             if ev["event"] == "SessionStarted":
                 if ev["session_id"] not in idx["sessions"] and surface:
                     reconcile(idx, mods, surface)
-                told(index.session_started(idx, dict(ev, placement=place, workspace=workspace, meant=meant, **(proc or {}))))
+                told(index.session_started(idx, dict(ev, placement=place, workspace=workspace, meant=meant, meant_new=meant_new, **(proc or {}))))
                 noted(surface, place, ev["session_id"])
                 if place is None and surface and not (idx["sessions"].get(ev["session_id"]) or {}).get("placement"):
                     reconcile(idx, mods, surface)  # the surface may say where it is shown
@@ -797,6 +801,13 @@ def harness_for(mods, role):
     return next((m for m in mods if hasattr(m, "launch") and role in (getattr(m, "roles", lambda env: [])(os.environ) or [])), None)
 
 
+def name_in(role, path):
+    """What a new session is called: its role, and the folder too when that isn't home."""
+    if path == os.path.realpath(os.path.expanduser("~")):
+        return role
+    return "%s-%s" % (role, re.sub(r"[^A-Za-z0-9_.-]+", "-", os.path.basename(path)).strip("-") or "root")
+
+
 def start_agent(mods, role, folder):
     """Starts a session in `role` in `folder`, in a place of its own on the surface, and shows it.
     It is named for its role, and for the folder too when that isn't home. Returns None, or why
@@ -807,11 +818,10 @@ def start_agent(mods, role, folder):
         return "no harness here has a role called %s" % role
     if not surface:
         return "nothing here can start an agent"
-    home = os.path.realpath(os.path.expanduser("~"))
     path = os.path.realpath(os.path.expanduser(folder))
     if not os.path.isdir(path):
         return "nothing started: %s is not a folder" % folder
-    name = role if path == home else "%s-%s" % (role, re.sub(r"[^A-Za-z0-9_.-]+", "-", os.path.basename(path)).strip("-") or "root")
+    name = name_in(role, path)
     executable, args = harness.launch(role, name)
     return surface.start_agent(os.environ, executable, args, path, name)[1]
 
@@ -1355,6 +1365,27 @@ def launch(mods, handle):
             "workspace": workspace, "folder": os.path.realpath(folder)}
 
 
+def launch_new(mods, role, folder):
+    """What starts a new session in a role, in a folder. Raises Refused. Which instance it is in is
+    decided when it starts: a new one, when the surface says that is what was asked for."""
+    harness = harness_for(mods, role)
+    if not harness:
+        raise threads.Refused("no harness here has a role called %s" % role)
+    path = os.path.realpath(os.path.expanduser(folder))
+    if not os.path.isdir(path):
+        raise threads.Refused("there is no folder %s" % folder)
+    executable, args = harness.launch(role, name_in(role, path))
+    return {"version": LAUNCH_VERSION, "handle": None, "run": [executable, *args], "workspace": None, "folder": path}
+
+
+def cmd_launch_new(role, folder):
+    try:
+        print(json.dumps(launch_new(adapters(), role, folder)))
+    except threads.Refused as e:
+        return refused(e)
+    return 0
+
+
 def cmd_launch(handle):
     if handle not in index.read()["instances"]:
         print("boxstep: there is no agent called %s" % handle, file=sys.stderr)
@@ -1487,7 +1518,12 @@ def main(argv):
         return cmd_inherited()
     if argv[:1] == ["card"] and len(argv) == 4 and argv[3] == "--json":
         return cmd_card(argv[1], argv[2])
-    if argv[:1] == ["launch"] and len(argv) == 3 and argv[2] == "--json":
+    if argv == ["roles", "--json"]:
+        print(json.dumps({"version": 1, "roles": harness_roles(adapters())}))
+        return 0
+    if argv[:2] == ["launch", "--role"] and len(argv) == 6 and argv[3] == "--in" and argv[5] == "--json":
+        return cmd_launch_new(argv[2], argv[4])
+    if argv[:1] == ["launch"] and len(argv) == 3 and argv[2] == "--json" and not argv[1].startswith("-"):
         return cmd_launch(argv[1])
     if argv[:1] == ["line"]:
         return cmd_line(argv[1:])
