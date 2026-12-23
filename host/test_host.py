@@ -3166,14 +3166,197 @@ time.sleep(60)
         self.hook("s1", "dev", "SessionEnd", reason="other")
         rows = w.until("no session")
         self.assertEqual(rows[0], " dev" + " " * 65 + "no session")  # AC4
-        w.type(DOWN + RIGHT)  # opening the outcome is seeing it, as in the threads list
+        self.assertRegex(rows[2], r"^ > start agent → +asked 9m$")  # BOX-17 AC38, and a list he has not touched stays on its first row
+        w.type(DOWN + DOWN + RIGHT)  # opening the outcome is seeing it, as in the threads list
         w.until("ago")
         self.assertEqual(self.card(), "dev#1")
         w.until("dev #1 is done. You have seen it, so its pin has ended.")
         w.type(LEFT)
         w.until(" > #3")
         rows = w.until(edge(" dev", "1"), wait=5)
-        self.assertEqual(self.body(rows)[2:], [" ready for you", " > #3   ask  Which key?  asked 9m"])
+        self.assertEqual(self.body(rows)[2:], ["   start agent →                    asked 9m", "", " ready for you", " > #3              ask  Which key?  asked 9m"])
+
+    # ---- starting an agent again (BOX-17 AC38 to AC41)
+
+    def harness(self, body=None, role="dev"):
+        """A stand-in for `claude` on the PATH, and a role for it. It tells boxstep of its session, as
+        the real one's hooks do, says where it is, and ends its session when it is hung up on.
+        INVARIANT: the PATH here has no folder a real one could be in: a test must never start it."""
+        with open(os.path.join(self.bin, "python3"), "w") as f:
+            f.write('#!/bin/sh\nexec "%s" "$@"\n' % sys.executable)
+        os.chmod(os.path.join(self.bin, "python3"), 0o755)
+        self.env["PATH"] = self.bin + ":/usr/bin:/bin"
+        self.assertIsNone(shutil.which("claude", path="/usr/bin:/bin"))
+        agents = os.path.join(self.tmp, ".claude", "agents")
+        os.makedirs(agents, exist_ok=True)
+        open(os.path.join(agents, role + ".md"), "w").close()
+        path = os.path.join(self.bin, "claude")
+        with open(path, "w") as f:
+            f.write("#!/bin/sh\n" + (body or """
+hook() { echo "{\\"hook_event_name\\": \\"$1\\", \\"session_id\\": \\"new$$\\", \\"agent_type\\": \\"$ROLE\\", \\"cwd\\": \\"$PWD\\", $2}" | boxstep hook claude-code; }
+ROLE=$2
+hook SessionStart '"source": "startup"'
+trap 'hook SessionEnd "\\"reason\\": \\"other\\""; exit' HUP EXIT
+echo "up-$*-in-$BOXSTEP_WORKSPACE-$(basename $PWD)-for-$BOXSTEP_AGENT"
+while read line; do [ "$line" = exit ] && exit; echo "heard-$line"; done
+"""))
+        os.chmod(path, 0o755)
+
+    def idle(self, session, role, folder, workspace=None):
+        """An agent whose session has ended: it ran in `folder`, and in a workspace when one is named."""
+        os.makedirs(folder, exist_ok=True)
+        env = dict(self.env, **({"BOXSTEP_TERMINAL": "99", "BOXSTEP_WORKSPACE": workspace,
+                                 "BOXSTEP_WORKSPACE_FOLDER": folder, "BOXSTEP_HOST_BIN": "/nonexistent"} if workspace else {}))
+        for event in ({"hook_event_name": "SessionStart", "source": "startup"}, {"hook_event_name": "SessionEnd", "reason": "other"}):
+            subprocess.run([sys.executable, CORE, "hook", "claude-code"], env=env, text=True, timeout=30, check=True,
+                           input=json.dumps(dict(event, session_id=session, agent_type=role, cwd=folder)))
+
+    def agents_view(self, w, *keys):
+        w.type(ALT + b"1")
+        w.until(" agents")
+        w.until(" no session")
+        for key in keys:
+            w.type(key)
+
+    def test_right_right_from_the_agents_list_starts_an_agent_that_has_no_session(self):
+        self.harness()
+        api = os.path.join(self.tmp, "api")
+        self.idle("s1", "dev", api, "api")
+        w = self.window()
+        w.until("ready$")
+        self.agents_view(w, RIGHT)
+        rows = w.until("start agent")
+        self.assertEqual(self.body(rows), [
+            " dev" + " " * 59 + "api   no session",
+            "─" * 80,
+            " > start agent →     no session",  # AC38
+        ])
+        self.assertEqual(rows[-2], " ↑↓ move   → open   ← back   k pin")
+        w.type(RIGHT)  # AC39, AC41
+        w.until("up---agent dev --name dev-in-api-api-for-dev")
+        w.until(edge(" api [dev]", ""))  # AC40: its workspace had gone, and is made again
+        self.assertEqual([(ws["name"], len(ws["terminals"])) for ws in self.ctl("list")["workspaces"]], [("work", 1), ("api", 1)])
+        w.type(b"hello\n")
+        w.until("heard-hello")
+        w.type(ALT + b"v")
+        rows = w.until(" > go to agent →")  # AC39: the row then
+        self.assertNotIn("start agent", "\n".join(rows))
+        w.type(RIGHT)
+        w.until(edge(" api [dev]", ""))
+        w.type(b"exit\n")  # and once more, when it has ended
+        self.gone([1])
+        self.agents_view(w, RIGHT)
+        w.until(" > start agent →")
+        w.type(b"\r")  # enter is right
+        w.until(edge(" api [dev]", ""))
+        self.gone([1, 3])
+
+    def test_an_agent_is_started_in_its_workspace_when_that_is_there(self):
+        self.harness()
+        self.idle("s1", "dev", self.work, "work")
+        w = self.window()
+        w.until("ready$")
+        self.agents_view(w, RIGHT)
+        w.until(" > start agent →")
+        w.type(RIGHT)
+        w.until(edge(" work  sh [dev]", ""))
+        self.assertEqual([ws["name"] for ws in self.ctl("list")["workspaces"]], ["work"])
+
+    def test_an_agent_that_was_in_no_workspace_goes_by_the_folder_it_ran_in(self):
+        self.harness()
+        other = os.path.join(self.tmp, "deep", "work")  # the name of the first workspace, and another folder
+        self.idle("s1", "dev", other)
+        w = self.window()
+        w.until("ready$")
+        self.agents_view(w, RIGHT)
+        w.until(" > start agent →")
+        w.type(RIGHT)
+        w.until("-in-work-2-work-for-dev")
+        w.until(edge(" work-2 [dev]", ""))
+
+    def test_the_one_he_started_is_the_one_that_runs_and_not_another_of_its_role(self):
+        self.harness()
+        for sid in ("s1", "s2"):
+            self.hook(sid, "dev", "SessionStart", source="startup", cwd=self.work)
+        for sid in ("s1", "s2"):
+            self.hook(sid, "dev", "SessionEnd", reason="other")
+        w = self.window()
+        w.until("ready$")
+        self.agents_view(w, b"/dev.2\r")
+        w.until(" > start agent →")
+        w.type(RIGHT)
+        w.until(edge(" work  sh [dev.2]", ""))
+        w.until("-for-dev.2")
+        time.sleep(1)  # the store has answered since
+        w.until(edge(" work  sh [dev.2]", ""))
+        live = {a["handle"]: a["session"] for a in json.loads(self.boxstep("overview", "--json"))["agents"]}
+        self.assertIsNone(live["dev"])
+        self.assertTrue(live["dev.2"].startswith("new"))
+
+    def test_one_that_does_not_start_leaves_him_where_he_was_with_the_reason(self):
+        said = "no such model: " + "it is not one of those this account can use, " * 2
+        self.harness("echo first; echo '%s'; exit 1" % said)  # longer than a row
+        self.idle("s1", "dev", self.work, "gone")
+        self.idle("o1", "ops", self.work)
+        w = self.window()
+        w.until("ready$")
+        self.agents_view(w, b"/dev\r")
+        w.until(" > start agent →")
+        w.type(RIGHT)
+        rows = w.until("dev did not start: no such model")
+        self.assertIn(" > start agent →", "\n".join(rows))
+        self.assertEqual((self.listed(), [ws["name"] for ws in self.ctl("list")["workspaces"]]), ("agent", ["work"]))
+        w.type(LEFT)
+        w.until("find: dev")
+        w.type(LEFT)
+        w.until(" no session")
+        w.type(b"/ops\r")
+        w.until(" > start agent →")
+        w.type(RIGHT)  # what the core refuses says why in its words
+        w.until("ops did not start: no harness here has a role called ops")
+        self.assertEqual(self.listed(), "agent")
+        self.gone([1])
+
+    def test_a_program_that_is_not_there_says_so(self):
+        self.harness()
+        os.unlink(os.path.join(self.bin, "claude"))
+        self.idle("s1", "dev", self.work)
+        w = self.window()
+        w.until("ready$")
+        self.agents_view(w, RIGHT)
+        w.until(" > start agent →")
+        w.type(RIGHT)
+        w.until("dev did not start: claude could not be run")
+
+    def test_pressing_twice_starts_one_and_leaving_before_it_is_up_does_not_bring_him_to_it(self):
+        self.harness()
+        self.idle("s1", "dev", self.work)
+        w = self.window()
+        w.until("ready$")
+        self.agents_view(w, RIGHT)
+        w.until(" > start agent →")
+        w.type(RIGHT + b"\r")
+        w.type(LEFT)
+        w.until(" agents")
+        self.gone([1, 2])
+        rows = w.later(1.2)
+        self.assertEqual((self.listed(), rows[0]), ("agents", " agents"))
+        self.gone([1, 2])
+
+    def test_an_upgrade_while_an_agent_is_starting_keeps_whose_terminal_it_is(self):
+        self.harness("sleep 60")  # one that has not said what its session is
+        self.idle("s1", "dev", self.work)
+        w = self.window()
+        w.until("ready$")
+        self.agents_view(w, RIGHT)
+        w.until(" > start agent →")
+        w.type(RIGHT)
+        w.until(edge(" work  sh [dev]", ""))
+        self.assertEqual(self.ctl("upgrade")["upgraded"], True)
+        w.type(ALT + b"v")
+        w.until(" > go to agent →")
+        w.type(RIGHT)
+        w.until(edge(" work  sh [dev]", ""))
 
     def test_the_shells_of_its_workspace_are_rows_of_the_view_and_up_from_one_lands_on_its_row(self):
         w = self.dev()

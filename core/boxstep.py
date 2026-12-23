@@ -28,6 +28,8 @@ Usage:
   boxstep line HANDLE N@V go|no|answer|discuss|drop --json [-- WORDS]
                                  the one line that says so to thread N as its version V put it, and
                                  the session to type it into; from a terminal only, and it types nothing
+  boxstep launch HANDLE --json   what starts a session for an agent that has none, and where; it
+                                 starts nothing
   boxstep inherited --json       the environment's variables that say which pane a caller is in
   boxstep pin HANDLE [N]         pins an agent, or its thread N; from a terminal only
   boxstep unpin HANDLE [N]       ends that pin
@@ -340,6 +342,7 @@ def hooked(mods, mod, events):
         return 0
     place, surface = first(mods, "placement", os.environ)
     workspace = getattr(surface, "workspace", lambda env: None)(os.environ) if surface else None
+    meant = getattr(surface, "meant", lambda env: None)(os.environ) if surface else None
     # The process is read at each start a harness reports, and at a prompt only for a session
     # that has none recorded or was ended: a resumed session runs in a new process.
     proc = None
@@ -348,14 +351,14 @@ def hooked(mods, mod, events):
            for ev in events):
         proc = dict(getattr(mod, "process", lambda env: None)(os.environ) or {})
     if (proc or {}).pop("spare", False):
-        place = workspace = None  # its environment is that of whatever started the spare process
+        place = workspace = meant = None  # its environment is that of whatever started the spare process
     with index.changing() as idx:
         import_lists(idx)  # before any start is placed: the continue rule looks at open threads
         for ev in events:
             if ev["event"] == "SessionStarted":
                 if ev["session_id"] not in idx["sessions"] and surface:
                     reconcile(idx, mods, surface)
-                told(index.session_started(idx, dict(ev, placement=place, workspace=workspace, **(proc or {}))))
+                told(index.session_started(idx, dict(ev, placement=place, workspace=workspace, meant=meant, **(proc or {}))))
                 noted(surface, place, ev["session_id"])
                 if place is None and surface and not (idx["sessions"].get(ev["session_id"]) or {}).get("placement"):
                     reconcile(idx, mods, surface)  # the surface may say where it is shown
@@ -772,11 +775,16 @@ def harness_roles(mods):
     return found
 
 
+def harness_for(mods, role):
+    """The harness that can start a session in a role, or None."""
+    return next((m for m in mods if hasattr(m, "launch") and role in (getattr(m, "roles", lambda env: [])(os.environ) or [])), None)
+
+
 def start_agent(mods, role, folder):
     """Starts a session in `role` in `folder`, in a place of its own on the surface, and shows it.
     It is named for its role, and for the folder too when that isn't home. Returns None, or why
     it couldn't. The session enters the index by its own hooks, like any other."""
-    harness = next((m for m in mods if hasattr(m, "launch") and role in (getattr(m, "roles", lambda env: [])(os.environ) or [])), None)
+    harness = harness_for(mods, role)
     surface = surface_that(mods, "start_agent")
     if not harness:
         return "no harness here has a role called %s" % role
@@ -1299,6 +1307,48 @@ def cmd_card(handle, number):
     return 0
 
 
+LAUNCH_VERSION = 1
+
+
+def launch(mods, handle):
+    """What starts a session for an instance that has none: the command, and where it runs. It is
+    called what its last session was, and runs in the instance's workspace, or else in the folder
+    that session started in. Raises Refused.
+    A query: whoever has the terminals starts it, and the session's own hooks put it in the index."""
+    idx = index.read()
+    instance = idx["instances"][handle]
+    if index.writer(idx, handle):
+        raise threads.Refused("a session is running in %s" % handle)
+    harness = harness_for(mods, instance["role"])
+    if not harness:
+        raise threads.Refused("no harness here has a role called %s" % instance["role"])
+    last = idx["sessions"].get(index.last_session(idx, handle)) or {}
+    workspace = instance.get("workspace")
+    folder = ((idx.get("workspaces") or {}).get(workspace) or {}).get("folder")
+    if not folder:
+        was = next((m for m in mods if getattr(m, "NAME", None) == last.get("harness")), None)
+        folder = last.get("folder") or getattr(was, "session_folder", lambda path: None)(last.get("transcript_path"))
+    if not folder:
+        raise threads.Refused("the folder %s ran in is not known" % handle)
+    if not os.path.isdir(folder):
+        raise threads.Refused("there is no folder %s any more" % folder)
+    name = last.get("title") or handle
+    executable, args = harness.launch(instance["role"], handle if name.startswith("-") else name)
+    return {"version": LAUNCH_VERSION, "handle": handle, "run": [executable, *args],
+            "workspace": workspace, "folder": os.path.realpath(folder)}
+
+
+def cmd_launch(handle):
+    if handle not in index.read()["instances"]:
+        print("boxstep: there is no agent called %s" % handle, file=sys.stderr)
+        return 1
+    try:
+        print(json.dumps(launch(adapters(), handle)))
+    except threads.Refused as e:
+        return refused(e)
+    return 0
+
+
 LINE_VERBS = ("go", "no", "answer", "discuss", "drop")
 
 
@@ -1420,6 +1470,8 @@ def main(argv):
         return cmd_inherited()
     if argv[:1] == ["card"] and len(argv) == 4 and argv[3] == "--json":
         return cmd_card(argv[1], argv[2])
+    if argv[:1] == ["launch"] and len(argv) == 3 and argv[2] == "--json":
+        return cmd_launch(argv[1])
     if argv[:1] == ["line"]:
         return cmd_line(argv[1:])
     if (argv[:1] in (["pin"], ["unpin"]) and len(argv) in (2, 3)) or (argv[:1] == ["seen"] and len(argv) == 3):

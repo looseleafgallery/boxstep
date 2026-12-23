@@ -79,7 +79,8 @@ that work on the row under the cursor, and a letter not named there does nothing
 | `k` | pin, or unpin, the row under the cursor |
 | `/` | find, in a list that has rows: what is typed narrows the rows. A paste is text for that line, or nothing |
 
-An agent's view (`BOX-13`) is the same list: `go to agent →` first, then its open threads,
+An agent's view (`BOX-13`) is the same list: `go to agent →` first, or `start agent →` for an
+agent with no session, which starts it in its workspace and goes there; then its open threads,
 then its workspace's shells under `terminals`. The keys are the list's, but `/`: there is no
 find, and left goes up to the agents list, on that agent's row.
 

@@ -1,6 +1,6 @@
 # Terminal host handoff
 
-Updated 2026-12-22T23:39Z.
+Updated 2026-12-23T15:35Z.
 
 ## State
 
@@ -172,11 +172,18 @@ Stages 1 to 5 and 7 of [`docs/terminal-host.md`](../docs/terminal-host.md).
   what was typed to find kept (`leaveView`); a card opened from the view comes back to it
   (`card_from`). `k` on the first row pins the agent. There is no find. The status row says
   the agent's name. `ctl list` says `"list": "agent"` and `"agent"`; `host.resume` gains
-  `viewed` and `viewed_term`. `boxstep-host version` is 0.7.0. Not built here: the first row
-  `start agent →` for an agent with no session (BOX-17 AC38 to AC41, by the same ruling: such
-  an agent, and one whose session is in no terminal here, has no first row, and its first
-  line says `no session` or `not here`), `holds N`, colour (BOX-19).
+  `viewed` and `viewed_term`. `boxstep-host version` is 0.7.0. Not built here: `holds N`, colour (BOX-19).
   `core/ui.py`'s own agent view, with its tabs, is untouched: it is what `boxstep ui` shows.
+- Starting an agent again, of BOX-17 (2026-12-23T15:35Z), 0.11.0, AC38 to AC41. The first row of the view of an
+  agent with no session is `start agent →` (`viewModel`). Right on it runs `boxstep launch`
+  (`startAgent`, `Job.Kind.launch`) and opens what that says, hidden (`openAgent`, `workspaceFor`);
+  `tick` shows it after `start_wait`, 0.4 s, if he is still on that view (`Host.starting`, one at a
+  time). `Term.meant` is the agent a terminal was started for, given to its program as
+  `BOXSTEP_AGENT`: by it the terminal is the agent's before the store has named the session
+  (`isAgents`, `agentOf`, `termOf`), and `host.resume` carries it as `term.<id>.meant`. A program that
+  ends within 15 s with no session heard of is said on the status row, with the last line it
+  printed (`sayNotStarted`, `lastShown`). An agent that reads `not here` can't be started: the store
+  says it runs elsewhere.
 - Closing and renaming, of BOX-17 (2026-12-22T23:38Z), 0.10.0. alt+`x` asks in the box of `box.zig` over the
   terminal in view (`Host.closing`, AC28 to AC33), and alt+`r` opens a line on the status row to
   rename a shell on (`Host.naming`, `row.zig`'s `typing`, AC34 to AC37). At most one of them is
@@ -336,10 +343,12 @@ presentation phase is where they get looked at properly.
 - A list's times are whole minutes, hours and days, and `<1m` under a minute; they change when
   the store is next heard from, every two seconds.
 - An agent whose session is in no terminal of this host reads `not here`. Its view has its
-  threads and no way in: there is no terminal to show, and nothing starts one yet (BOX-17).
+  threads and no way in: there is no terminal to show, and it is not started twice.
 - Between a close and its harness's word to the store that the session ended, that agent reads
   `not here`, and then `no session`. A harness killed after the 5 seconds says nothing, so its
-  agent reads `not here` until the store finds out by itself.
+  agent reads `not here`, and can't be started again, until the store finds out by itself.
+- The drawing in BOX-17 has the agent's last task on `start agent →`. It is not there: the store
+  keeps no task.
 - An open close box, a rename line, the way back to a card after a discuss, and the 5 seconds a
   closing program has are not carried across an upgrade: a program still closing then is back on
   the row until it ends.
@@ -473,6 +482,12 @@ presentation phase is where they get looked at properly.
   from the view, the shells of the workspace and up from one (through the view gone in by),
   up from a shell in a workspace with no agent, an upgrade with the view drawn, and a window
   of 40 by 10.
+- 2026-12-23T15:35Z, macOS arm64, Zig 0.17.1: `zig build test` (144 tests) and the whole test line of `CLAUDE.md`
+  (684 tests, of which `host/test_host.py` adds eight), for `start agent →`, with a stand-in for
+  `claude` that calls the real hook: right, right from the agents list, twice over; its workspace
+  there, gone, never known and of a name in use; the second of two agents of one role; a
+  program that gives up, one that is not there and a refusal; two presses, and leaving before
+  it is up; an upgrade while it starts. Not run: a real Claude Code session started this way.
 - 2026-12-12, once, not in the suite: vim (syntax colours, splits, wide characters), nano,
   less and tmux with three panes run inside the host under `script`, and what the window was
   sent compared with what the program wrote, both read by a reference emulator (`pyte`):

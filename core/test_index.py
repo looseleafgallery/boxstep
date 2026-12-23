@@ -515,6 +515,39 @@ class WorkspaceTest(unittest.TestCase):
         self.assertNotIn("workspace", self.idx["instances"]["qa"])
 
 
+class MeantTest(unittest.TestCase):
+    """A session the operator started for one instance."""
+    def setUp(self):
+        self.idx = index.empty()
+        start(self.idx, "a")
+        start(self.idx, "b")
+        for sid in ("a", "b"):
+            index.session_ended(self.idx, sid, "other")
+
+    def test_it_is_placed_in_that_instance_and_not_in_the_one_the_rule_would_take(self):
+        self.assertEqual(start(self.idx, "c", meant="dev.2"), {"handle": "dev.2", "session_id": "c", "created": False, "earlier": []})
+        self.assertEqual(start(self.idx, "d")["handle"], "dev")
+
+    def test_one_that_is_held_is_of_another_role_or_is_not_there_counts_for_nothing(self):  # I1
+        start(self.idx, "c", meant="dev.2")
+        self.assertEqual(start(self.idx, "d", meant="dev.2")["handle"], "dev")
+        self.assertEqual(start(self.idx, "e", role="qa", meant="dev")["handle"], "qa")
+        self.assertEqual(start(self.idx, "f", role="ops", meant="gone")["handle"], "ops")
+
+    def test_a_session_run_from_inside_another_is_still_its_child(self):
+        start(self.idx, "c", meant="dev.2", pid=10)
+        self.assertIsNone(start(self.idx, "d", meant="dev.2", pid=11, ancestors=[10])["handle"])
+
+    def test_the_folder_kept_is_the_one_it_last_started_in_and_not_where_a_prompt_came_from(self):
+        start(self.idx, "c", folder="/code/app")
+        start(self.idx, "c", source="prompt", folder="/code/app/deep")
+        self.assertEqual(self.idx["sessions"]["c"]["folder"], "/code/app")
+        start(self.idx, "c", source="resume", folder="/code/site")
+        self.assertEqual(self.idx["sessions"]["c"]["folder"], "/code/site")
+        start(self.idx, "a", source="prompt", folder="/old")  # one of before this was kept
+        self.assertEqual(self.idx["sessions"]["a"]["folder"], "/old")
+
+
 class CommandTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -540,6 +573,78 @@ class CommandTest(unittest.TestCase):
 
     def hook(self, **payload):
         return self.boxstep("hook", "claude-code", stdin=json.dumps(payload))
+
+    def role(self, *names):
+        folder = os.path.join(self.tmp.name, ".claude", "agents")
+        os.makedirs(folder, exist_ok=True)
+        for name in names:
+            open(os.path.join(folder, name + ".md"), "w").close()
+
+    def ran(self, sid, role, **more):
+        self.hook(hook_event_name="SessionStart", session_id=sid, source="startup", agent_type=role, **more)
+        self.hook(hook_event_name="SessionEnd", session_id=sid, reason="other")
+
+    def refusal(self, handle):
+        res = self.boxstep("launch", handle, "--json")
+        self.assertEqual((res.returncode, res.stdout), (3, ""))
+        return res.stderr.strip().replace("refused, nothing written: ", "")
+
+    def test_launch_says_what_starts_an_agent_again_and_where(self):
+        self.role("dev")
+        app = os.path.realpath(os.path.join(self.tmp.name, "app"))
+        os.mkdir(app)
+        self.ran("a", "dev", session_title="dev-app", cwd=app)
+        before = self.index()
+        doc = json.loads(self.boxstep("launch", "dev", "--json").stdout)
+        self.assertEqual(doc, {"version": 1, "handle": "dev", "run": ["claude", "--agent", "dev", "--name", "dev-app"],
+                               "workspace": None, "folder": app})
+        self.assertEqual(self.index(), before)
+
+    def test_launch_goes_by_the_agents_workspace_before_the_folder_it_ran_in(self):
+        self.role("dev")
+        for name in ("app", "deep"):
+            os.mkdir(os.path.join(self.tmp.name, name))
+        app = os.path.realpath(os.path.join(self.tmp.name, "app"))
+        env = {"BOXSTEP_TERMINAL": "3", "BOXSTEP_WORKSPACE": "site", "BOXSTEP_WORKSPACE_FOLDER": app, "BOXSTEP_HOST_BIN": "/nonexistent"}
+        self.boxstep("hook", "claude-code", stdin=json.dumps(dict(
+            hook_event_name="SessionStart", session_id="a", source="startup", agent_type="dev", cwd=os.path.join(self.tmp.name, "deep"))), **env)
+        self.hook(hook_event_name="SessionEnd", session_id="a", reason="other")
+        doc = json.loads(self.boxstep("launch", "dev", "--json").stdout)
+        self.assertEqual((doc["workspace"], doc["folder"], doc["run"][-1]), ("site", app, "dev"))  # untitled: its handle
+
+    def test_launch_reads_the_folder_of_an_older_session_from_its_transcript(self):
+        self.role("dev")
+        path = os.path.join(self.tmp.name, "t.jsonl")
+        with open(path, "w") as f:
+            f.write('{"type": "mode"}\n{"type": "user", "cwd": %s}\n{"cwd": "/later"}\n' % json.dumps(self.tmp.name))
+        self.ran("a", "dev", transcript_path=path)
+        self.assertEqual(json.loads(self.boxstep("launch", "dev", "--json").stdout)["folder"], os.path.realpath(self.tmp.name))
+
+    def test_launch_is_refused_with_the_reason(self):
+        self.role("dev", "qa", "docs")
+        self.hook(hook_event_name="SessionStart", session_id="a", source="startup", agent_type="dev", cwd="/")
+        self.assertEqual(self.refusal("dev"), "a session is running in dev")
+        self.ran("b", "ops", cwd="/")
+        self.assertEqual(self.refusal("ops"), "no harness here has a role called ops")
+        self.ran("c", "qa")
+        self.assertEqual(self.refusal("qa"), "the folder qa ran in is not known")
+        self.ran("d", "docs", cwd="/nonexistent/x")
+        self.assertEqual(self.refusal("docs"), "there is no folder /nonexistent/x any more")
+        self.assertEqual(self.boxstep("launch", "nobody", "--json").returncode, 1)
+        self.assertEqual(self.boxstep("launch", "dev").returncode, 2)
+
+    def test_a_session_started_for_an_agent_is_that_agent(self):
+        self.ran("a", "dev")
+        self.hook(hook_event_name="SessionStart", session_id="b", source="startup", agent_type="dev")
+        self.hook(hook_event_name="SessionStart", session_id="c", source="startup", agent_type="dev")
+        for sid in ("b", "c"):
+            self.hook(hook_event_name="SessionEnd", session_id=sid, reason="other")
+        start_ = dict(hook_event_name="SessionStart", source="startup", agent_type="dev")
+        self.boxstep("hook", "claude-code", stdin=json.dumps(dict(start_, session_id="d")), BOXSTEP_AGENT="dev.2",
+                     BOXSTEP_TERMINAL="3", BOXSTEP_WORKSPACE="app", BOXSTEP_HOST_BIN="/nonexistent")
+        self.assertEqual(self.index()["sessions"]["d"]["instance"], "dev.2")
+        self.boxstep("hook", "claude-code", stdin=json.dumps(dict(start_, session_id="e")), BOXSTEP_AGENT="dev.2")
+        self.assertEqual(self.index()["sessions"]["e"]["instance"], "dev")  # a stray variable, outside the host
 
     def index(self):
         return index.read(os.path.join(self.env["XDG_STATE_HOME"], "boxstep"))

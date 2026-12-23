@@ -1,9 +1,15 @@
 # Inbox handoff
 
-Updated 2026-12-21T23:33Z.
+Updated 2026-12-23T15:35Z.
 
 ## State
 
+- `boxstep launch <handle> --json` (2026-12-23T15:35Z, BOX-17): what starts a session for an agent that has none,
+  and where (`launch`, `cmd_launch`). A query, as `line` is: the host runs it. A session keeps the
+  `folder` it started in, and one from before that is read from its transcript. A new session
+  goes in the instance it was started for (`meant`, from the surface's adapter; `_place_fresh`)
+  and not in whichever of the role's the fresh-start rule takes, when it has that role and is
+  free (I1).
 - `boxstep inherited --json` (2026-12-21T23:20Z) names the caller's variables that belong to a surface's own
   panes, from each adapter's optional `inherited(env)`. The host drops them as it starts.
 - A thread whole, and the line that answers it (2026-12-21T20:17Z), for the card the host will

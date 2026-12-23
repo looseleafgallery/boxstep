@@ -1,17 +1,19 @@
 # Claude Code adapter handoff
 
-Updated 2026-12-12T14:33Z.
+Updated 2026-12-23T15:35Z.
 
 ## adapter.py: the index hook
 
 Turns Claude Code's hook input into `SessionStarted`, `SessionRenamed` and `SessionEnded` for
 boxstep's index, and a prompt into `OperatorSaid`. `boxstep hook claude-code` is its entry. It reads `session_id`, `source`,
-`reason`, `session_title`, `agent_type`, `transcript_path` and `prompt`. The prompt is passed to
+`reason`, `session_title`, `agent_type`, `transcript_path`, `cwd` and `prompt`. The prompt is passed to
 boxstep, which keeps only a line that answers one of the session's items (`core/CARD.md`,
 "Rulings") and writes the rest nowhere.
 `roles(env)` lists the roles a session can be started in, the `.md` files in the `agents` folder
 of Claude Code's own folder whose names are plain letters, digits, `-` and `_`; `launch(role,
 name)` gives the command that starts one (`claude --agent <role> --name <name>`).
+`SessionStarted` carries `folder`, the hook's `cwd`; `session_folder(transcript_path)` reads it from
+the transcript, its first `cwd`, for a session indexed before that was kept.
 `process()` also gives when the process began and whether it is a spare (`claude bg-spare`, or
 under `claude bg-pty-host`), whose environment says nothing of where the session is shown;
 `running(pid, started)` says whether a session's process is still that process. Seen 2026-12-05:

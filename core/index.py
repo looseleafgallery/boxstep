@@ -169,12 +169,17 @@ def _placed(idx, sid, handle):
         idx["instances"][handle]["workspace"] = session["workspace"]
 
 
-def _place_fresh(idx, sid, now):
-    """Places an unplaced session by the fresh-start rule. Returns what the session is told."""
+def _place_fresh(idx, sid, now, meant=None):
+    """Places an unplaced session by the fresh-start rule, or in `meant`, the instance the operator
+    started it for. Returns what the session is told.
+    INVARIANT: I1. `meant` counts only for its own role and while no session holds it."""
     role = idx["sessions"][sid].get("role")
     if not role:
         idx["sessions"][sid].pop("pending", None)
         return {"handle": None, "session_id": sid, "created": False, "earlier": []}
+    if (idx["instances"].get(meant) or {}).get("role") == role and not writer(idx, meant):
+        _placed(idx, sid, meant)
+        return {"handle": meant, "session_id": sid, "created": False, "earlier": []}
     before = set(idx["instances"])
     handle, earlier = continue_or_new(idx, role, now)
     _placed(idx, sid, handle)
@@ -187,6 +192,7 @@ def session_started(idx, ev, now=None):
     """SessionStarted. `ev`: session_id, source, role, title, harness, transcript_path, placement,
     pid, pid_started (when that process began, as the harness adapter words it), ancestors (the
     pids above pid), workspace ({"name", "folder"} where the surface groups its terminals, else
+    None), folder (the one it started in), meant (the instance the operator started it for, or
     None). Returns {handle, session_id, created, earlier}; handle
     is None for a session that is pending or a child. Returns None when a session with no role
     has nothing to join."""
@@ -223,6 +229,9 @@ def _session_started(idx, ev, now):
         for key in ("title", "transcript_path", "pid", "pid_started"):
             if ev.get(key):
                 known[key] = ev[key]
+        # A prompt comes from wherever the session has moved to since.
+        if ev.get("folder") and (ev.get("source") != "prompt" or not known.get("folder")):
+            known["folder"] = ev["folder"]
         if place:
             known["placement"] = place
         return {"handle": known.get("instance"), "session_id": sid, "created": False, "earlier": []}
@@ -233,6 +242,7 @@ def _session_started(idx, ev, now):
         "instance": None, "role": role or None, "harness": ev.get("harness"), "title": ev.get("title"),
         "transcript_path": ev.get("transcript_path"), "source": source,
         "started_at": now, "placement": place, "pid": pid, "pid_started": ev.get("pid_started"),
+        "folder": ev.get("folder"),
     }
     result = {"handle": None, "session_id": sid, "created": False, "earlier": []}
 
@@ -262,7 +272,7 @@ def _session_started(idx, ev, now):
     _live(idx, session)
     if session.get("pending") or session.get("child_of"):
         return result
-    return _place_fresh(idx, sid, now)
+    return _place_fresh(idx, sid, now, ev.get("meant"))
 
 
 def session_linked(idx, sid, link, now=None):
