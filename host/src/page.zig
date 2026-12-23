@@ -49,10 +49,10 @@ test "the keys page as drawn: fourteen keys in seven lines, whole at 60 by 12" {
         " i threads      k pin",
         " 1 agents       c shell",
         " n next         a agent",
-        " b back         x close",
-        " q e terminals  r rename",
-        " v up           → go to",
-        " ? keys         ↑ look back",
+        " b back         s restart",
+        " q e terminals  x close",
+        " v up           r rename",
+        " → go to        ↑ look back",
         " ← back",
     };
     var buf: [60 * 4]u8 = undefined;
@@ -63,7 +63,7 @@ test "on a taller window the footer stays on the last row" {
     var cells: [23 * 80]Cell = undefined;
     draw(&cells, 80);
     var buf: [80 * 4]u8 = undefined;
-    try std.testing.expectEqualStrings(" ? keys         ↑ look back", screen_zig.cellsText(cells[9 * 80 ..][0..80], &buf));
+    try std.testing.expectEqualStrings(" → go to        ↑ look back", screen_zig.cellsText(cells[9 * 80 ..][0..80], &buf));
     try std.testing.expectEqualStrings("", screen_zig.cellsText(cells[10 * 80 ..][0..80], &buf));
     try std.testing.expectEqualStrings(" ← back", screen_zig.cellsText(cells[22 * 80 ..][0..80], &buf));
 }

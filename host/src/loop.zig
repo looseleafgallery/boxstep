@@ -102,6 +102,10 @@ const Term = struct {
     visited: u64 = 0,
     /// When a program he closed that has not ended by itself is killed, on `now`'s clock; 0 for none.
     kill_at: i64 = 0,
+    /// What runs here once its program has ended.
+    again: ?Again = null,
+    /// It is running that: one that fails at once ended a session, and the sentence says so.
+    renewed: bool = false,
     /// False from when its agent finishes a turn out of the operator's sight until the
     /// terminal is next in view: the difference between `ready` and `idle`.
     looked: bool = true,
@@ -147,6 +151,13 @@ const Term = struct {
         self.owed_from = 0;
     }
 
+    /// Its name is its program's.
+    fn callIt(self: *Term, run: [*:null]const ?[*:0]const u8) void {
+        const name = std.fs.path.basename(std.mem.span(run[0].?));
+        self.name_len = @min(name.len, self.name.len);
+        @memcpy(self.name[0..self.name_len], name[0..self.name_len]);
+    }
+
     /// It is an agent's terminal, and not a shell of his: a session is in it, or is to be.
     fn isAgents(self: *const Term) bool {
         return self.session_len > 0 or self.meant.tag != .none;
@@ -190,10 +201,25 @@ const List = enum { threads, agents, agent, roles, places };
 /// Where what is pasted goes.
 const PasteTo = enum { program, find, line, name, nowhere };
 
-const Over = enum { nothing, looking_back, list, card, keys, naming, closing };
+const Over = enum { nothing, looking_back, list, card, keys, naming, asking };
 
-/// The box that asks before a terminal closes.
-const Closing = struct { term: *Term, state: box_zig.State = .{} };
+/// The box that asks before a terminal closes, or before its agent's session ends for a new one.
+const Asking = struct { what: enum { close, restart } = .close, term: *Term, state: box_zig.State = .{} };
+
+/// A terminal whose agent he restarted: its program has been hung up on, and this runs in its place.
+/// INVARIANT: not before the old session's processes are gone. The store would find it running
+/// still, and the new session would be placed as another agent's.
+const Again = struct {
+    launch: std.json.Parsed(LaunchFact),
+    agent: list_zig.Id,
+    /// The processes in front when it was hung up on, when they are not the program's own: an agent
+    /// he ran in a shell outlives the shell by a moment. 0 for none.
+    group: c.pid_t = 0,
+    /// The program has ended. It is not waited for yet, so that its id is not given to another.
+    over: bool = false,
+    /// He closed the terminal after all.
+    off: bool = false,
+};
 
 /// The line on the status row that a shell is renamed on.
 const Naming = struct { term: *Term, line: line_zig.State = .{} };
@@ -209,6 +235,10 @@ const Starting = struct {
     agent: list_zig.Id,
     /// The workspace he chose for a new one, or empty for the one of the folder he chose.
     in: list_zig.Id = .{},
+    /// The terminal its session is in, by id, when that is to end first; 0 for none.
+    again: u64 = 0,
+    /// He asked for it from its row, and stays there.
+    stay: bool = false,
     term: ?*Term = null,
     show_at: i64 = 0,
 };
@@ -624,6 +654,26 @@ fn validName(name: []const u8) bool {
 }
 
 /// Everything the host knows.
+/// A program and its arguments as exec wants them: each word ending in a zero byte, and a null
+/// after the last. `argv` is null when there was no memory for them.
+const Words = struct {
+    arena: std.heap.ArenaAllocator,
+    argv: ?[*:null]const ?[*:0]const u8 = null,
+
+    fn of(run: []const []const u8) Words {
+        var words: Words = .{ .arena = .init(alloc) };
+        const in = words.arena.allocator();
+        const argv = in.allocSentinel(?[*:0]const u8, run.len, null) catch return words;
+        for (run, argv) |word, *to| to.* = (in.dupeSentinel(u8, word, 0) catch return words).ptr;
+        words.argv = argv.ptr;
+        return words;
+    }
+
+    fn free(self: Words) void {
+        self.arena.deinit();
+    }
+};
+
 const Host = struct {
     state: sys.Path,
     workspaces: []*Workspace = &.{},
@@ -673,9 +723,10 @@ const Host = struct {
     /// Where back goes instead, once: the card he discussed, while he is in the terminal that
     /// sent him to. INVARIANT: BOX-17 AC16.
     discussed: ?Discussed = null,
-    /// Asked over the terminal in view, and gone when another comes into view.
-    /// INVARIANT: at most one of these two is set, and never with a list, a card or the keys page.
-    closing: ?Closing = null,
+    /// Asked over the terminal in view, and gone when another comes into view. A restart is asked
+    /// over a list too.
+    /// INVARIANT: at most one of these two is set, and neither with a card or the keys page.
+    asking: ?Asking = null,
     naming: ?Naming = null,
     /// One at a time: a second press while one is on its way does nothing.
     starting: ?Starting = null,
@@ -723,8 +774,9 @@ const Host = struct {
     /// A sentence for the operator on the status line, until the next key.
     notice: [120]u8 = undefined,
     notice_len: usize = 0,
-    /// That sentence says a pin has ended. INVARIANT: BOX-16 AC23. It is the only one that takes a footer's place.
-    notice_ended: bool = false,
+    /// That sentence takes the footer's place where there is one: it says a pin has ended, or that an
+    /// agent did not start. INVARIANT: BOX-16 AC23, BOX-22 AC21. No other does.
+    notice_footed: bool = false,
 
     // ---- the client and callers
 
@@ -743,7 +795,7 @@ const Host = struct {
         self.client = null;
         self.prefix = false;
         self.keys_page = false;
-        self.closing = null;
+        self.asking = null;
         self.naming = null;
         self.pasting = false;
         self.paste_to = .program;
@@ -907,26 +959,13 @@ const Host = struct {
         };
         const default = [_:null]?[*:0]const u8{shell()};
         const run = argv orelse &default;
-        var agent: [64:0]u8 = @splat(0);
-        if (meant.tag == .agent) @memcpy(agent[0..meant.len], meant.text());
-        var role: [64:0]u8 = @splat(0);
-        if (meant.tag == .role) @memcpy(role[0..meant.len], meant.text());
-        const started = pty.spawn(.{
-            .argv = run,
-            .folder = ws.folder.z(),
-            // How a program, and a hook it runs, learns which workspace it is in, and which agent
-            // it was started for, or that it is a new one's. Set to nothing when that is none: the host may have been
-            // started in a terminal of one.
-            .env = &.{ .{ "BOXSTEP_WORKSPACE", ws.name.z() }, .{ "BOXSTEP_WORKSPACE_FOLDER", ws.folder.z() }, .{ "BOXSTEP_AGENT", &agent }, .{ "BOXSTEP_NEW_AGENT", &role } },
-        }, pty.nextId(self.state.slice()), self.termRows(), self.cols) catch {
+        const started = self.spawn(ws, run, meant) orelse {
             blank.deinit();
             alloc.destroy(term);
             return null;
         };
         term.* = .{ .pty = started, .screen = blank, .workspace = ws, .meant = meant, .opened = now() };
-        const name = std.fs.path.basename(std.mem.span(run[0].?));
-        term.name_len = @min(name.len, term.name.len);
-        @memcpy(term.name[0..term.name_len], name[0..term.name_len]);
+        term.callIt(run);
         self.terms = grown;
         self.terms[grown.len - 1] = term;
         // One opened out of sight is still where its workspace opens next, if it is the first there.
@@ -935,6 +974,60 @@ const Host = struct {
         }
         self.dirty = true;
         return term;
+    }
+
+    /// Runs a program on a PTY of its own, with a new id, in a workspace's folder.
+    fn spawn(self: *const Host, ws: *const Workspace, run: [*:null]const ?[*:0]const u8, meant: list_zig.Id) ?pty.Terminal {
+        var agent: [64:0]u8 = @splat(0);
+        if (meant.tag == .agent) @memcpy(agent[0..meant.len], meant.text());
+        var role: [64:0]u8 = @splat(0);
+        if (meant.tag == .role) @memcpy(role[0..meant.len], meant.text());
+        return pty.spawn(.{
+            .argv = run,
+            .folder = ws.folder.z(),
+            // How a program, and a hook it runs, learns which workspace it is in, and which agent
+            // it was started for, or that it is a new one's. Set to nothing when that is none: the host may have been
+            // started in a terminal of one.
+            .env = &.{ .{ "BOXSTEP_WORKSPACE", ws.name.z() }, .{ "BOXSTEP_WORKSPACE_FOLDER", ws.folder.z() }, .{ "BOXSTEP_AGENT", &agent }, .{ "BOXSTEP_NEW_AGENT", &role } },
+        }, pty.nextId(self.state.slice()), self.termRows(), self.cols) catch null;
+    }
+
+    /// The old session has ended: the new one runs in the same terminal, which has the same place
+    /// everywhere and a new id. INVARIANT: BOX-22 AC16. The store ends a session by its terminal's
+    /// id, so one id is never two sessions'.
+    fn renew(self: *Host, index: usize) void {
+        const term = self.terms[index];
+        const again = &term.again.?;
+        const words: Words = .of(again.launch.value.run);
+        defer words.free();
+        const blank = Screen.init(alloc, self.termRows(), self.cols) catch null;
+        const started = if (blank != null and words.argv != null) self.spawn(term.workspace, words.argv.?, again.agent) else null;
+        if (started == null) {
+            if (blank) |screen| {
+                var unused = screen;
+                unused.deinit();
+            }
+            self.sayNotStarted(again.agent.text(), "the host could not start a terminal", .ended);
+            return self.close(index);
+        }
+        _ = term.pty.reap();
+        term.screen.deinit();
+        term.owed.deinit();
+        const agent = again.agent;
+        again.launch.deinit();
+        term.* = .{
+            .pty = started.?,
+            .screen = blank.?,
+            .workspace = term.workspace,
+            .meant = agent,
+            .opened = now(),
+            .since = wall(),
+            .visited = term.visited,
+            .renewed = true,
+        };
+        term.callIt(words.argv.?);
+        if (index == self.active) self.scroll = null;
+        self.dirty = true;
     }
 
     /// Where he goes when a terminal closes under him.
@@ -968,8 +1061,8 @@ const Host = struct {
         if (self.leftover == term) self.leftover = null;
         if (self.on == term) self.on = null;
         if (term.workspace.last == term) term.workspace.last = null;
-        if (self.closing) |asked| if (asked.term == term) {
-            self.closing = null;
+        if (self.asking) |asked| if (asked.term == term) {
+            self.asking = null;
         };
         if (self.naming) |asked| if (asked.term == term) {
             self.naming = null;
@@ -1003,8 +1096,9 @@ const Host = struct {
                 std.fmt.bufPrint(&buf, "{s} could not be run", .{term.name[0..term.name_len]}) catch ""
             else
                 "its program ended at once";
-            self.sayNotStarted(term.meant.text(), why);
+            self.sayNotStarted(term.meant.text(), why, if (term.renewed) .ended else .none);
         }
+        if (term.again) |*again| again.launch.deinit();
         self.forgetTerm(term);
         term.screen.deinit();
         term.owed.deinit();
@@ -1034,14 +1128,22 @@ const Host = struct {
         self.dirty = true;
     }
 
+    /// What closing a window does. A stopped program must be woken to hear it.
+    fn endProgram(term: *Term) void {
+        if (term.again) |*again| {
+            again.off = true;
+            if (again.over) return;
+        }
+        _ = c.kill(-term.pty.pid, .HUP);
+        _ = c.kill(-term.pty.pid, .CONT);
+        term.kill_at = now() + close_wait;
+    }
+
     /// He closed the terminal in view. It is hung up on and he leaves it now; it goes when its
     /// program has (`close`), which `tick` sees to. The last terminal of all stays in view until
     /// then, and boxstep ends with it.
     fn hangUp(self: *Host, term: *Term) void {
-        // What closing a window does. A stopped program must be woken to hear it.
-        _ = c.kill(-term.pty.pid, .HUP);
-        _ = c.kill(-term.pty.pid, .CONT);
-        term.kill_at = now() + close_wait;
+        endProgram(term);
         const next = self.nextTo(self.active) orelse return;
         term.leaving = true;
         self.forgetTerm(term);
@@ -1054,7 +1156,13 @@ const Host = struct {
         const got = sys.readSome(term.pty.master, buf);
         // When the program exits, reading the master gives an error on Linux and an empty read
         // on macOS. Either way the terminal is over.
-        if (got == null or got.?.len == 0) return self.close(index);
+        if (got == null or got.?.len == 0) {
+            if (term.again) |*again| if (!again.off) {
+                again.over = true; // `tick` goes on with it
+                return;
+            };
+            return self.close(index);
+        }
         term.parser.feed(&term.screen, got.?);
         if (term.screen.reply_len > 0) {
             // One that asks and does not read gets no more answers until it has read some.
@@ -1118,7 +1226,7 @@ const Host = struct {
                     .list => .find,
                     .card => if (self.card.?.state.typing() != null) .line else .nowhere,
                     .naming => .name,
-                    .looking_back, .keys, .closing => .nowhere,
+                    .looking_back, .keys, .asking => .nowhere,
                 };
                 if (self.paste_to != .program) {
                     self.toTerminal(bytes[plain..i]);
@@ -1131,7 +1239,7 @@ const Host = struct {
             const top = self.over();
             const drawn = top != .nothing;
             // INVARIANT: BOX-17 AC29. While the box asks, no key but its own does anything.
-            if (if (top == .closing) null else keys_zig.held(bytes[i..], prefixed)) |found| {
+            if (if (top == .asking) null else keys_zig.held(bytes[i..], prefixed)) |found| {
                 // INVARIANT: BOX-18 AC8. alt+right is the program's unless the row shows a thing.
                 const programs = found.key == .go and self.on_show == null and !prefixed;
                 if (programs and !drawn) {
@@ -1273,13 +1381,14 @@ const Host = struct {
             .up => self.goUp(),
             .close => self.askClose(),
             .rename => self.askName(),
+            .restart => self.restart(),
             .agent => if (self.listed == .roles or self.listed == .places) self.leaveList() else self.openRoles(true),
         }
     }
 
     /// What boxstep draws over the terminal in view.
     fn over(self: *const Host) Over {
-        if (self.closing != null) return .closing;
+        if (self.asking != null) return .asking;
         if (self.naming != null) return .naming;
         if (self.keys_page) return .keys;
         if (self.listed != null) return .list;
@@ -1301,7 +1410,7 @@ const Host = struct {
             self.dirty = true;
             return;
         }
-        if (self.closing != null) return self.closeKey(bytes);
+        if (self.asking != null) return self.askingKey(bytes);
         if (self.naming != null) return self.nameKey(key, bytes);
         if (self.listed != null) return self.listKey(key, bytes);
         if (self.card != null) return self.cardKey(key, bytes);
@@ -1343,7 +1452,7 @@ const Host = struct {
         }
         self.scroll = null;
         self.keys_page = false;
-        self.closing = null;
+        self.asking = null;
         self.naming = null;
         self.dirty = true;
     }
@@ -1351,17 +1460,21 @@ const Host = struct {
     /// alt+x: asks before the terminal in view closes.
     fn askClose(self: *Host) void {
         if (self.covered()) return; // INVARIANT: BOX-17 AC33.
-        self.closing = .{ .term = self.terms[self.active] };
+        self.asking = .{ .term = self.terms[self.active] };
         self.dirty = true;
     }
 
-    fn closeKey(self: *Host, bytes: []const u8) void {
-        const asked = &self.closing.?;
+    fn askingKey(self: *Host, bytes: []const u8) void {
+        const asked = &self.asking.?;
         self.dirty = true;
         const button = box_zig.key(&asked.state, bytes) orelse return;
         const term = asked.term;
-        self.closing = null;
-        if (button == 1) self.hangUp(term);
+        const what = asked.what;
+        self.asking = null;
+        if (button == 1) switch (what) {
+            .close => self.hangUp(term),
+            .restart => if (self.agentOf(term)) |fact| self.launchAgent(.{ .agent = list_zig.Id.of(.agent, fact.handle, 0), .again = term.pty.id }),
+        };
     }
 
     /// alt+r: opens the line the shell in view is renamed on.
@@ -2074,6 +2187,7 @@ const Host = struct {
                 .can_pin = agent.handle.len > 0,
                 .pinned = pinned,
                 .can_open = true,
+                .session = renewal(self.agentOfId(list_zig.Id.of(.agent, agent.handle, if (agent.term) |term| term.pty.id else 0))),
             },
         };
     }
@@ -2116,6 +2230,7 @@ const Host = struct {
                     // INVARIANT: BOX-16 AC7, AC9. No find in an agent's view, nor in a list with no rows.
                     .find => if (list_zig.canFind(model, state)) list_zig.find(state),
                     .pin => self.pin(),
+                    .restart => self.restart(),
                 }
             },
         }
@@ -2172,15 +2287,55 @@ const Host = struct {
     /// Starts a session for the agent the view is of. The core says what to run and where.
     fn startAgent(self: *Host) void {
         const fact = self.agentOfId(self.viewed).fact orelse return;
-        if (self.starting != null or fact.session != null) return;
+        if (fact.session != null) return;
+        self.launchAgent(.{ .agent = list_zig.Id.of(.agent, fact.handle, 0) });
+    }
+
+    /// Asks the core what starts it, and goes on in `endLaunch`.
+    fn launchAgent(self: *Host, one: Starting) void {
+        if (self.starting != null or one.agent.len == one.agent.key.len) return;
         var handle: [64:0]u8 = @splat(0);
-        if (fact.handle.len > handle.len) return;
-        @memcpy(handle[0..fact.handle.len], fact.handle);
-        const argv = [_:null]?[*:0]const u8{ "boxstep", "launch", &handle, "--json" };
+        @memcpy(handle[0..one.agent.len], one.agent.text());
+        const first = [_:null]?[*:0]const u8{ "boxstep", "launch", &handle, "--json" };
+        const again = [_:null]?[*:0]const u8{ "boxstep", "launch", &handle, "--again", "--json" };
         const slot = self.running(.launch);
-        slot.* = self.start(&argv);
-        if (slot.* == null) return self.sayNotStarted(fact.handle, "the host could not run boxstep");
-        self.starting = .{ .agent = list_zig.Id.of(.agent, fact.handle, 0) };
+        slot.* = self.start(if (one.again > 0) &again else &first);
+        if (slot.* == null) return self.sayNotStarted(one.agent.text(), "the host could not run boxstep", if (one.again > 0) .kept else .none);
+        self.starting = one;
+    }
+
+    /// What `restart` does for an agent. One the store does not name has no role to start, and one
+    /// whose session is in no terminal of this host runs somewhere else.
+    fn renewal(who: Agent) @FieldType(list_zig.Row, "session") {
+        const fact = who.fact orelse return .none;
+        const term = who.term orelse return if (fact.session == null) .start else .none;
+        return if (term.leaving or term.again != null) .none else .restart;
+    }
+
+    /// `s` on an agent's row, or alt+s there or in its terminal: a new session for that agent. It
+    /// starts at once when there is none, and asks first when one is to end.
+    fn restart(self: *Host) void {
+        var who: Agent = .{};
+        if (self.listed) |kind| {
+            var arena = std.heap.ArenaAllocator.init(alloc);
+            defer arena.deinit();
+            const state = &self.list_state[@backingInt(kind)];
+            const row = list_zig.current(arena.allocator(), self.listModel(arena.allocator(), kind), state) orelse return;
+            if (row.session == .none) return;
+            list_zig.acted(state); // INVARIANT: BOX-22 AC18. The cursor stays on this agent wherever its row goes.
+            who = self.agentOfId(if (row.id.tag == .action) self.viewed else row.id);
+        } else if (self.card == null) {
+            const term = self.terms[self.active];
+            who = .{ .fact = self.agentOf(term), .term = term };
+        }
+        switch (renewal(who)) {
+            .none => {},
+            .start => self.launchAgent(.{ .agent = list_zig.Id.of(.agent, who.fact.?.handle, 0), .stay = true }),
+            .restart => {
+                self.asking = .{ .what = .restart, .term = who.term.? };
+                self.dirty = true;
+            },
+        }
     }
 
     fn endLaunch(self: *Host, how: Ended) void {
@@ -2189,19 +2344,30 @@ const Host = struct {
         self.dirty = true;
         const one = self.starting.?;
         self.starting = null;
-        const why = self.openAgent(one, how, job.said.slice()) orelse return;
-        self.sayNotStarted(one.agent.text(), why);
+        const old = self.termWith(one.again);
+        const why = self.openAgent(one, old, how, job.said.slice()) orelse return;
+        self.sayNotStarted(one.agent.text(), why, if (old != null) .kept else .none);
     }
 
-    /// Returns why it was not started, or null when its program is running.
-    fn openAgent(self: *Host, one: Starting, how: Ended, said: []const u8) ?[]const u8 {
+    /// Returns why it was not started, or null when its program is running, or is to when `old`'s
+    /// has ended.
+    fn openAgent(self: *Host, one: Starting, old: ?*Term, how: Ended, said: []const u8) ?[]const u8 {
         if (!how.ok) return self.refusedBy("launch", how, said);
         const parsed = std.json.parseFromSlice(LaunchFact, alloc, said, .{ .ignore_unknown_fields = true, .allocate = .alloc_always }) catch return "boxstep did not say what to run";
-        defer parsed.deinit();
+        var kept = false;
+        defer if (!kept) parsed.deinit();
         const what = parsed.value;
         if (what.version != launch_version or what.run.len == 0 or what.folder.len == 0) return "boxstep did not say what to run";
+        if (old) |term| {
+            if (term.leaving or term.again != null) return null;
+            const front = sys.tcgetpgrp(term.pty.master);
+            endProgram(term);
+            term.again = .{ .launch = parsed, .agent = one.agent, .group = if (front > 1 and front != term.pty.pid) front else 0 };
+            kept = true;
+            return null;
+        }
         const term = self.openIn(if (one.in.len > 0) one.in.text() else what.workspace, what.folder, what.run, false, one.agent) orelse return "the host could not start a terminal";
-        self.starting = .{ .agent = one.agent, .in = one.in, .term = term, .show_at = now() + start_wait };
+        if (!one.stay) self.starting = .{ .agent = one.agent, .in = one.in, .term = term, .show_at = now() + start_wait };
         return null;
     }
 
@@ -2241,12 +2407,18 @@ const Host = struct {
         return null;
     }
 
-    fn sayNotStarted(self: *Host, agent: []const u8, why: []const u8) void {
+    /// INVARIANT: BOX-22 AC21. It says whether the session an agent had goes on or has ended.
+    fn sayNotStarted(self: *Host, agent: []const u8, why: []const u8, had: enum { none, kept, ended }) void {
         var buf: [120]u8 = undefined;
-        const head = std.fmt.bufPrint(&buf, "{s} did not start: ", .{agent}) catch return;
+        const head = switch (had) {
+            .none => std.fmt.bufPrint(&buf, "{s} did not start: ", .{agent}),
+            .kept => std.fmt.bufPrint(&buf, "{s} goes on, not restarted: ", .{agent}),
+            .ended => std.fmt.bufPrint(&buf, "{s} ended and did not start again: ", .{agent}),
+        } catch return;
         const n = @min(why.len, buf.len - head.len);
         @memcpy(buf[head.len..][0..n], why[0..n]);
         self.say(buf[0 .. head.len + n]);
+        self.notice_footed = true;
     }
 
     /// The last line a terminal showed, from its beginning when it takes several rows: what a
@@ -2458,11 +2630,11 @@ const Host = struct {
         if (self.starting != null) return;
         const what = self.new.what;
         var buf: [c.PATH_MAX]u8 = undefined;
-        const real = sys.realpath(in.z(), &buf) orelse return self.sayNotStarted(self.new.name(), "its folder is gone");
+        const real = sys.realpath(in.z(), &buf) orelse return self.sayNotStarted(self.new.name(), "its folder is gone", .none);
         const folder = std.mem.sliceTo(real, 0);
         const named = if (ws) |one| one.name.slice() else null;
         if (what.tag != .role) {
-            if (self.openIn(named, folder, &.{}, true, .{}) == null) self.sayNotStarted("a shell", "the host could not start a terminal");
+            if (self.openIn(named, folder, &.{}, true, .{}) == null) self.sayNotStarted("a shell", "the host could not start a terminal", .none);
             return;
         }
         var role: [64:0]u8 = @splat(0);
@@ -2470,7 +2642,7 @@ const Host = struct {
         const argv = [_:null]?[*:0]const u8{ "boxstep", "launch", "--role", &role, "--in", real, "--json" };
         const slot = self.running(.launch);
         slot.* = self.start(&argv);
-        if (slot.* == null) return self.sayNotStarted(what.text(), "the host could not run boxstep");
+        if (slot.* == null) return self.sayNotStarted(what.text(), "the host could not run boxstep", .none);
         self.starting = .{ .agent = what, .in = if (named) |name| list_zig.Id.of(.place, name, 0) else .{} };
     }
 
@@ -2559,6 +2731,7 @@ const Host = struct {
                     .can_pin = handle.len > 0,
                     .pinned = who.fact != null and who.fact.?.pinned_at != null,
                     .can_open = true,
+                    .session = renewal(who),
                 },
             };
             n += 1;
@@ -2575,6 +2748,7 @@ const Host = struct {
                     .can_pin = true,
                     .pinned = who.fact.?.pinned_at != null,
                     .can_open = true,
+                    .session = renewal(who),
                 },
             };
             n += 1;
@@ -2709,7 +2883,7 @@ const Host = struct {
 
     /// Puts a sentence on the status line until the next key.
     fn say(self: *Host, text: []const u8) void {
-        self.notice_ended = false;
+        self.notice_footed = false;
         self.notice_len = @min(text.len, self.notice.len);
         // Cut between characters: half of one would keep the whole sentence off the row.
         while (self.notice_len > 0 and !std.unicode.utf8ValidateSlice(text[0..self.notice_len])) self.notice_len -= 1;
@@ -2898,7 +3072,7 @@ const Host = struct {
         self.change(.seen, agent, number);
         var buf: [120]u8 = undefined;
         self.say(std.fmt.bufPrint(&buf, "{s} #{s} is {s}. You have seen it, so its pin has ended.", .{ agent, number, state }) catch return);
-        self.notice_ended = true;
+        self.notice_footed = true;
     }
 
     /// alt+k: pins the agent whose terminal is in view, or ends its pin. A shell has none.
@@ -3170,8 +3344,18 @@ const Host = struct {
         }
         for (self.terms) |term| {
             if (term.kill_at == 0 or now() < term.kill_at) continue;
+            if (term.again) |again| if (again.group > 0) {
+                _ = c.kill(-again.group, .KILL);
+            };
             _ = c.kill(-term.pty.pid, .KILL);
             term.kill_at = 0;
+        }
+        var at = self.terms.len;
+        while (at > 0 and self.done == null) {
+            at -= 1;
+            const again = &(self.terms[at].again orelse continue);
+            if (!again.over or (again.group > 0 and c.kill(-again.group, @fromBackingInt(0)) == 0)) continue;
+            if (again.off) self.close(at) else self.renew(at);
         }
         if (self.starting) |one| if (one.term != null and now() >= one.show_at) {
             self.starting = null;
@@ -3249,9 +3433,12 @@ const Host = struct {
                 at = now();
             } else if (self.running(.overview).* == null and self.client != null and self.on_show == null) at = @min(at, self.ask_due);
         }
-        if (self.orphans_len > 0) at = @min(at, now() + 200);
+        if (self.orphans_len > 0 or self.becoming != null) at = @min(at, now() + 200);
         for (self.terms) |term| if (term.kill_at > 0) {
             at = @min(at, term.kill_at);
+        };
+        for (self.terms) |term| if (term.again) |again| {
+            if (again.over) at = @min(at, now() + 20);
         };
         if (self.starting) |one| if (one.term != null) {
             at = @min(at, one.show_at);
@@ -3372,6 +3559,7 @@ const Host = struct {
                     // What closing a window does: a hang-up to everything in the terminal. The
                     // terminal goes when its program has gone, by the usual way (`onTerminal`).
                     // A stopped program must be woken to hear it.
+                    if (term.again) |*again| again.off = true;
                     _ = c.kill(-term.pty.pid, .HUP);
                     _ = c.kill(-term.pty.pid, .CONT);
                     out.add("{}");
@@ -3451,6 +3639,17 @@ const Host = struct {
     }
 
     // ---- handing over to a new host, and taking over from an old one
+
+    /// An agent he restarted has not started again yet, or its new session has not been heard of.
+    /// INVARIANT: BOX-22 AC16. That session's first hook asks this host which terminals it has, by
+    /// which the store knows that the old session is over. One that asks nobody is another agent's.
+    fn renewing(self: *const Host) bool {
+        if (self.starting) |one| if (one.again > 0) return true;
+        for (self.terms) |term| {
+            if (term.again != null or (term.renewed and !term.held and now() - term.opened < close_wait)) return true;
+        }
+        return false;
+    }
 
     fn resumePath(self: *const Host) error{TooLong}!sys.Path {
         return sys.Path.from("{s}/host.resume", .{self.state.slice()});
@@ -3777,18 +3976,9 @@ const Host = struct {
     /// Opens a terminal running the words of `run`, or the shell when there are none.
     fn openRunning(self: *Host, ws: *Workspace, run: []const []const u8, show: bool, meant: list_zig.Id) ?*Term {
         if (run.len == 0) return self.open(ws, null, show, meant);
-        // exec wants each word ending in a zero byte, and a null after the last.
-        const argv = alloc.allocSentinel(?[*:0]const u8, run.len, null) catch return null;
-        defer alloc.free(argv);
-        var made: usize = 0;
-        defer for (argv[0..made]) |word| alloc.free(std.mem.span(word.?));
-        for (run) |word| {
-            const copy = alloc.allocSentinel(u8, word.len, 0) catch return null;
-            @memcpy(copy, word);
-            argv[made] = copy.ptr;
-            made += 1;
-        }
-        return self.open(ws, argv.ptr, show, meant);
+        const words: Words = .of(run);
+        defer words.free();
+        return self.open(ws, words.argv orelse return null, show, meant);
     }
 
     fn firstOf(self: *const Host, ws: *const Workspace) *Term {
@@ -3918,7 +4108,7 @@ const Host = struct {
             row_zig.entries(row, 1, self.prefixKeys(&parts), .{});
             return true;
         }
-        if (self.notice_len == 0 or !self.notice_ended) return false;
+        if (self.notice_len == 0 or !self.notice_footed) return false;
         row_zig.sentence(row, self.notice[0..self.notice_len]);
         return true;
     }
@@ -3937,7 +4127,7 @@ const Host = struct {
         if (self.prefix and !footed) return row_zig.line(row, self.prefixKeys(&parts));
         if (self.scroll != null)
             return row_zig.line(row, &.{ "looking back", "\u{2191}\u{2193} line", "PgUp PgDn page", "\u{2190} back" });
-        if (self.notice_len > 0 and !(self.notice_ended and footed)) {
+        if (self.notice_len > 0 and !(self.notice_footed and footed)) {
             // The sentence takes the right edge until the next key, and the left gives way for it.
             right = .{ .count = false, .said = self.notice[0..self.notice_len] };
         } else if (self.on_show) |shown| {
@@ -4025,7 +4215,7 @@ const Host = struct {
             // INVARIANT: BOX-14 AC40. The row above the status row is the footer's (BOX-16): no row of a list is drawn on it.
             const mine: usize = self.footerRow() orelse self.termRows();
             list_zig.draw(arena.allocator(), cells[0 .. mine * cols], cols, model, state);
-            var parts: [5][]const u8 = undefined;
+            var parts: [list_zig.footer_most][]const u8 = undefined;
             if (self.footerRow()) |row| row_zig.entries(cells[row * cols ..][0..cols], 1, list_zig.footer(arena.allocator(), model, state, &parts), .{});
         } else if (self.card) |*card| {
             var arena = std.heap.ArenaAllocator.init(alloc);
@@ -4051,18 +4241,39 @@ const Host = struct {
                 cursor = .{ .row = self.rows - 1, .col = row_zig.typing(row, asked.term.name[0..asked.term.name_len], asked.line.typed(), asked.line.at) };
             } else self.statusLine(row);
         }
-        if (self.closing) |*asked| {
+        if (self.asking) |*asked| {
             var says: [80]u8 = undefined;
-            const what = std.fmt.bufPrint(&says, "close {s}?", .{self.nameOf(asked.term)}) catch "close this terminal?";
-            const lines = [_][]const u8{ what, "its session ends" };
-            const agents = asked.term.isAgents();
-            box_zig.draw(cells[0 .. @as(usize, self.termRows()) * cols], cols, .{ .says = lines[0..if (agents) 2 else 1], .buttons = .{ "back", "close" } }, asked.state);
+            const word = @tagName(asked.what);
+            var lines: [3][]const u8 = undefined;
+            lines[0] = std.fmt.bufPrint(&says, "{s} {s}?", .{ word, self.nameOf(asked.term) }) catch word;
+            var n: usize = 1;
+            switch (asked.what) {
+                .close => if (asked.term.isAgents()) {
+                    lines[n] = "its session ends";
+                    n += 1;
+                },
+                .restart => {
+                    // INVARIANT: BOX-22 AC11. What the host only guesses is not said as known.
+                    const doing: []const u8 = if (asked.term.guessed) "it may be working" else switch (self.wordOf(asked.term)) {
+                        .working => "it is working now",
+                        .paused => "it is paused now",
+                        else => "",
+                    };
+                    if (doing.len > 0) {
+                        lines[n] = doing;
+                        n += 1;
+                    }
+                    lines[n] = "a new session; its threads stay";
+                    n += 1;
+                },
+            }
+            box_zig.draw(cells[0 .. @as(usize, self.termRows()) * cols], cols, .{ .says = lines[0..n], .buttons = .{ "back", word } }, asked.state);
         }
 
         var modes = seen.modes;
         // The program's cursor is not on these lines. A line to type on has one of its own.
         if (self.over() != .nothing) modes.cursor_visible = cursor != null;
-        if (self.covered() or self.closing != null or self.naming != null) {
+        if (self.covered() or self.asking != null or self.naming != null) {
             // Where the bare keys are a screen's or a line's of boxstep's, a paste must come marked as one, and a click must not come as bytes
             // that read as its keys, whatever the program under it asked for.
             modes.bracketed_paste = true;
@@ -4470,8 +4681,9 @@ pub fn serve(taking_over: bool) ServeError!u8 {
         for (host.jobs, fds[runs..fixed]) |slot, *fd| fd.* = .{ .fd = if (slot) |job| job.fd else -1, .events = c.POLL.IN, .revents = 0 };
         for (host.callers, 0..) |caller, i| fds[fixed + i] = .{ .fd = caller.fd, .events = c.POLL.IN, .revents = 0 };
         for (host.terms, 0..) |term, i| {
-            fds[fixed + callers + i] = .{ .fd = term.pty.master, .events = c.POLL.IN, .revents = 0 };
-            fds[owing + i] = .{ .fd = if (term.owed.len > 0) term.pty.master else -1, .events = c.POLL.OUT, .revents = 0 };
+            const over = if (term.again) |again| again.over else false;
+            fds[fixed + callers + i] = .{ .fd = if (over) -1 else term.pty.master, .events = c.POLL.IN, .revents = 0 };
+            fds[owing + i] = .{ .fd = if (term.owed.len > 0 and !over) term.pty.master else -1, .events = c.POLL.OUT, .revents = 0 };
         }
         // With nothing in it and no one asking, a host has no reason to stay.
         const idle = host.terms.len == 0 and host.client == null and callers == 0;
@@ -4524,7 +4736,8 @@ pub fn serve(taking_over: bool) ServeError!u8 {
 
         if (host.terms.len > 0) had_terminal = true;
         // INVARIANT: a change in flight is never cut short, nor an answer of his: an upgrade waits for it.
-        if (host.becoming != null and host.making == null and host.running(.change).* == null and host.changes_len == 0) {
+        // INVARIANT: nor a restart: what is to run in the terminal is not written down for the next host.
+        if (host.becoming != null and host.making == null and !host.renewing() and host.running(.change).* == null and host.changes_len == 0) {
             const to = host.becoming.?;
             const why = host.handOver(listener, &to); // comes back only when it could not
             if (host.becoming_for >= 0) {

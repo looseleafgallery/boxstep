@@ -1,6 +1,6 @@
 # Terminal host handoff
 
-Updated 2026-12-23T16:05Z.
+Updated 2026-12-23T16:43Z.
 
 ## State
 
@@ -223,6 +223,17 @@ Stages 1 to 5 and 7 of [`docs/terminal-host.md`](../docs/terminal-host.md).
   `↑↓ move` is named whenever there is a row, as the ticket draws it, one row included; page up,
   page down, enter and escape act and are not named. Not built, as the ticket leaves it open:
   a section's name can be the last line above `more below`.
+- A restart (2026-12-23T16:43Z, BOX-22), 0.13.0. `restart` is the key, `renewal` says what it would do for an
+  agent (the footer and the key both go by it), and `Asking` is the one box, for a close or a
+  restart. `boxstep launch --again` is asked first; then the old program is hung up on and what
+  is to run waits in `Term.again`. When the program ends the terminal is not closed: `tick` waits for
+  `Again.group`, the processes that were in front in it, and `renew` puts the new program in the
+  same `Term`. INVARIANTs there: the id is new, since the store ends a session by its terminal's
+  id; and not before the old processes are gone, or the store finds the old session running and
+  places the new one as another agent. For the same reason an upgrade waits (`renewing`): the
+  new session's first hook asks this host for its terminals, and seen without that hold it was
+  placed as `dev.2`. A sentence that an agent did not start now takes the footer's place where there
+  is one (`notice_footed`). An agent he ran in a shell gets the terminal, and the shell is gone.
 - What a program asks its terminal (2026-12-21T23:20Z), 0.8.1. The host answered nothing, so fish 4 waited ten
   seconds in every new terminal; the tests only ran `/bin/sh`. `screen.zig` (`answer`) now keeps
   the reply to `ESC [ c`, `ESC [ 5 n` and `ESC [ 6 n`, and `onTerminal` types it back.
@@ -508,6 +519,13 @@ presentation phase is where they get looked at properly.
   file, a hidden one, a space in a name and forty in a small window, one that can't be read, a
   folder that is a workspace's, a shell, a new one beside an idle one of its role, one that does not start, no roles known, the key again
   and left, and an upgrade. Not run: a real Claude Code session, and macOS asking for a folder.
+- 2026-12-23T16:43Z, macOS arm64, Zig 0.17.1: `zig build test` (145 tests) and the whole test line of `CLAUDE.md`
+  (713 tests, of which `host/test_host.py` adds ten), for a restart, with a stand-in for `claude`:
+  from the row, from the terminal and from the view; `back` and escape; the box at 60 by 12 while
+  it works, is paused and is guessed; a start from the row; every place the key does nothing; a
+  refusal, in the footer and on the status row; a new program that fails; an agent run in a shell
+  that outlives it; one that will not hang up, with an upgrade asked for meanwhile; a close on
+  the way. Not run: a real Claude Code session.
 - 2026-12-12, once, not in the suite: vim (syntax colours, splits, wide characters), nano,
   less and tmux with three panes run inside the host under `script`, and what the window was
   sent compared with what the program wrote, both read by a reference emulator (`pyte`):

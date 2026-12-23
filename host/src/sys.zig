@@ -5,6 +5,8 @@ const builtin = @import("builtin");
 const c = std.c;
 
 // libc calls the standard library has no public name for.
+/// The processes in front in a terminal, by its master.
+pub extern "c" fn tcgetpgrp(fd: c_int) c.pid_t;
 pub extern "c" fn posix_openpt(flags: c_int) c_int;
 pub extern "c" fn grantpt(fd: c_int) c_int;
 pub extern "c" fn unlockpt(fd: c_int) c_int;

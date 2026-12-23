@@ -28,8 +28,9 @@ Usage:
   boxstep line HANDLE N@V go|no|answer|discuss|drop --json [-- WORDS]
                                  the one line that says so to thread N as its version V put it, and
                                  the session to type it into; from a terminal only, and it types nothing
-  boxstep launch HANDLE --json   what starts a session for an agent that has none, and where; it
-                                 starts nothing
+  boxstep launch HANDLE [--again] --json
+                                 what starts a session for an agent that has none, and where; it
+                                 starts nothing. With --again, for one whose session is to be ended first
   boxstep launch --role ROLE --in FOLDER --json
                                  the same for a new session in a role, in a folder
   boxstep roles --json           the roles a session can be started in here
@@ -1337,14 +1338,15 @@ def cmd_card(handle, number):
 LAUNCH_VERSION = 1
 
 
-def launch(mods, handle):
-    """What starts a session for an instance that has none: the command, and where it runs. It is
+def launch(mods, handle, again=False):
+    """What starts a session for an instance that has none, or with `again` for one whose session the
+    caller ends before it runs this: the command, and where it runs. It is
     called what its last session was, and runs in the instance's workspace, or else in the folder
     that session started in. Raises Refused.
     A query: whoever has the terminals starts it, and the session's own hooks put it in the index."""
     idx = index.read()
     instance = idx["instances"][handle]
-    if index.writer(idx, handle):
+    if index.writer(idx, handle) and not again:
         raise threads.Refused("a session is running in %s" % handle)
     harness = harness_for(mods, instance["role"])
     if not harness:
@@ -1386,12 +1388,12 @@ def cmd_launch_new(role, folder):
     return 0
 
 
-def cmd_launch(handle):
+def cmd_launch(handle, again=False):
     if handle not in index.read()["instances"]:
         print("boxstep: there is no agent called %s" % handle, file=sys.stderr)
         return 1
     try:
-        print(json.dumps(launch(adapters(), handle)))
+        print(json.dumps(launch(adapters(), handle, again)))
     except threads.Refused as e:
         return refused(e)
     return 0
@@ -1525,6 +1527,8 @@ def main(argv):
         return cmd_launch_new(argv[2], argv[4])
     if argv[:1] == ["launch"] and len(argv) == 3 and argv[2] == "--json" and not argv[1].startswith("-"):
         return cmd_launch(argv[1])
+    if argv[:1] == ["launch"] and len(argv) == 4 and argv[2:] == ["--again", "--json"] and not argv[1].startswith("-"):
+        return cmd_launch(argv[1], again=True)
     if argv[:1] == ["line"]:
         return cmd_line(argv[1:])
     if (argv[:1] in (["pin"], ["unpin"]) and len(argv) in (2, 3)) or (argv[:1] == ["seen"] and len(argv) == 3):
