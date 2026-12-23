@@ -837,6 +837,17 @@ time.sleep(60)
         w.type(b"exit\n")
         w.until(" work [sh]")
 
+    def test_the_view_in_a_plain_terminal_shows_this_hosts_world(self):
+        w = self.window()
+        w.until("ready$")
+        self.ctl("workspace", "notes", self.work, "hidden", "--", "sh", "-c", "exec sleep 60")
+        plain = {k: v for k, v in self.env.items() if not k.startswith(("BOXSTEP_", "HERDR_"))}
+        listed = lambda: json.loads(subprocess.run([sys.executable, CORE, "agents", "--json"], env=dict(
+            plain, BOXSTEP_HOST_BIN=BIN), capture_output=True, text=True, timeout=20).stdout)
+        doc = listed()
+        self.assertEqual((doc["surface"], [(t["pane"], t["workspace"]) for t in doc["terminals"]]),
+                         ("boxstep", [("1", "work"), ("2", "notes")]))
+
     def test_an_agent_that_cannot_be_run_is_said_and_nothing_is_shown(self):
         w = self.window()
         w.until("ready$")

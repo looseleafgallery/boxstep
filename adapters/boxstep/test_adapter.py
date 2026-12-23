@@ -99,25 +99,46 @@ class SurfaceTest(unittest.TestCase):
         adapter.session_in(self.env, "3", None)
         self.assertEqual(self.called(), ["ctl agent 3 s2", "ctl agent 3"])
 
-    def test_outside_the_host_nothing_is_asked_and_nothing_answered(self):
-        env = {k: v for k, v in self.env.items() if k != "BOXSTEP_TERMINAL"}
+    def test_a_caller_in_a_plain_terminal_is_answered_while_a_host_runs(self):
+        env = {k: v for k, v in self.env.items() if not k.startswith("BOXSTEP_") or k == "BOXSTEP_HOST_BIN"}
+        self.assertIsNone(adapter.placement(env))
+        self.assertTrue(adapter.usable(env))
+        self.assertEqual(adapter.pane_sessions(env), {"1": None, "3": "s1", "4": None})
+        self.assertEqual([p["pane"] for p in adapter.panes(env)], ["3"])
+        self.assertEqual([t["pane"] for t in adapter.terminals(env)], ["1", "4"])  # none of them is the caller's own
+        self.assertEqual(adapter.here(env), {"pane": "3", "id": "3"})
+        self.assertIsNone(adapter.focus(env, "3"))
+        self.assertEqual(self.called()[-1], "ctl view 3")
+
+    def test_a_terminal_opened_from_outside_is_in_the_workspace_in_view(self):
+        env = {"BOXSTEP_HOST_BIN": self.env["BOXSTEP_HOST_BIN"], "PATH": "/usr/bin:/bin"}
+        with open(os.path.join(self.tmp, "boxstep-host"), "w") as f:
+            f.write("""#!/bin/sh
+echo "$@" >> '%s'
+[ "$2" = open ] && { echo '{"terminal": 9}'; exit 0; }
+cat <<'END'
+%s
+END
+""" % (self.calls, json.dumps(LIST)))
+        self.assertEqual(adapter.open_terminal(env), ("9", None))
+        self.assertEqual(self.called()[-1], "ctl open api")
+        self.assertEqual(adapter.open_terminal_beside(env), ({"pane": "9", "id": "9"}, None))
+        self.assertEqual(self.called()[-1], "ctl open api hidden")
+        adapter.open_terminal_beside(env, "4")
+        self.assertEqual(self.called()[-1], "ctl open notes hidden")
+
+    def test_with_no_host_a_caller_outside_can_do_nothing_and_is_told_why(self):
+        env = {"BOXSTEP_HOST_BIN": self.env["BOXSTEP_HOST_BIN"], "PATH": "/usr/bin:/bin"}
+        with open(os.path.join(self.tmp, "boxstep-host"), "w") as f:
+            f.write("#!/bin/sh\necho 'boxstep-host: no host is running' >&2\nexit 1\n")
+        self.assertFalse(adapter.usable(env))
         for ask in (adapter.pane_sessions, adapter.pane_ids, adapter.panes, adapter.terminals, adapter.here):
             self.assertIsNone(ask(env))
-        self.assertFalse(os.path.exists(self.calls))
-
-    def test_outside_the_host_nothing_can_be_opened_or_changed_and_it_says_why(self):
-        env = {k: v for k, v in self.env.items() if k != "BOXSTEP_TERMINAL"}
-        self.assertFalse(adapter.usable(env))
-        self.assertTrue(adapter.usable(self.env))
-        why = "this is not one of boxstep's own terminals"
+        why = "no host is running"
         self.assertIn(why, adapter.focus(env, "3"))
-        self.assertIn(why, adapter.close(env, "3"))
         self.assertIn(why, adapter.deliver(env, "3", "go 1@1"))
-        self.assertIn(why, adapter.read(env, "3")[1])
         self.assertIn(why, adapter.open_terminal(env)[1])
-        self.assertIn(why, adapter.open_terminal_beside(env, "3")[1])
         self.assertIn(why, adapter.start_agent(env, "claude", [], "/tmp", "dev")[1])
-        self.assertFalse(os.path.exists(self.calls))
 
     def test_a_refusal_is_passed_on_in_the_hosts_words(self):
         path = os.path.join(self.tmp, "boxstep-host")

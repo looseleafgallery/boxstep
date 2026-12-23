@@ -73,10 +73,27 @@ def adapters():
     return found
 
 
+def own_surface(mods):
+    """The surface the caller is in, or None. Being in one is more than being shown in a pane of
+    it (`placement`): a popup is in no pane, so a surface that has them says so with `within`."""
+    for mod in mods:
+        holds = getattr(mod, "within", None) or getattr(mod, "placement", None)
+        if holds and holds(os.environ):
+            return mod
+    return None
+
+
+def asked(mods):
+    """The adapters to ask what is on screen: the surface the caller is in, alone, else each in
+    turn. So one surface's world is never shown to a caller who is inside another."""
+    mine = own_surface(mods)
+    return [mine] if mine else mods
+
+
 def surface_that(mods, can):
-    """The surface to ask for `can`: the one the caller is shown in when it can, else the first
-    that can and may be asked from here."""
-    _, mine = first(mods, "placement", os.environ)
+    """The surface to ask for `can`: the one the caller is in when it can, else the first that can
+    and may be asked from here."""
+    mine = own_surface(mods)
     if mine and hasattr(mine, can):
         return mine
     return next((m for m in mods if hasattr(m, can) and getattr(m, "usable", lambda env: True)(os.environ)), None)
@@ -804,7 +821,7 @@ def agent_here(mods):
     pane he is in, or the one that pane's terminal is linked to. None when it is neither. The
     pane is the one named in BOXSTEP_HERE by whoever opened the view, else the one the surface
     has focused."""
-    at, surface = first(mods, "here", os.environ, os.environ.get("BOXSTEP_HERE") or None)
+    at, surface = first(asked(mods), "here", os.environ, os.environ.get("BOXSTEP_HERE") or None)
     if not at:
         return None
     for row in agent_rows(mods)["agents"]:
@@ -951,7 +968,7 @@ def agent_rows(mods):
     """Every instance the operator has not hidden and every agent pane, one row each, with the
     surface that was asked, and under `terminals` the surface's panes that hold no agent."""
     panes, surface = None, None
-    for mod in mods:
+    for mod in asked(mods):
         if hasattr(mod, "panes"):
             panes, surface = mod.panes(os.environ), mod
             if panes is not None:

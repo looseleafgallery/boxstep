@@ -430,6 +430,8 @@ class AgentLists(unittest.TestCase):
             self.assertTrue(asked[0][0].endswith("boxstep.py"))
             answer = {"surface": None, "agents": []}  # no surface answered: the index can't place anyone
             self.assertEqual(inbox.session_panes("herdr"), {"old": "p9"})
+            answer = {"surface": "boxstep", "agents": [{"handle": "dev", "state": "live", "pane": "3"}]}
+            self.assertEqual(inbox.session_panes("herdr"), {"old": "p9"})  # not a pane herdr could go to
             inbox.subprocess.run = lambda cmd, **kw: subprocess.CompletedProcess(cmd, 1, "", "boom")
             self.assertEqual(inbox.session_panes("herdr"), {"old": "p9"})
         finally:

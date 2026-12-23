@@ -1,6 +1,6 @@
 # Terminal host handoff
 
-Updated 2026-12-23T15:35Z.
+Updated 2026-12-23T15:39Z.
 
 ## State
 
@@ -33,9 +33,8 @@ Stages 1 to 5 and 7 of [`docs/terminal-host.md`](../docs/terminal-host.md).
   terminal. `boxstep-host ctl` (`src/ctl.zig`, `call` in `src/loop.zig`) makes one call to a
   running host and prints JSON: `list`, `workspace`, `open`, `view`, `agent`. The socket now
   takes two kinds of connection, told apart by the first message.
-  `adapters/boxstep/adapter.py` is the host as a surface for the Python core. It answers only
-  for a caller that is itself in one of the host's terminals (`BOXSTEP_TERMINAL` is set), so
-  herdr is untouched for everything run outside the host. A session started in a host
+  `adapters/boxstep/adapter.py` is the host as a surface for the Python core. A caller
+  inside herdr is never shown the host's world, nor the reverse. A session started in a host
   terminal is placed there, its workspace is recorded in `index.json`, its instance points at
   it, the host is told which terminal holds it (`ctl agent`), and `boxstep agents --json`
   run in the host lists the host's agents and terminals, each with its workspace.
@@ -269,10 +268,9 @@ still the surface for everything outside the host.
 
 ## Next
 
-- Stage 6, the cut-over: the herdr adapter and its plugins go; the index drops herdr's linked terminals and becomes version 2; the host
-  adapter answers a caller outside the host too (`boxstep ui` in a plain terminal while a
-  host runs). `core/inbox.py` and `core/ingest.py` still call herdr themselves (root
-  `HANDOFF.md`), which has to end first. It should wait until the operator has used the
+- Stage 6, the cut-over: the herdr adapter and its plugins go; the index drops herdr's linked
+  terminals and becomes version 2. `core/inbox.py` and `core/ingest.py` still call herdr
+  themselves (root `HANDOFF.md`), which has to end first. It should wait until the operator has used the
   host for real work: nothing here has met a real agent session yet.
 
 ## What it keeps in the store
@@ -381,8 +379,9 @@ presentation phase is where they get looked at properly.
   them: `boxstep agents --json` shows a workspace only through its rows.
 - The index still has herdr's linked terminals, and its version is still 1. Both change at
   the cut-over.
-- The host adapter does nothing for a caller outside the host, so `boxstep ui` in a plain
-  terminal still shows herdr's world, not the host's.
+- `boxstep ui` in a plain terminal shows the host's world while one runs, else herdr's
+  (2026-12-22T23:14Z). It never shows both, and going to an agent there changes what the host's window
+  shows: with no window attached there is nothing to see until `boxstep-host attach`.
 - `close` is a hang-up. A program that ignores one keeps its terminal; the adapter waits two
   seconds and then says the terminal is still running. Nothing kills it harder.
 - `start_agent` takes "still running after 0.4 seconds" for "started". A program that fails
