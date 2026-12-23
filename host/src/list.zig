@@ -6,6 +6,7 @@ const screen_zig = @import("screen.zig");
 const Cell = screen_zig.Cell;
 const Attr = screen_zig.Attr;
 const row_zig = @import("row.zig");
+const look = @import("look.zig");
 
 const rule = "\u{2500}"; // ─
 const cut_mark = "\u{2026}"; // …
@@ -81,7 +82,8 @@ pub const Row = struct {
     finds: [2][]const u8 = .{ "", "" },
     /// The name that, typed whole, selects this row whatever else matches.
     name: []const u8 = "",
-    dim: bool = false,
+    /// It is over: nothing he has to read.
+    quiet: bool = false,
     can_pin: bool = false,
     pinned: bool = false,
     can_open: bool = false,
@@ -96,7 +98,9 @@ pub const Row = struct {
 pub const Section = struct {
     /// Empty for rows that stand above any section.
     name: []const u8 = "",
-    rows: []const Row,
+    /// How its name looks: as what its rows mean, or as frame.
+    look: look.Look = .frame,
+    rows: []const Row = &.{},
 };
 
 pub const Model = struct {
@@ -340,6 +344,16 @@ fn fit(cells: []Cell, cols: usize, row: usize, col: usize, text: []const u8, att
     _ = row_zig.put(line, end, cut_mark, attr, 1);
 }
 
+/// Marks the row the cursor is on: `>`, and one look from there to the end of its text.
+fn mark(row: []Cell, attr: Attr) void {
+    var end = row.len;
+    while (end > 1 and row[end - 1].attr.look != attr.look) end -= 1;
+    if (end > 1) for (row[1..end]) |*cell| {
+        cell.attr = attr;
+    };
+    _ = row_zig.put(row, 1, cursor_mark, attr, 1);
+}
+
 const Line = union(enum) { blank, name: usize, row: usize };
 
 /// Where the rows start and how many lines of them show, so the cursor's line is on screen and
@@ -364,25 +378,26 @@ fn window(top_was: usize, cursor: usize, lines: usize, height: usize) struct { t
 /// are not the list's: the footer's and the status row's.
 /// INVARIANT: BOX-14 AC40. Nothing is drawn outside `cells`.
 pub fn draw(alloc: std.mem.Allocator, cells: []Cell, cols: usize, model: Model, state: *State) void {
-    @memset(cells, Cell{});
+    const text_look = look.of(.text);
+    @memset(cells, look.blank);
     if (cols == 0 or cells.len < cols) return;
     const rows = cells.len / cols;
-    put(cells, cols, 0, 1, model.title, .{}, cols);
+    put(cells, cols, 0, 1, model.title, look.of(.title), cols);
     // The right of the first line gives way whole when the two do not fit: the name is never cut for it.
     const right_w = row_zig.cols(model.title_right);
-    if (right_w > 0 and 1 + row_zig.cols(model.title) + 2 + right_w + 1 <= cols) put(cells, cols, 0, cols - 1 - right_w, model.title_right, .{}, cols);
-    for (0..cols) |col| put(cells, cols, 1, col, rule, .{}, cols);
+    if (right_w > 0 and 1 + row_zig.cols(model.title) + 2 + right_w + 1 <= cols) put(cells, cols, 0, cols - 1 - right_w, model.title_right, text_look, cols);
+    for (0..cols) |col| put(cells, cols, 1, col, rule, look.of(.rule), cols);
     var y: usize = 2;
     if (state.finding or state.filter_len > 0) {
         var buf: [80]u8 = undefined;
         const text = std.fmt.bufPrint(&buf, "{s}{s}{s}", .{ find_label, state.typed(), if (state.finding) "_" else "" }) catch find_label;
-        put(cells, cols, 2, 1, text, .{}, cols);
+        put(cells, cols, 2, 1, text, text_look, cols);
         y = 4;
     }
     if (rows <= y) return;
     const shown = refs(alloc, model, state.typed());
     if (shown.len == 0) {
-        put(cells, cols, y, 1, if (state.filter_len > 0) nothing else model.empty, .{}, cols);
+        put(cells, cols, y, 1, if (state.filter_len > 0) nothing else model.empty, text_look, cols);
         return;
     }
     settle(model, state, shown);
@@ -446,20 +461,20 @@ pub fn draw(alloc: std.mem.Allocator, cells: []Cell, cols: usize, model: Model, 
     for (lines[win.top..][0..win.body], y..) |line, at| {
         switch (line) {
             .blank => {},
-            .name => |s| put(cells, cols, at, 1, model.sections[s].name, .{}, cols),
+            .name => |s| put(cells, cols, at, 1, model.sections[s].name, look.of(model.sections[s].look), cols),
             .row => |i| {
                 const row = rowOf(model, shown[i]);
-                const attr: Attr = .{ .style = .{ .dim = row.dim } };
-                if (i == state.at) put(cells, cols, at, 1, cursor_mark, .{}, 1);
+                const attr = look.of(if (i == state.at) .here else if (row.quiet) .quiet else .text);
                 put(cells, cols, at, 3, row.who, attr, cols);
                 put(cells, cols, at, kind_at, row.kind, attr, cols);
                 fit(cells, cols, at, what_at, row.what, attr, what_w);
                 put(cells, cols, at, when_at, row.when, attr, cols);
                 put(cells, cols, at, tail_at, row.tail, attr, cols);
+                if (i == state.at) mark(cells[at * cols ..][0..cols], attr);
             },
         }
     }
-    if (win.top + win.body < n) put(cells, cols, y + win.body, 1, more, .{}, cols);
+    if (win.top + win.body < n) put(cells, cols, y + win.body, 1, more, look.of(.frame), cols);
 }
 
 // ---- tests
@@ -957,4 +972,28 @@ test "an agent the store has just named is the row its terminal was" {
     try t.expect(!unnamed.same(Id.of(.agent, "", 8)));
     try t.expect(!Id.of(.agent, "", 0).same(Id.of(.agent, "", 0)));
     try t.expect(!Id.of(.thread, "dev#1", 0).same(Id.of(.agent, "dev#1", 0)));
+}
+
+test "BOX-19 AC11 to AC17: the looks of a list, and one look for the row the cursor is on" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    var old = thread("docs #1", "go", "Publish the page", "done 2h");
+    old.quiet = true;
+    const model: Model = .{ .title = "threads", .title_right = "right", .sections = &.{
+        .{ .name = "ready for you", .look = .ready, .rows = &.{thread("dev #5", "ask", "Which key", "asked 9m")} },
+        .{ .name = "closed today", .rows = &.{old} },
+    } };
+    var cells: [9 * 80]Cell = undefined;
+    var buf: [80]look.Look = undefined;
+    var s: State = .{};
+    draw(arena.allocator(), &cells, 80, model, &s);
+    const want = [_][]const look.Look{ &.{ .title, .text }, &.{.rule}, &.{.ready}, &.{.here}, &.{}, &.{.frame}, &.{.quiet} };
+    for (want, 0..) |line, row| try t.expectEqualSlices(look.Look, line, look.seen(cells[row * 80 ..][0..80], &buf));
+    // The blanks between its parts too, from the mark to the end of its text and no further.
+    var text: [320]u8 = undefined;
+    const end = row_zig.cols(screen_zig.cellsText(cells[3 * 80 ..][0..80], &text));
+    for (cells[3 * 80 ..][0..80], 0..) |cell, col| try t.expectEqual(@as(look.Look, if (col > 0 and col < end) .here else .text), cell.attr.look);
+    move(arena.allocator(), model, &s, 1); // a closed row under the cursor has that look, and no other
+    draw(arena.allocator(), &cells, 80, model, &s);
+    try t.expectEqualSlices(look.Look, &.{.here}, look.seen(cells[6 * 80 ..][0..80], &buf));
 }

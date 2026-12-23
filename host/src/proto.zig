@@ -14,8 +14,11 @@ pub const Kind = enum(u8) {
     /// client to host: bytes the person typed or pasted
     input = 'i',
     /// client to host: the window's size, as two u16s (rows, then columns), least significant
-    /// byte first. Also the first thing a client says, so the host knows how big to make things.
+    /// byte first. A client says it at once, so the host knows how big to make things.
     resize = 'r',
+    /// client to host: which colors the window can show, as one byte: a `look.Colors`. Said before
+    /// the size, so the first thing drawn is in them.
+    colors = 'k',
     /// host to client: bytes for the real terminal to draw
     output = 'o',
     /// host to client: the last message. The payload says why, in words to show the person.
@@ -35,7 +38,7 @@ pub const header_len = 5;
 pub const max_payload = 64 * 1024;
 
 /// The program's version, as `boxstep-host version` prints it.
-pub const version = "0.13.0";
+pub const version = "0.14.0";
 
 pub const Message = struct { kind: Kind, payload: []const u8 };
 

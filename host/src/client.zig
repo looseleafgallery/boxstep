@@ -10,6 +10,7 @@ const sys = @import("sys.zig");
 const proto = @import("proto.zig");
 const loop = @import("loop.zig");
 const render = @import("render.zig");
+const look = @import("look.zig");
 
 pub const AttachError = error{ TooLong, NoHome, NotATerminal, NoHost };
 
@@ -92,6 +93,7 @@ pub fn attach() AttachError!u8 {
     var size = sys.getSize(1) orelse c.winsize{ .row = 24, .col = 80, .xpixel = 0, .ypixel = 0 };
     // A terminal that has not been told its size reports none. Assume the classic one.
     if (size.row == 0 or size.col == 0) size = .{ .row = 24, .col = 80, .xpixel = 0, .ypixel = 0 };
+    sys.writeAll(sock, &(proto.header(.colors, 1) ++ [1]u8{@backingInt(look.colorsHere())})) catch return error.NoHost;
     if (!sendSize(sock, size)) return error.NoHost;
 
     rawMode();

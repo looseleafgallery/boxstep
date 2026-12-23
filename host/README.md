@@ -17,7 +17,7 @@ screen shows, and several of them behind one window with a status line.
     cd ~/code/some-project
     boxstep-host attach
 
-You should see your shell's prompt, with one line in reverse video at the bottom: the
+You should see your shell's prompt, with a grey strip at the bottom, the status row: the
 workspace's name (the folder's), then your shell's name in brackets. Everything you type goes
 to that shell, ctrl-c and ctrl-b included, as in any terminal. boxstep's own keys are pressed
 with alt (option) held. Then:
@@ -186,7 +186,8 @@ What happens on `attach`, in order:
 
 1. The client connects to the socket (`host.sock` in boxstep's state folder). If nobody
    answers it starts a host and tries again for two seconds.
-2. It sends its window's size. The host gives every terminal that size less the status line's
+2. It says which colors its terminal can show (`colorsOf` in `look.zig`) and sends its window's
+   size. The host gives every terminal that size less the status line's
    row, and opens the first terminal if there is none.
 3. The client goes raw, switches to the alternate screen, and both sides sit in `poll`: the
    client on your keys and the socket, the host on the socket and every PTY.
@@ -244,6 +245,7 @@ can differ as much as they like inside.
 | `src/keys.zig` | Every key boxstep takes | `held` (a key with alt, or after the prefix) and `bare` (a key inside a screen boxstep draws); the keys page's words |
 | `src/row.zig` | The status row, a line that takes its place, and a footer's line of keys | `draw`, `line`, `entries` |
 | `src/page.zig` | The keys page | `draw` |
+| `src/look.zig` | How what boxstep draws looks: what draws says a meaning, and this gives the color and weight for the window | `Look`, the meanings; `Palette`; `plain` and `colored`; `paint`, called once a frame from `draw` in `loop.zig` |
 | `src/list.zig` | A list the host draws: sections of rows, a cursor that stays on a thing, find. It does not know which list it draws | `Model`, `State`, `draw`, `footer`, `move`, `typeIn`; `threadsModel` and `agentsModel` in `loop.zig` fill it |
 | `src/ctl.zig` | `boxstep-host ctl`: sends one call, prints the answer | |
 | `src/carry.zig` | A screen as the bytes that redraw it: the parser run backwards | `write`, and the order at the top. Its tests carry a screen into a fresh one and require them equal |
@@ -254,6 +256,9 @@ can differ as much as they like inside.
 | `src/main.zig` | The command line | |
 
 ## Adding to it
+
+**Something new on screen.** Draw it with `look.of(<its meaning>)`, never with a color or a
+weight. The six meanings are the operator's (`BOX-19`): one that fits none is a question for him.
 
 **A key.** The map is the operator's (`BOX-18`): a key is added there first. Then add it to
 `Key` and `letter` in `keys.zig`, and a case to `held` in `loop.zig`. If it changes what is in
