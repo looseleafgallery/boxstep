@@ -379,7 +379,19 @@ keys and titles (grey, blue, cyan). A program's screen keeps the program's. The 
 terminal says what it can show when it attaches: any color when its `COLORTERM` is `truecolor`
 or `24bit` or its `TERM` names one known to, the nearest of the 256 numbered ones when `TERM`
 has `256color`, and otherwise, or with `NO_COLOR` set to anything, none: then bold, dim and a
-reversed status row, with every word, mark and place the same. `upgrade`
+reversed status row, with every word, mark and place the same. The operator's own colors are in
+one file, `$XDG_CONFIG_HOME/boxstep/style` (default `~/.config/boxstep/style`), which only he
+writes and only the host reads. A line is `<name> = #rrggbb`, and a `#` after the color, or at the
+start of a line, begins a comment. The names are `background`, `text`, `ready`, `moving`, `quiet`,
+`pinned`, `here`, `here_text`, `frame`, `keys`, `title`, `rule`, `strip`, `strip_text` and
+`strip_name`, and `host/src/style.example` is the file that says what there is without one. A name
+left out keeps its color. A line with another name, or with anything else for a color, is skipped
+and the rest applies: the row says `skipped line 3 of ~/.config/boxstep/style: no such name` until
+the next key or until the file is saved again, or, for several, `skipped lines 3, 7 of <file>: host.log
+says why`, and `host.log` gets a line for each. A file that is there and can't be read, or holds
+16 KB or more, reads `<file> can't be read` and is as none. The host looks at the file when a window
+attaches and twice a second while one is, and draws with what it says now; it changes no word,
+mark, weight or place, and nothing in a window that shows no color. `upgrade`
 makes the running host become the `boxstep-host` that was asked, in the same process: every
 terminal keeps running with its screen and scrollback, the workspaces, sessions and statuses
 stay, the list or card that is drawn and where back goes stay (not where a list's cursor was or what was typed to find: it is on its first row again; nor what was typed on a card or sent from one and not yet recorded), what the store last said and which agents were looked at stay, a window that is attached stays attached, and the answer, from the new host, is

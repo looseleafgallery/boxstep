@@ -102,6 +102,13 @@ On a line you type on, the arrows and letters are the line's: enter sends, up or
 leaves it with what you typed kept. An answer can be given while the agent's session is in a
 terminal here and it is not paused at a question of its own.
 
+**Your own colors.** Copy `src/style.example` to `~/.config/boxstep/style`, change a color and
+save: an open window follows within a second. Each name is one meaning, so `ready = #87d787` colors
+the dot, the count and the section name at once. A name left out keeps its color, so a file of that
+one line will do; with no file you get the example's colors. The status row names a line it can't
+read. Your terminal shows the exact color when it says it can (`COLORTERM=truecolor`), else the
+nearest of 256, where a small change may show nothing.
+
 alt+`p`, alt+`t` and alt+left are never taken. There is no key to detach: close the window.
 Run `attach` again, from any terminal, and you are back where you were.
 
@@ -246,6 +253,7 @@ can differ as much as they like inside.
 | `src/row.zig` | The status row, a line that takes its place, and a footer's line of keys | `draw`, `line`, `entries` |
 | `src/page.zig` | The keys page | `draw` |
 | `src/look.zig` | How what boxstep draws looks: what draws says a meaning, and this gives the color and weight for the window | `Look`, the meanings; `Palette`; `plain` and `colored`; `paint`, called once a frame from `draw` in `loop.zig` |
+| `src/style.zig` | The operator's style file, read into a `Palette` | `read`; `readStyle` in `loop.zig` looks at the file and says what was skipped |
 | `src/list.zig` | A list the host draws: sections of rows, a cursor that stays on a thing, find. It does not know which list it draws | `Model`, `State`, `draw`, `footer`, `move`, `typeIn`; `threadsModel` and `agentsModel` in `loop.zig` fill it |
 | `src/ctl.zig` | `boxstep-host ctl`: sends one call, prints the answer | |
 | `src/carry.zig` | A screen as the bytes that redraw it: the parser run backwards | `write`, and the order at the top. Its tests carry a screen into a fresh one and require them equal |
@@ -259,6 +267,10 @@ can differ as much as they like inside.
 
 **Something new on screen.** Draw it with `look.of(<its meaning>)`, never with a color or a
 weight. The six meanings are the operator's (`BOX-19`): one that fits none is a question for him.
+
+**A color of its own for something.** Add a field to `Palette` in `look.zig` and its line to
+`src/style.example`: the field's name is the name in the style file. The names are the operator's
+(`BOX-20`), and in `core/CARD.md`.
 
 **A key.** The map is the operator's (`BOX-18`): a key is added there first. Then add it to
 `Key` and `letter` in `keys.zig`, and a case to `held` in `loop.zig`. If it changes what is in

@@ -34,6 +34,7 @@ const keys_zig = @import("keys.zig");
 const row_zig = @import("row.zig");
 const page_zig = @import("page.zig");
 const look = @import("look.zig");
+const style_zig = @import("style.zig");
 const list_zig = @import("list.zig");
 const card_zig = @import("card.zig");
 const box_zig = @import("box.zig");
@@ -53,8 +54,8 @@ const Client = struct {
     colors: look.Colors,
     looks: look.Table,
 
-    fn on(fd: c_int, colors: look.Colors) Client {
-        return .{ .fd = fd, .colors = colors, .looks = look.table(.{}, colors) };
+    fn on(fd: c_int, colors: look.Colors, palette: look.Palette) Client {
+        return .{ .fd = fd, .colors = colors, .looks = look.table(palette, colors) };
     }
 
     fn send(self: *const Client, kind: proto.Kind, payload: []const u8) bool {
@@ -588,6 +589,23 @@ const Change = struct {
 
 /// How long after one answer from `boxstep overview` the host asks again, in ms.
 const ask_every = 2000;
+/// How often the style file is read again while a window is attached, in ms.
+const style_every = 500;
+/// The most a style file may hold and still be read.
+const style_most = 16 * 1024;
+
+/// What the style file was when it was last read.
+const StyleFile = union(enum) {
+    none,
+    unreadable,
+    text: []const u8,
+
+    fn same(a: StyleFile, b: StyleFile) bool {
+        if (a == .text and b == .text) return std.mem.eql(u8, a.text, b.text);
+        return std.meta.activeTag(a) == std.meta.activeTag(b);
+    }
+};
+
 /// The most a run may print and still be read.
 const said_most = 1024 * 1024;
 
@@ -791,6 +809,13 @@ const Host = struct {
     /// That sentence takes the footer's place where there is one: it says a pin has ended, or that an
     /// agent did not start. INVARIANT: BOX-16 AC23, BOX-22 AC21. No other does.
     notice_footed: bool = false,
+    /// That sentence is about the style file: it goes when the file is next saved.
+    notice_style: bool = false,
+    /// The colors boxstep draws with: the operator's, from his style file, or its own.
+    palette: look.Palette = .{},
+    style_file: StyleFile = .none,
+    /// When to read it again, on `now`'s clock.
+    style_due: i64 = 0,
 
     // ---- the client and callers
 
@@ -867,7 +892,8 @@ const Host = struct {
             // Anything else makes it the client. There is one client at a time, and the newest
             // wins: a window left attached somewhere else must not lock you out.
             self.dismiss("another window attached");
-            self.client = .on(caller.fd, look.colorsHere());
+            self.readStyle(); // before its first frame, so it is never drawn in other colors first
+            self.client = .on(caller.fd, look.colorsHere(), self.palette);
             self.client.?.decoder = caller.decoder;
             self.ask_due = 0; // what is ready may have changed while nobody looked
             if (self.terms.len > 0 and !self.covered()) self.terms[self.active].looked = true;
@@ -903,7 +929,7 @@ const Host = struct {
                 const colors = std.enums.fromInt(look.Colors, msg.payload[0]) orelse return;
                 const cl = &(self.client orelse return);
                 cl.colors = colors;
-                cl.looks = look.table(.{}, colors);
+                cl.looks = look.table(self.palette, colors);
                 self.dirty = true;
             },
             else => {},
@@ -2587,11 +2613,7 @@ const Host = struct {
 
     /// A path as he would write it: his home folder is `~`.
     fn tilde(self: *const Host, arena: std.mem.Allocator, path: []const u8) []const u8 {
-        const home = self.new.home.slice();
-        if (home.len < 2 or !std.mem.startsWith(u8, path, home)) return path;
-        const rest = path[home.len..];
-        if (rest.len > 0 and rest[0] != '/') return path;
-        return std.fmt.allocPrint(arena, "~{s}", .{rest}) catch path;
+        return shortened(arena, self.new.home.slice(), path);
     }
 
     fn placesModel(self: *const Host, arena: std.mem.Allocator) list_zig.Model {
@@ -2918,11 +2940,55 @@ const Host = struct {
     /// Puts a sentence on the status line until the next key.
     fn say(self: *Host, text: []const u8) void {
         self.notice_footed = false;
+        self.notice_style = false;
         self.notice_len = @min(text.len, self.notice.len);
         // Cut between characters: half of one would keep the whole sentence off the row.
         while (self.notice_len > 0 and !std.unicode.utf8ValidateSlice(text[0..self.notice_len])) self.notice_len -= 1;
         @memcpy(self.notice[0..self.notice_len], text[0..self.notice_len]);
         self.dirty = true;
+    }
+
+    // ---- his own colors
+
+    /// Reads the style file and, when it has been saved, made or removed since, draws with what it
+    /// says now. A stand-in for a `StyleSaved` event, which the file system would have to send.
+    fn readStyle(self: *Host) void {
+        self.style_due = now() + style_every;
+        const path = sys.configFile("style") catch return;
+        var buf: [style_most]u8 = undefined;
+        const found: StyleFile = if (sys.readSmall(path.z(), &buf)) |text| .{ .text = text } else |err| switch (err) {
+            error.NotThere => .none,
+            error.Unreadable => .unreadable,
+        };
+        if (found.same(self.style_file)) return;
+
+        var arena = std.heap.ArenaAllocator.init(alloc);
+        defer arena.deinit();
+        var skipped: std.ArrayList(style_zig.Skipped) = .empty;
+        const palette: look.Palette = if (found == .text) style_zig.read(arena.allocator(), found.text, &skipped) catch return else .{};
+        const kept: StyleFile = if (found == .text) .{ .text = alloc.dupe(u8, found.text) catch return } else found;
+        if (self.style_file == .text) alloc.free(self.style_file.text);
+        self.style_file = kept;
+        self.palette = palette;
+        if (self.client) |*cl| cl.looks = look.table(palette, cl.colors);
+        self.dirty = true;
+
+        if (self.notice_style) self.notice_len = 0;
+        const file = shortened(arena.allocator(), sys.env("HOME") orelse "", path.slice());
+        self.sayStyle(arena.allocator(), file, skipped.items) catch {};
+    }
+
+    /// Names what could not be read: every line in host.log, and on the row for the operator, who
+    /// may have just saved it, unless something else is said there.
+    fn sayStyle(self: *Host, arena: std.mem.Allocator, file: []const u8, skipped: []const style_zig.Skipped) error{OutOfMemory}!void {
+        var log: std.ArrayList(u8) = .empty;
+        if (self.style_file == .unreadable) try log.print(arena, "{s} can't be read\n", .{file});
+        for (skipped) |one| try log.print(arena, "skipped line {d} of {s}: {s}\n", .{ one.line, file, one.why });
+        if (log.items.len == 0) return;
+        sys.writeAll(2, log.items) catch {};
+        if (self.notice_len > 0) return;
+        self.say(if (skipped.len > 1) try skippedLines(arena, file, skipped) else log.items[0 .. log.items.len - 1]);
+        self.notice_style = true;
     }
 
     // ---- what is ready for the operator
@@ -3439,6 +3505,7 @@ const Host = struct {
             self.running(.overview).* = self.start(&argv);
         }
         self.readCard();
+        if (self.client != null and now() >= self.style_due) self.readStyle();
     }
 
     /// Asks what the card says, when it is to be read. INVARIANT: not while a change is being made:
@@ -3467,6 +3534,7 @@ const Host = struct {
                 at = now();
             } else if (self.running(.overview).* == null and self.client != null and self.on_show == null) at = @min(at, self.ask_due);
         }
+        if (self.client != null) at = @min(at, self.style_due);
         if (self.orphans_len > 0 or self.becoming != null) at = @min(at, now() + 200);
         for (self.terms) |term| if (term.kill_at > 0) {
             at = @min(at, term.kill_at);
@@ -4005,7 +4073,7 @@ const Host = struct {
             term.visited = self.visits;
         }
         if (client_fd >= 0) {
-            self.client = .on(client_fd, colors orelse look.colorsHere());
+            self.client = .on(client_fd, colors orelse look.colorsHere(), self.palette);
             // Nothing is known of what its window shows, so the next render draws it all.
             self.client.?.shown.resize(self.rows, self.cols) catch return bad;
             _ = self.client.?.decoder.feed(unread);
@@ -4346,6 +4414,25 @@ const Host = struct {
     }
 };
 
+/// A path with the home folder in it written as `~`.
+fn shortened(arena: std.mem.Allocator, home: []const u8, path: []const u8) []const u8 {
+    if (home.len < 2 or !std.mem.startsWith(u8, path, home)) return path;
+    const rest = path[home.len..];
+    if (rest.len > 0 and rest[0] != '/') return path;
+    return std.fmt.allocPrint(arena, "~{s}", .{rest}) catch path;
+}
+
+/// Several skipped lines in one sentence for the row, which has no room for why.
+fn skippedLines(arena: std.mem.Allocator, file: []const u8, skipped: []const style_zig.Skipped) error{OutOfMemory}![]const u8 {
+    const most = 4;
+    var out: std.ArrayList(u8) = .empty;
+    try out.appendSlice(arena, "skipped lines ");
+    for (skipped[0..@min(skipped.len, most)], 0..) |one, i| try out.print(arena, "{s}{d}", .{ if (i == 0) "" else ", ", one.line });
+    if (skipped.len > most) try out.print(arena, " and {d} more", .{skipped.len - most});
+    try out.print(arena, " of {s}: host.log says why", .{file});
+    return out.items;
+}
+
 /// Writes a string as JSON: in quotes, with what JSON does not allow written as escapes.
 fn jsonString(out: *render.Out, text: []const u8) void {
     out.add("\"");
@@ -4365,6 +4452,14 @@ test "a string as JSON" {
     defer out.deinit();
     jsonString(&out, "a \"b\" \\ \n \x1b caf\xc3\xa9");
     try std.testing.expectEqualStrings("\"a \\\"b\\\" \\\\ \\u000a \\u001b caf\xc3\xa9\"", out.slice());
+}
+
+test "BOX-20 AC9: several skipped lines in one sentence" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const lines = [_]style_zig.Skipped{ .{ .line = 2, .why = "" }, .{ .line = 5, .why = "" }, .{ .line = 6, .why = "" }, .{ .line = 8, .why = "" }, .{ .line = 11, .why = "" }, .{ .line = 12, .why = "" } };
+    try std.testing.expectEqualStrings("skipped lines 2, 5 of f: host.log says why", try skippedLines(arena.allocator(), "f", lines[0..2]));
+    try std.testing.expectEqualStrings("skipped lines 2, 5, 6, 8 and 2 more of f: host.log says why", try skippedLines(arena.allocator(), "f", &lines));
 }
 
 test "a name that is safe to show and to type" {
