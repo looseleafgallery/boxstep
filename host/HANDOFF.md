@@ -1,6 +1,6 @@
 # Terminal host handoff
 
-Updated 2026-12-27T15:02Z.
+Updated 2026-12-27T16:41Z.
 
 ## State
 
@@ -276,6 +276,10 @@ Stages 1 to 5 and 7 of [`docs/terminal-host.md`](../docs/terminal-host.md).
   like what was just said, its `held by` like `holds up`, its `outcome` like text; a line in the
   status row's place (after the prefix, looking back, a rename) is all strip text, keys too.
   Not built: `*` and `o` where a terminal can't draw `●` and `○`; a window with a light background.
+- The host's clock (2026-12-27T16:41Z): `now` in `loop.zig` stands still while a Mac sleeps, as it always has on
+  Linux. Before, a run of `boxstep` that the machine slept through was killed on waking as one that
+  had taken over 10 s, the row showed `?` until the next answer, and `host.log` got a line.
+  `boxstep-host version` is 0.15.1.
 - The style file of BOX-20 (2026-12-27T15:02Z). `~/.config/boxstep/style` (or under `$XDG_CONFIG_HOME`) is the
   operator's `look.Palette`: `src/style.zig` reads it, and the fields' names are the file's.
   `Host.readStyle` compares what the file holds with what it last held, when a window attaches
