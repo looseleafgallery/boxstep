@@ -58,9 +58,14 @@ def activity(payload):
     no hook fires when the operator interrupts, so "working" outlasts an esc and "blocked"
     outlasts an answer, until the next prompt or the idle notification about a minute on.
     A surface that carries the operator's keys can cover that. A subagent's hooks carry its
-    parent's session id and say nothing about the session."""
+    parent's session id and say nothing about the session, but for a permission it asks: that
+    question is on the session's screen, for the operator to answer."""
     kind = payload.get("hook_event_name")
-    if not isinstance(payload.get("session_id"), str) or payload.get("agent_id"):
+    if not isinstance(payload.get("session_id"), str):
+        return None
+    if kind == "PermissionRequest":
+        return "blocked"  # at once; the notification comes six seconds later
+    if payload.get("agent_id"):
         return None
     if kind in ("UserPromptSubmit", "PreToolUse", "PostToolUse"):
         return "working"

@@ -851,6 +851,8 @@ exit 0
         hook = lambda **payload: self.boxstep("hook", "claude-code", stdin=json.dumps(dict(payload, session_id="a")), **env)
         hook(hook_event_name="SessionStart", source="startup", agent_type="dev")
         hook(hook_event_name="PreToolUse", tool_name="Bash")
+        asked = hook(hook_event_name="PermissionRequest", tool_name="Bash")
+        self.assertEqual((asked.returncode, asked.stdout), (0, ""))  # what it prints could answer the question
         hook(hook_event_name="Notification", notification_type="permission_prompt", message="Claude needs your permission")
         hook(hook_event_name="PostToolUse", tool_name="Bash")
         hook(hook_event_name="PreToolUse", tool_name="Task", agent_id="sub")  # a subagent's: not the session's
@@ -858,7 +860,7 @@ exit 0
         hook(hook_event_name="SessionEnd", reason="other")
         said = [c for c in self.calls() if c.startswith("ctl status") or c.startswith("ctl agent")]
         self.assertEqual(said, ["ctl agent 3 a", "ctl status 3 a idle", "ctl status 3 a working", "ctl status 3 a blocked",
-                                "ctl status 3 a working", "ctl status 3 a idle", "ctl agent 3"])
+                                "ctl status 3 a blocked", "ctl status 3 a working", "ctl status 3 a idle", "ctl agent 3"])
 
     def test_a_hook_outside_the_host_tells_it_nothing(self):
         env = self.host()

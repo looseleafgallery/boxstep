@@ -1,6 +1,6 @@
 # boxstep handoff
 
-Updated 2026-12-27T15:02Z.
+Updated 2026-12-27T16:41Z.
 
 ## State
 
@@ -80,7 +80,8 @@ Updated 2026-12-27T15:02Z.
   host whether the session is working, blocked or idle, and the host names it on the status
   line and in `agents --json` (`observed`). No hook fires at an interruption, so the host
   guesses from esc and from a key to a blocked agent, and marks the guess with `?`. The hook
-  now has to be registered for PreToolUse, PostToolUse, Notification and Stop too:
+  now has to be registered for PreToolUse, PermissionRequest (BOX-24, 2026-12-27T16:41Z: without it a
+  question shows six seconds late), PostToolUse, Notification and Stop too:
   `adapters/claude-code/HANDOFF.md`. Detail: `host/HANDOFF.md`.
 - **Stage 5, parity** (2026-12-12T14:59Z): the host adapter does everything the herdr adapter does for the
   core (go to, close, read, deliver, open a terminal, open one beside an agent, start an

@@ -86,6 +86,7 @@ class HookEventsTest(unittest.TestCase):
             self.assertEqual(says(hook_event_name=event), "working")
         for event in ("Stop", "SessionStart"):
             self.assertEqual(says(hook_event_name=event), "idle")
+        self.assertEqual(says(hook_event_name="PermissionRequest", tool_name="Bash"), "blocked")
         self.assertEqual(says(hook_event_name="Notification", notification_type="permission_prompt",
                               message="Claude needs your permission"), "blocked")
         self.assertEqual(says(hook_event_name="Notification", message="Claude needs your permission to use Bash"), "blocked")
@@ -98,6 +99,10 @@ class HookEventsTest(unittest.TestCase):
     def test_a_subagents_hooks_and_input_without_a_session_say_nothing_of_the_session(self):
         self.assertIsNone(adapter.activity({"session_id": "s1", "hook_event_name": "PreToolUse", "agent_id": "a1"}))
         self.assertIsNone(adapter.activity({"hook_event_name": "Stop"}))
+        self.assertIsNone(adapter.activity({"hook_event_name": "PermissionRequest"}))
+
+    def test_a_permission_a_subagent_asks_is_the_sessions_question(self):
+        self.assertEqual(adapter.activity({"session_id": "s1", "hook_event_name": "PermissionRequest", "agent_id": "a1"}), "blocked")
 
     def test_a_fork_start_carries_its_source(self):
         (ev,) = self.events(hook_event_name="SessionStart", source="fork", session_title="dev")

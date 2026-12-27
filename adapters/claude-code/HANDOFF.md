@@ -1,6 +1,6 @@
 # Claude Code adapter handoff
 
-Updated 2026-12-23T18:21Z.
+Updated 2026-12-27T16:43Z.
 
 ## adapter.py: the index hook
 
@@ -33,14 +33,17 @@ earlier session's transcript, to tell a move from a copy.
 
 `activity(payload)` (2026-12-12T14:33Z) says what one hook input means for the session: `working` at
 UserPromptSubmit, PreToolUse and PostToolUse, `idle` at Stop, SessionStart and the idle
-notification, `blocked` at a permission notification, nothing for a subagent's hooks. The
+notification, `blocked` at PermissionRequest (2026-12-27T16:41Z) and at a permission notification, nothing for a
+subagent's hooks but its PermissionRequest, since that question is on the session's screen. The
+hook must print nothing there: Claude Code would read it as an answer. The
 rules are the ones `measure-hooks.py` was run with. `boxstep hook` passes it to a surface
 that has `activity`, which is boxstep's own host; under herdr it does nothing, and a hook
-for one of the four extra events costs one start of Python (about 50 ms, measured here).
+for one of the five extra events costs one start of Python (about 50 ms, measured here).
 
 To register it, add this group to each of `SessionStart`, `UserPromptSubmit` and `SessionEnd` in
 `hooks` in `~/.claude/settings.json`, and for an agent's status in boxstep's own host to
-`PreToolUse`, `PostToolUse`, `Notification` and `Stop` as well:
+`PreToolUse`, `PermissionRequest`, `PostToolUse`, `Notification` and `Stop` as well. Without
+`PermissionRequest` an agent that asks reads as working for six seconds:
 
 ```json
 {
@@ -102,6 +105,14 @@ once the answer is in `docs/design-record.md`.
     then the session reads as working.
   - A terminal that is hung up on: SessionEnd, with the reason `other`.
   - The question whether to trust a new folder: no hook until it is answered.
+- Measured 2026-12-27, one interactive session of 2.1.358 in manual mode, in a host terminal:
+  - `PermissionRequest` came within 0.02s of the question being on the screen, and
+    `permission_prompt` 6.0s after it; the same for a question asked with AskUserQuestion.
+  - A permission a subagent asks: its PermissionRequest carries `agent_id`, the notification does
+    not. Put in the background, its parent's Stop came 0.35s after the question, so the session
+    reads as idle from then until the notification.
+  - Claude Code runs no PermissionRequest for a sandboxed command's network request (its docs):
+    there the notification is still the first word.
 - More of 2026-12-12:
   - A session that worked with no prompt at all (three tool calls): its PreToolUse events
     showed it working. The summary flags it; the flag means only that a prompt is not the

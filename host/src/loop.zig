@@ -615,10 +615,11 @@ fn wall() i64 {
     return ts.sec;
 }
 
-/// Milliseconds on a clock that only goes forward.
+/// Milliseconds on a clock that only goes forward, and stands still while the machine sleeps: a run
+/// that slept with it has not taken too long.
 fn now() i64 {
     var ts: c.timespec = undefined;
-    _ = c.clock_gettime(.MONOTONIC, &ts);
+    _ = c.clock_gettime(if (@hasField(c.clockid_t, "UPTIME_RAW")) .UPTIME_RAW else .MONOTONIC, &ts); // macOS, Linux
     return @as(i64, ts.sec) * 1000 + @divTrunc(@as(i64, ts.nsec), std.time.ns_per_ms);
 }
 
