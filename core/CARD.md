@@ -208,7 +208,7 @@ the end. The threads list is every thread of `overview --json`, each in one sect
 `ruled, not done` (`ruled`), `held up` (`blocked`, which reads `asked` on its row) and
 `closed today` (`done` and `dropped`). A row is `<agent> #<number>`, `go` or `ask`, the
 title, then the state and how long the thread has been in it (`asked 14m`, and `<1m` under a
-minute); a closed thread is dim unless its outcome is pinned and not yet seen. The agents
+minute); a closed thread is quiet unless its outcome is pinned and not yet seen. The agents
 list is every agent of `overview --json` and every terminal whose session the store does not
 name, in `◆ pinned`, `ready for you` (its word is `asked`, `paused` or `ready`) and
 `the rest`, and then `no agent`, a row for each workspace none of whose terminals holds a
@@ -352,7 +352,8 @@ An agent's terminal is named for its instance's handle once the store knows its 
 before that, like a shell, for its program. Before an agent's name is `●` when it is ready for
 the operator (it has a thread that asks, is `blocked`, or finished a turn the operator has not
 looked at), `○` when it is `working`, and nothing otherwise; `?` follows the mark, or stands
-alone, when the status is the host's guess. A turn that ends while the terminal is in view of
+alone, when the status is the host's guess, and in the agents list and an agent's view the word
+keeps it: `idle? 3m`. A turn that ends while the terminal is in view of
 an attached window is looked at already; one that ends otherwise is not, until the terminal
 is next in view of a window. The right edge counts what is ready, the same in every
 workspace: a thread that asks, a pinned thread that is `done` or `dropped` and not yet seen,
@@ -370,7 +371,15 @@ else said takes the footer's place. A change the store refuses reads `boxstep re
 host.log says why`, and `host.log` gets `boxstep <pin, unpin or seen> <how it ended>: <the
 last line it printed>`. Whatever the row says is at its right edge, where the count was, the
 terminals' names giving way for it; one longer than the window ends in `…`. When the row is too narrow the terminals' names are cut to one
-length, as far as one letter, and then terminals are left off; the right edge is kept whole. `upgrade`
+length, as far as one letter, and then terminals are left off; the right edge is kept whole.
+What the host draws is in its own colors, each for one of six meanings: ready for the operator
+(gold), moving (soft cyan), quiet (dim grey), pinned (purple), here (lavender on slate: the row
+under the cursor, the terminal in view, the button enter would select), and boxstep's own frame,
+keys and titles (grey, blue, cyan). A program's screen keeps the program's. The window's
+terminal says what it can show when it attaches: any color when its `COLORTERM` is `truecolor`
+or `24bit` or its `TERM` names one known to, the nearest of the 256 numbered ones when `TERM`
+has `256color`, and otherwise, or with `NO_COLOR` set to anything, none: then bold, dim and a
+reversed status row, with every word, mark and place the same. `upgrade`
 makes the running host become the `boxstep-host` that was asked, in the same process: every
 terminal keeps running with its screen and scrollback, the workspaces, sessions and statuses
 stay, the list or card that is drawn and where back goes stay (not where a list's cursor was or what was typed to find: it is on its first row again; nor what was typed on a card or sent from one and not yet recorded), what the store last said and which agents were looked at stay, a window that is attached stays attached, and the answer, from the new host, is

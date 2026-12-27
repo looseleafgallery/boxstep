@@ -1,6 +1,6 @@
 # Terminal host handoff
 
-Updated 2026-12-23T16:43Z.
+Updated 2026-12-23T18:21Z.
 
 ## State
 
@@ -119,7 +119,7 @@ Stages 1 to 5 and 7 of [`docs/terminal-host.md`](../docs/terminal-host.md).
   change in flight. Per terminal it keeps `looked` (ready against idle) and `since`, and
   `host.resume` now ends in pairs of a name and a value (`term.<id>.since`, `term.<id>.looked`,
   `ready`, the store's last answer), so later versions add names. `boxstep-host version` is
-  0.4.0. Not built: the colours of BOX-19 (the row is in the weights it had); a thread on
+  0.4.0. Not built: a thread on
   show opens the threads view as built, since there is no card yet (BOX-15).
 
 - The lists of BOX-14 (2026-12-15T20:07Z). The host draws both lists itself; it no longer runs `boxstep ui`
@@ -148,7 +148,7 @@ Stages 1 to 5 and 7 of [`docs/terminal-host.md`](../docs/terminal-host.md).
   carried across an upgrade. `boxstep-host version` is 0.6.0. Not built here: `holds N`
   (AC15, the operator will come back to it), the row `new agent →` (BOX-17), an agent's own
   view (BOX-13: right on an agent is its terminal, and nothing comes back from there to the
-  list but opening it again), colour (BOX-19: dim is drawn, as an attribute).
+  list but opening it again).
   The status row's order and what it counts are as BOX-12 built them, from
   `boxstep overview --json`: every thread and agent, as facts, of which the row counts and
   steps the rows that are `ready`. The order is total (`Thing.before`): pinned, then the time,
@@ -171,7 +171,7 @@ Stages 1 to 5 and 7 of [`docs/terminal-host.md`](../docs/terminal-host.md).
   what was typed to find kept (`leaveView`); a card opened from the view comes back to it
   (`card_from`). `k` on the first row pins the agent. There is no find. The status row says
   the agent's name. `ctl list` says `"list": "agent"` and `"agent"`; `host.resume` gains
-  `viewed` and `viewed_term`. `boxstep-host version` is 0.7.0. Not built here: `holds N`, colour (BOX-19).
+  `viewed` and `viewed_term`. `boxstep-host version` is 0.7.0. Not built here: `holds N`.
   `core/ui.py`'s own agent view, with its tabs, is untouched: it is what `boxstep ui` shows.
 - A new agent, of BOX-17 (2026-12-23T15:58Z), 0.12.0, AC42 to AC49. The agents list ends with `new agent →`, and it
   and alt+`a` open `List.roles` (`rolesModel`): the roles of `boxstep roles`, asked at each opening
@@ -263,7 +263,19 @@ Stages 1 to 5 and 7 of [`docs/terminal-host.md`](../docs/terminal-host.md).
   taken over from by hanging up on the terminal it ran in and drawing the list he came from.
   `ctl list` gives `card` as `<handle>#<n>`. `boxstep-host version` is 0.8.0. The host no
   longer runs `boxstep ui --thread`, and the core no longer has it.
-  Not built here: colour (BOX-19).
+- The look of BOX-19 (2026-12-23T18:21Z). `src/look.zig` holds the six meanings, the palette and the weights
+  used with no color. Whatever draws gives a cell a meaning (`Attr.look`), and `draw` in
+  `loop.zig` turns meanings into colors once, last, for the window that is attached
+  (`look.paint`): so no screen knows a color, and a palette of the operator's own (BOX-20) is one
+  other value of `look.Palette`. A client says what its terminal can show in a message of its own,
+  `colors`, before its size; an upgrade carries it. A client of a host up to 0.13.0 never says, and
+  gets what the host itself was started from. In the agents list and an agent's view a guessed
+  word keeps its `?` (`Doing.said`). `boxstep-host version` is 0.14.0.
+  Chosen here, not in the ticket: the numbered colors where a terminal can't show the exact ones;
+  `NO_COLOR` for none; bold for here, as in the mock; a card's `recorded`, `sent` and `reason` look
+  like what was just said, its `held by` like `holds up`, its `outcome` like text; a line in the
+  status row's place (after the prefix, looking back, a rename) is all strip text, keys too.
+  Not built: `*` and `o` where a terminal can't draw `●` and `○`; a window with a light background.
 - The keys of BOX-18 (2026-12-15T01:24Z). `src/keys.zig` is the whole map: `held` reads a key with alt
   held or after alt+`/`, `bare` a key inside a screen the host draws (enter is right, escape
   is left, for every such screen). ctrl-b is gone: `leader`, `command`, the detach key, `w`
@@ -294,7 +306,7 @@ still the surface for everything outside the host.
 - Stage 6, the cut-over: the herdr adapter and its plugins go; the index drops herdr's linked
   terminals and becomes version 2. `core/inbox.py` and `core/ingest.py` still call herdr
   themselves (root `HANDOFF.md`), which has to end first. It should wait until the operator has used the
-  host for real work: nothing here has met a real agent session yet.
+  host for real work.
 
 ## What it keeps in the store
 
@@ -526,6 +538,20 @@ presentation phase is where they get looked at properly.
   refusal, in the footer and on the status row; a new program that fails; an agent run in a shell
   that outlives it; one that will not hang up, with an upgrade asked for meanwhile; a close on
   the way. Not run: a real Claude Code session.
+- 2026-12-23T18:21Z, macOS arm64, Zig 0.17.1: `zig build test` (156 tests) and the whole test line of `CLAUDE.md`
+  (719 tests, of which `host/test_host.py` adds six), for the look: the exact and the numbered
+  colors, none (`TERM=xterm`, `NO_COLOR`) with the same rows of text, a program's colors kept, an
+  upgrade, a client that does not say, a guess in the lists; and in `src/look.zig` the contrast of
+  every pair. Once, not in the suite: a host of 0.13.0 upgraded with its window open, and each
+  screen drawn as a picture from what a window was sent and looked at. Not run: a real terminal emulator.
+  `Window.screen` in the tests now leaves out a frame that has only half arrived.
+- 2026-12-23T17:00Z, once, not in the suite, macOS arm64, Claude Code 2.1.357: a real session started
+  from the new agent list, with its hooks. Prompts, a permission question approved and declined, esc
+  in a turn, a question answered from its card, `/clear`, a resize, a paste, an upgrade, a close
+  and a start again all read right. Seen and not fixed: `paused` comes 6 s after the question is on
+  screen; at the question whether to trust a folder the row has no mark; alt+up does nothing in a
+  program on the alternate screen, and does not say so; an agent's task in the list is its
+  session's name.
 - 2026-12-12, once, not in the suite: vim (syntax colours, splits, wide characters), nano,
   less and tmux with three panes run inside the host under `script`, and what the window was
   sent compared with what the program wrote, both read by a reference emulator (`pyte`):
@@ -552,8 +578,5 @@ presentation phase is where they get looked at properly.
 - Stage 2's check of the screen model alone against `pyte` on nine captures still stands;
   the model has not changed.
 - Compiles for aarch64-macos, x86_64-macos, x86_64-linux-musl and aarch64-linux-gnu.
-- Not tested: running on macOS at all (the ioctl numbers for macOS in `src/sys.zig` are from
-  its headers and unexercised); a real agent session started in a host terminal, hooks and all, so the guesses have
-  never met a real permission question (the pieces
-  are tested with stand-ins on either side, never the two real ones together); any of it by hand in a
+- Not tested: a restart (BOX-22) of a real agent session; any of it by hand in a
   real terminal emulator, which is where a wrong width, a flicker or a slow redraw would show.

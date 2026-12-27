@@ -12,6 +12,7 @@ import re
 import select
 import shutil
 import signal
+import socket
 import struct
 import subprocess
 import sys
@@ -37,6 +38,19 @@ def edge(left, right):
     """Matches a status row that begins with `left` and ends with `right`, with nothing between
     them but spaces: `right` is its right edge whole, and "" is an empty one."""
     return re.compile("^" + re.escape(left) + (" +" + re.escape(right) if right else "") + "$")
+
+
+def sgr(fg, bg, bold=False):
+    """The bytes that switch to one of boxstep's colors, written `rrggbb`, for a window that shows any."""
+    def rgb(code, color):
+        return ";%d;2;%s" % (code, ";".join(str(b) for b in bytes.fromhex(color)))
+    return ("\x1b[0" + (";1" if bold else "") + rgb(38, fg) + rgb(48, bg) + "m").encode()
+
+
+BLACK, STRIP, SELECTED = "000000", "1c1c1c", "33415e"  # what boxstep's text is drawn on
+GOLD, CYAN, PURPLE, MUTED = "c8a662", "9df0f0", "9e81c9", "8c94a3"
+A_COLOR = re.compile(rb"\x1b\[[0-9;]*[34]8;[25];")
+A_MOVE = re.compile(rb"\x1b\[\d+;\d+H")
 
 
 def rings(window):
@@ -70,8 +84,13 @@ class Window:
         fcntl.ioctl(self.fd, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
 
     def screen(self):
-        """The rows of text the window shows now."""
-        out = subprocess.run([BIN, "screen", str(self.rows), str(self.cols)], input=self.seen, capture_output=True)
+        """The rows of text the window shows now. As in a terminal that knows the marks the host puts
+        round what it draws, a frame that has only half arrived is not shown."""
+        whole = self.seen
+        begun = whole.rfind(b"\x1b[?2026h")
+        if begun >= 0 and b"\x1b[?2026l" not in whole[begun:]:
+            whole = whole[:begun]
+        out = subprocess.run([BIN, "screen", str(self.rows), str(self.cols)], input=whole, capture_output=True)
         return out.stdout.decode("utf-8", "replace").split("\n")[:self.rows]
 
     def until(self, marker, wait=10):
@@ -2951,7 +2970,7 @@ time.sleep(60)
         rows = w.until("CI went green.", wait=6)
         self.assertIn(" added <1m ago\n CI went green.", "\n".join(rows))
         self.assertFalse(rings(w))
-        self.assertIsNone(re.search(rb"\x1b\[(?:\d+;)*5(?:;\d+)*m", w.seen))
+        self.assertIsNone(re.search(rb"\x1b\[(?:\d+;)*5(?:;\d+)*m", re.sub(rb";[34]8;5;\d+", b"", w.seen)))
 
     def test_what_a_thread_holds_up_and_what_holds_it_are_facts_on_the_card(self):
         w = self.asking(self.GO)
@@ -4026,6 +4045,112 @@ while :; do sleep 0.1; done
         second.until("row-40-")
         second.type(ALT_UP + PAGE_UP * 20)
         second.until("row-1-")
+
+    # ---- how it looks: BOX-19
+
+    def sent(self, w, *wanted):
+        """That the window was sent each of these runs of bytes, wherever they were drawn."""
+        seen = A_MOVE.sub(b"", w.seen)
+        self.assertEqual([one for one in wanted if one not in seen], [])
+
+    def test_the_status_row_and_the_lists_are_in_the_palette(self):
+        self.env["COLORTERM"] = "truecolor"
+        self.store()
+        self.boxstep("pin", "dev", "1")
+        w = self.window()
+        w.until("ready$")
+        self.ctl("agent", "1", "s1")
+        self.ctl("open", "work", "hidden")
+        self.ctl("status", "1", "s1", "working")
+        row = edge(" work [○ dev] sh", "◆1  2")
+        w.until(row)
+        self.shut(w)
+        w = self.window()  # a new window is drawn whole
+        w.until(row)
+        lavender = sgr("e1d5ff", SELECTED, bold=True)
+        self.sent(w, sgr("acb9d9", STRIP, bold=True) + b"work", lavender + b"[",
+                   sgr(CYAN, SELECTED) + "○ ".encode() + lavender + b"dev]" + sgr(MUTED, STRIP) + b" sh",
+                   sgr(PURPLE, STRIP, bold=True) + "◆1".encode() + sgr(GOLD, STRIP, bold=True) + b"  2")
+        w.type(ALT + b"i")
+        w.until("/ find")
+        self.sent(w, sgr("73d0ff", BLACK, bold=True) + b"threads", sgr("3a4150", BLACK) + "──".encode(),
+                   sgr(PURPLE, BLACK, bold=True) + "◆ pinned".encode(), lavender + b"> dev #1",
+                   sgr(GOLD, BLACK, bold=True) + b"ready for you", sgr("78a9ff", BLACK) + "↑↓ move".encode(),
+                  # the footer is on the list's background, not the window's own
+                  sgr("acb9d9", BLACK) + b"   " + sgr("78a9ff", BLACK) + "→ open".encode())
+
+    def test_a_program_keeps_its_colors_and_boxstep_adds_none_of_its_own(self):  # AC23
+        self.env["COLORTERM"] = "truecolor"
+        w = self.window()
+        w.until("ready$")
+        w.type(b"printf 'plain-%s \\033[31mred-%s\\033[m\\n' $((1 + 1)) $((2 + 2))\n")
+        w.until("red-4")
+        self.shut(w)
+        w = self.window()  # a new window is drawn whole, from the top
+        w.until(edge(" work [sh]", ""))
+        self.sent(w, b"plain-2 \x1b[0;31mred-4\x1b[0m")
+        self.assertGreater(A_COLOR.search(w.seen).start(), w.seen.index(b"red-4"))  # the first is the status row's
+
+    def test_a_window_that_shows_no_such_colors_reads_the_same_without(self):  # AC21, AC22
+        self.store()
+        rows = []
+        for env in ({"COLORTERM": "truecolor"}, {}, {"TERM": "xterm"}, {"COLORTERM": "truecolor", "NO_COLOR": "1"}):
+            w = Window({**self.env, **env}, cwd=self.work)
+            self.windows.append(w)
+            w.until("ready$")
+            w.until(edge(" work [sh]", "3"))
+            w.type(ALT + b"i")
+            w.until("/ find")
+            rows.append(w.screen())
+            if len(rows) == 1:
+                self.sent(w, sgr(GOLD, BLACK, bold=True) + b"ready for you")
+            elif len(rows) == 2:
+                self.sent(w, b"\x1b[0;1;38;5;179;48;5;16mready for you")
+            else:
+                self.assertEqual(A_COLOR.findall(w.seen), [])
+                self.sent(w, b"\x1b[0;2m" + "─".encode() * 80 + b"ready for you", b"\x1b[0;1m> dev #1",
+                          b"\x1b[0;7m", b"\x1b[0;1;7mwork", b"\x1b[0;1m[sh]")
+            w.type(ALT + b"i")
+            w.until(edge(" work [sh]", "3"))
+            self.shut(w)
+        self.assertEqual(rows[1:], rows[:1] * 3)
+
+    def test_an_upgrade_keeps_the_colors_the_window_can_show(self):
+        w = Window({**self.env, "TERM": "xterm"}, cwd=self.work)
+        self.windows.append(w)
+        w.until("ready$")
+        self.assertEqual(self.ctl("upgrade")["upgraded"], True)
+        w.type(ALT + b"/?")
+        w.until("hold alt")
+        self.assertEqual(A_COLOR.findall(w.seen), [])
+
+    def test_a_client_that_does_not_say_gets_what_the_host_was_started_from(self):
+        first = self.window()  # its environment, with the 256 numbered colors, is the host's
+        first.until("ready$")
+        old = socket.socket(socket.AF_UNIX)
+        self.addCleanup(old.close)
+        old.settimeout(5)
+        old.connect(self.sock)
+        old.sendall(b"r" + struct.pack("<IHH", 4, 24, 80))  # all a client up to 0.13.0 says at first
+        seen = b""
+        while b"48;5;234m" not in seen:
+            got = old.recv(65536)
+            self.assertTrue(got)
+            seen += got
+
+    def test_a_guess_is_marked_in_the_agents_list_and_in_its_view(self):  # AC9
+        w = self.dev()
+        self.ctl("status", "1", "s1", "working")
+        w.until(edge(" work [○ dev]", ""))
+        w.type(b"\x1b")
+        w.until(edge(" work [? dev]", ""))
+        w.type(ALT + b"1")
+        w.until(" idle? <1m ")
+        w.type(ALT + b"1" + ALT + b"v")
+        w.until("go to agent")
+        w.until(" idle? <1m")
+        self.ctl("status", "1", "s1", "idle")
+        w.until(" idle <1m")
 
 
 if __name__ == "__main__":

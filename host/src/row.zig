@@ -5,6 +5,7 @@ const std = @import("std");
 const screen_zig = @import("screen.zig");
 const Cell = screen_zig.Cell;
 const Attr = screen_zig.Attr;
+const look = @import("look.zig");
 const wrap = @import("wrap.zig");
 
 pub const ready_mark = "\u{25cf}"; // ●
@@ -30,13 +31,14 @@ pub const Right = struct {
     /// A thing's title or task. It takes only the room left over.
     about: []const u8 = "",
     place: []const u8 = "",
-    /// `said` is a count of what is ready for the operator, and has that look.
+    /// How much of `said`, from its start, is the pin's: the mark, and its number in a count.
+    pinned: usize = 0,
+    /// The rest of `said` is a count of what is ready for the operator, and has that look.
     count: bool = true,
 };
 
-const strip: Attr = .{ .style = .{ .inverse = true } };
-const strong: Attr = .{ .style = .{ .inverse = true, .bold = true } };
-const here: Attr = .{ .style = .{ .bold = true } };
+const strip = look.of(.strip);
+const empty: Cell = .{ .attr = strip };
 
 /// The longest a name is shown at, and the shortest an `about` is worth showing at.
 pub const longest = 24;
@@ -72,7 +74,7 @@ fn leftCols(terms: []const Term, cut: usize) usize {
 /// INVARIANT: BOX-12 AC24. The right edge is laid out first and the left gets what is left:
 /// names are cut to one length, as far as one letter, and then terminals are left off.
 pub fn draw(row: []Cell, workspace: []const u8, terms: []const Term, right: Right) usize {
-    @memset(row, Cell{ .attr = strip });
+    @memset(row, empty);
     const w = row.len;
     const ws_cols = @min(cols(workspace), longest);
     // A sentence longer than the window is cut where it shows, never run off the edge.
@@ -89,27 +91,31 @@ pub fn draw(row: []Cell, workspace: []const u8, terms: []const Term, right: Righ
     const right_at = w -| right_cols;
 
     // At a width with no room for both, the workspace's name gives way too.
-    var col = put(row, 1, workspace, strong, @min(ws_cols, right_at -| 2));
+    var col = put(row, 1, workspace, look.of(.strip_name), @min(ws_cols, right_at -| 2));
     col += 1;
     for (terms) |term| {
         const n = cellCols(term, cut);
         // A blank stays between a bracket and the right edge.
         if (col + n + @intFromBool(term.here and fixed > 0) > right_at) break;
-        const attr = if (term.here) here else strip;
+        const attr = if (term.here) look.of(.here) else strip;
         col = put(row, col, if (term.here) "[" else " ", attr, 1);
-        const marked: Attr = if (term.mark == .ready) .{ .style = .{ .bold = true, .inverse = !term.here } } else attr;
+        const marked = switch (term.mark) {
+            .ready => look.of(if (term.here) .here_ready else .strip_ready),
+            .moving => look.of(if (term.here) .here_moving else .strip_moving),
+            .none => attr,
+        };
         col = put(row, col, sign(term), marked, w);
         col = put(row, col, term.name, attr, cut);
         col = put(row, col, if (term.here) "]" else " ", attr, 1);
     }
     if (fixed == 0) return col;
 
-    const said_attr: Attr = if (right.count) strong else strip;
-    var at = right_at;
-    if (cols(right.said) > said_cols) {
-        at = put(row, at, right.said, said_attr, said_cols -| 1);
-        at = put(row, at, cut_mark, said_attr, 1);
-    } else at = put(row, at, right.said, said_attr, w);
+    const said_attr = if (right.count) look.of(.strip_ready) else strip;
+    const whole = cols(right.said) <= said_cols;
+    const most = if (whole) said_cols else said_cols -| 1;
+    var at = put(row, right_at, right.said[0..right.pinned], look.of(.strip_pinned), most);
+    at = put(row, at, right.said[right.pinned..], said_attr, most - (at - right_at));
+    if (!whole) at = put(row, at, cut_mark, said_attr, 1);
     if (about_cols > 0) {
         at += 2;
         if (cols(right.about) > about_cols) {
@@ -124,7 +130,7 @@ pub fn draw(row: []Cell, workspace: []const u8, terms: []const Term, right: Righ
 /// A line that takes the row's place: its parts, three blanks apart.
 /// INVARIANT: BOX-17 AC59. A part is never cut: what does not fit is left off whole, from the end.
 pub fn line(row: []Cell, parts: []const []const u8) void {
-    @memset(row, Cell{ .attr = strip });
+    @memset(row, empty);
     entries(row, 1, parts, strip);
 }
 
@@ -132,7 +138,7 @@ pub fn line(row: []Cell, parts: []const []const u8) void {
 /// INVARIANT: BOX-17 AC58. At 60 columns the longest name typed is whole, beside the longest it
 /// had. The keys give way first, then the name it had.
 pub fn typing(row: []Cell, name: []const u8, typed: []const u8, at: usize) usize {
-    @memset(row, Cell{ .attr = strip });
+    @memset(row, empty);
     const word = "rename ";
     const colon = ":  ";
     const most = @min(longest, row.len -| (1 + word.len + colon.len + longest + 1));
@@ -166,14 +172,15 @@ pub fn entries(row: []Cell, from: usize, parts: []const []const u8, attr: Attr) 
 
 /// Writes one sentence in a footer's place, cut short and marked when the row is too narrow.
 pub fn sentence(row: []Cell, text: []const u8) void {
-    @memset(row, Cell{});
+    const said = look.of(.title);
+    @memset(row, look.blank);
     const room = row.len -| 2;
     if (cols(text) <= room) {
-        _ = put(row, 1, text, .{}, room);
+        _ = put(row, 1, text, said, room);
         return;
     }
-    const end = put(row, 1, text, .{}, room -| 1);
-    _ = put(row, end, cut_mark, .{}, 1);
+    const end = put(row, 1, text, said, room -| 1);
+    _ = put(row, end, cut_mark, said, 1);
 }
 
 /// Writes text into a row from `col`, stopping at the row's end or after `most` columns.
@@ -199,7 +206,7 @@ fn shown(comptime n: usize, workspace: []const u8, terms: []const Term, right: R
     };
     var row: [n]Cell = undefined;
     _ = draw(&row, workspace, terms, right);
-    try std.testing.expect(row[0].attr.style.inverse);
+    try std.testing.expect(row[0].attr.look == .strip);
     return screen_zig.cellsText(&row, &S.buf);
 }
 
@@ -221,7 +228,7 @@ fn lined(comptime n: usize, parts: []const []const u8) ![]const u8 {
     };
     var row: [n]Cell = undefined;
     line(&row, parts);
-    try std.testing.expect(row[0].attr.style.inverse and row[n - 1].attr.style.inverse);
+    try std.testing.expect(row[0].attr.look == .strip and row[n - 1].attr.look == .strip);
     return screen_zig.cellsText(&row, &S.buf);
 }
 
@@ -269,6 +276,45 @@ test "the row at 80 columns: where he is, and the counts at the right edge" {
     try t.expectEqualStrings(" errands [○ shop] zsh", try shown(80, "errands", &errands, .{}));
     try t.expectEqualStrings(" errands [○ shop] zsh" ++ sp(57) ++ "6", try shown(80, "errands", &errands, .{ .said = "6" }));
     try t.expectEqualStrings(" errands [○ shop] zsh" ++ sp(53) ++ "◆2  4", try shown(80, "errands", &errands, .{ .said = "◆2  4" }));
+}
+
+fn dots(comptime n: usize) *const [n]u8 {
+    return &@as([n]u8, @splat('.'));
+}
+
+/// The looks of the characters of a row, one letter each, in place of the characters.
+fn looks(row: []const Cell, buf: []u8) []const u8 {
+    for (row, buf[0..row.len]) |cell, *out| out.* = switch (cell.attr.look) {
+        .strip => '.',
+        .strip_name => 'n',
+        .strip_ready => 'r',
+        .strip_moving => 'm',
+        .strip_pinned => 'p',
+        .here => 'H',
+        .here_ready => 'R',
+        .here_moving => 'M',
+        else => '?',
+    };
+    return buf[0..row.len];
+}
+
+test "BOX-19 AC6, AC11 to AC18: the look of each part of the row" {
+    const t = std.testing;
+    var row: [60]Cell = undefined;
+    var buf: [60]u8 = undefined;
+    _ = draw(&row, "looseleaf", &looseleaf, .{ .said = "◆2  4", .pinned = "◆2".len });
+    //                       looseleaf  ○ dev [● reviewer] ● qa  zsh              ◆2  4
+    try t.expectEqualStrings(".nnnnnnnnn..mm....HRRHHHHHHHHH.rr" ++ dots(21) ++ "pprrr.", looks(&row, &buf));
+    var moved = looseleaf;
+    moved[0].here = true;
+    moved[1].here = false;
+    _ = draw(row[0..24], "looseleaf", moved[0..1], .{});
+    try t.expectEqualStrings(".nnnnnnnnn.HMMHHHH......", looks(row[0..24], &buf));
+    // One thing on show is no count: only the pin's mark has a look.
+    _ = draw(row[0..30], "w", &.{}, .{ .said = "◆ qa #4 asked", .pinned = "◆".len, .count = false, .place = "  1/6" });
+    try t.expectEqualStrings(".n" ++ dots(9) ++ "p" ++ dots(18), looks(row[0..30], &buf));
+    _ = draw(row[0..12], "w", &.{}, .{ .said = "◆ qa #4 asked and more", .pinned = "◆".len, .count = false });
+    try t.expectEqualStrings("p", looks(row[1..2], &buf)); // cut short, it keeps it
 }
 
 test "a thing on show takes the right edge, its title in the room left over" {

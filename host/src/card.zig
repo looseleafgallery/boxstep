@@ -9,6 +9,7 @@ const keys_zig = @import("keys.zig");
 const wrap = @import("wrap.zig");
 const line_zig = @import("line.zig");
 const box_zig = @import("box.zig");
+const look = @import("look.zig");
 
 const rule = "\u{2500}"; // ─
 /// INVARIANT: BOX-15 AC4. The most columns a line of the card takes, however wide the window is.
@@ -23,6 +24,7 @@ pub const Part = struct {
     indent: usize = 0,
     /// A blank line stands before it.
     gap: bool = false,
+    look: look.Look = .text,
 };
 
 pub const Model = struct {
@@ -87,7 +89,7 @@ fn tidy(alloc: std.mem.Allocator, text: []const u8) []const u8 {
     return std.mem.replaceOwned(u8, alloc, text, "\t", "    ") catch text;
 }
 
-const Line = struct { label: []const u8 = "", text: []const u8 = "", indent: usize = 0 };
+const Line = struct { label: []const u8 = "", text: []const u8 = "", indent: usize = 0, look: look.Look = .text };
 
 /// Every line of the card's text.
 /// INVARIANT: BOX-15 AC4. Every word is on one of them.
@@ -100,13 +102,13 @@ fn linesOf(alloc: std.mem.Allocator, model: Model, cols: usize) []const Line {
         var label = part.label;
         // A label too long for its place has a line of its own.
         if (part.indent > 0 and row_zig.cols(label) >= indent) {
-            for (wrap.paragraph(alloc, label, @max(wide, 1))) |range| out.append(alloc, .{ .text = label[range.from..range.to] }) catch return out.items;
+            for (wrap.paragraph(alloc, label, @max(wide, 1))) |range| out.append(alloc, .{ .text = label[range.from..range.to], .look = part.look }) catch return out.items;
             label = "";
         }
         var texts = std.mem.splitScalar(u8, tidy(alloc, std.mem.trimEnd(u8, part.text, " \r\n")), '\n');
         while (texts.next()) |text| {
             for (wrap.paragraph(alloc, text, @max(wide - indent, 1))) |range| {
-                out.append(alloc, .{ .label = label, .text = text[range.from..range.to], .indent = indent }) catch return out.items;
+                out.append(alloc, .{ .label = label, .text = text[range.from..range.to], .indent = indent, .look = part.look }) catch return out.items;
                 label = "";
             }
         }
@@ -143,7 +145,7 @@ fn lay(alloc: std.mem.Allocator, model: Model, state: *const State, rows: usize,
     };
     if (label) |said| {
         const line: line_zig.Model = switch (state.mode) {
-            .go => .{ .label = said, .keys = &.{} },
+            .go => .{ .label = said, .said = "go ?".len + model.who.len, .keys = &.{} },
             else => .{ .label = said, .state = if (state.mode == .answer) &state.answer else &state.discuss, .keys = keysOf(state) },
         };
         // INVARIANT: BOX-15 AC20. A line of the card stays in view over it.
@@ -193,25 +195,25 @@ fn footer(model: Model, state: *const State, at_end: bool, buf: *[5][]const u8) 
 /// Draws the card in `cells`, rows of `cols` columns: every row but the status row. Returns where
 /// the cursor is, when there is a line to type on.
 pub fn draw(alloc: std.mem.Allocator, cells: []Cell, cols: usize, model: Model, state: *State) ?line_zig.Cursor {
-    @memset(cells, Cell{});
+    @memset(cells, look.blank);
     if (cols == 0 or cells.len < cols) return null;
     const rows = cells.len / cols;
     const laid = lay(alloc, model, state, rows, cols);
     settle(model, state, laid);
 
     const first = cells[0..cols];
-    const kind_at = row_zig.put(first, 1, model.who, .{}, cols) + 3;
-    const end = row_zig.put(first, kind_at, @tagName(model.kind), .{}, cols);
+    const kind_at = row_zig.put(first, 1, model.who, look.of(.title), cols) + 3;
+    const end = row_zig.put(first, kind_at, @tagName(model.kind), look.of(.title), cols);
     const right_w = row_zig.cols(model.right);
-    if (right_w > 0 and end + 2 + right_w + 1 <= cols) _ = row_zig.put(first, cols - 1 - right_w, model.right, .{}, cols);
+    if (right_w > 0 and end + 2 + right_w + 1 <= cols) _ = row_zig.put(first, cols - 1 - right_w, model.right, look.of(.text), cols);
     if (rows > 1) for (0..cols) |col| {
-        _ = row_zig.put(cells[cols..][0..cols], col, rule, .{}, 1);
+        _ = row_zig.put(cells[cols..][0..cols], col, rule, look.of(.rule), 1);
     };
     for (laid.lines[laid.top..][0..@min(laid.room, laid.lines.len - laid.top)], head..) |line, y| {
         if (y >= rows) break;
         const row = cells[y * cols ..][0..cols];
-        _ = row_zig.put(row, 1, line.label, .{}, cols);
-        _ = row_zig.put(row, 1 + line.indent, line.text, .{}, @min(cols -| 2, widest) - line.indent);
+        _ = row_zig.put(row, 1, line.label, look.of(line.look), cols);
+        _ = row_zig.put(row, 1 + line.indent, line.text, look.of(line.look), @min(cols -| 2, widest) - line.indent);
     }
     if (rows <= head) return null;
     if (laid.foot) |foot| {
@@ -219,7 +221,7 @@ pub fn draw(alloc: std.mem.Allocator, cells: []Cell, cols: usize, model: Model, 
         return .{ .row = head + at.row, .col = at.col };
     }
     var buf: [5][]const u8 = undefined;
-    row_zig.entries(cells[(rows - 1) * cols ..][0..cols], 1, footer(model, state, laid.at_end, &buf), .{});
+    row_zig.entries(cells[(rows - 1) * cols ..][0..cols], 1, footer(model, state, laid.at_end, &buf), look.of(.keys));
     if (state.mode == .drop) {
         const what = std.fmt.allocPrint(alloc, "drop {s}?", .{model.who}) catch return null;
         box_zig.draw(cells, cols, .{ .says = &.{ what, "without a ruling" }, .buttons = .{ "back", "drop" } }, state.box);
@@ -560,4 +562,30 @@ test "AC39: no word the card says of itself tells the operator he is late" {
             for ([_][]const u8{ "waiting", "blocked", "needs" }) |word| try t.expect(std.ascii.findIgnoreCase(line, word) == null);
         }
     }
+}
+
+test "BOX-19 AC13, AC16: the looks of a card, of the line under it and of its keys" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    var s: State = .{};
+    var cells: [12 * 80]Cell = undefined;
+    var buf: [80]look.Look = undefined;
+    const model: Model = .{ .who = "qa #4", .kind = .go, .right = "asked 2m ago", .asks = true, .parts = &.{
+        .{ .text = "Delete the fixtures", .look = .title },
+        .{ .text = "They are stale." },
+        .{ .label = "holds up", .indent = 11, .text = "dev #6", .look = .quiet },
+    } };
+    _ = draw(arena.allocator(), &cells, 80, model, &s);
+    for ([_][]const look.Look{ &.{ .title, .text }, &.{.rule}, &.{.title}, &.{.text}, &.{.quiet} }, 0..) |want, row|
+        try t.expectEqualSlices(look.Look, want, look.seen(cells[row * 80 ..][0..80], &buf));
+    const last = cells[11 * 80 ..];
+    try t.expectEqualSlices(look.Look, &.{.keys}, look.seen(last, &buf));
+    s.mode = .go; // go qa #4?    g go    n no    ↑ back
+    _ = draw(arena.allocator(), &cells, 80, model, &s);
+    try t.expectEqualSlices(look.Look, &.{ .title, .keys }, look.seen(last, &buf));
+    try t.expect(last[9].char == '?' and last[9].attr.look == .title and last[14].char == 'g' and last[14].attr.look == .keys);
+    s.mode = .discuss;
+    s.discuss.typeIn("why?");
+    _ = draw(arena.allocator(), &cells, 80, model, &s);
+    try t.expectEqualSlices(look.Look, &.{ .title, .keys }, look.seen(last, &buf));
 }

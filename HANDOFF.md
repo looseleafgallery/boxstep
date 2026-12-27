@@ -1,6 +1,6 @@
 # boxstep handoff
 
-Updated 2026-12-23T16:43Z.
+Updated 2026-12-23T18:21Z.
 
 ## State
 
@@ -37,6 +37,8 @@ Updated 2026-12-23T16:43Z.
   `start agent →` (2026-12-23T15:35Z), the first row of the view of an agent with no session, starts it
   again in its workspace. alt+`a`, and the last row of the agents list, choose a new agent or a
   shell and where it starts (2026-12-23T15:58Z). Detail: `host/HANDOFF.md`.
+- **BOX-19, the look** (2026-12-23T18:21Z): what the host draws is in one palette, a color for each of six
+  meanings, and reads the same in a window with no color. Detail: `host/HANDOFF.md`.
 - **BOX-18, the keys** (2026-12-15T01:24Z): one map, in `host/src/keys.zig`. Every key of boxstep's is
   pressed with alt held or after alt+`/`; ctrl-b is the program's again, and with it went the
   detach key, the workspace keys and the terminal numbers. All of them act. Detail: `host/HANDOFF.md`.

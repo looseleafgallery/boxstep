@@ -94,7 +94,7 @@ pub fn printFolders(path: [*:0]const u8) error{Unreadable}!void {
     }
 }
 
-fn env(name: [*:0]const u8) ?[]const u8 {
+pub fn env(name: [*:0]const u8) ?[]const u8 {
     const value = c.getenv(name) orelse return null;
     const text = std.mem.span(value);
     return if (text.len == 0) null else text;

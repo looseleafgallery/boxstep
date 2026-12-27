@@ -17,6 +17,7 @@
 const std = @import("std");
 const vt = @import("vt.zig");
 const width = @import("width.zig");
+const Look = @import("look.zig").Look;
 
 pub const history_max = 2000;
 
@@ -43,6 +44,9 @@ pub const Attr = struct {
     fg: Color = .default,
     bg: Color = .default,
     style: Style = .{},
+    /// Set on what boxstep draws, in place of the rest: what it means. `look.zig` says how that is
+    /// drawn. No program can set it.
+    look: Look = .none,
 
     pub fn eql(a: Attr, b: Attr) bool {
         return std.meta.eql(a, b);

@@ -4,6 +4,7 @@ const std = @import("std");
 const screen_zig = @import("screen.zig");
 const Cell = screen_zig.Cell;
 const row_zig = @import("row.zig");
+const look = @import("look.zig");
 const width = @import("width.zig");
 const wrap = @import("wrap.zig");
 
@@ -88,6 +89,8 @@ pub const State = struct {
 
 pub const Model = struct {
     label: []const u8,
+    /// How much of the label, from its start, is said: the rest of it is keys. Null for all.
+    said: ?usize = null,
     /// Null for a line that only asks for a key.
     state: ?*const State = null,
     keys: []const []const u8,
@@ -142,13 +145,17 @@ pub fn draw(cells: []Cell, cols: usize, model: Model, laid: Laid) ?Cursor {
     const rows = if (cols == 0) 0 else cells.len / cols;
     if (rows < laid.rows()) return null;
     const top = rows - laid.rows();
-    @memset(cells[top * cols ..], Cell{});
+    @memset(cells[top * cols ..], look.blank);
+    const keys = look.of(.keys);
+    const said = model.said orelse laid.text.len;
     var end: usize = 1;
     for (laid.lines[laid.first..][0..laid.shown], top..) |line, row| {
-        end = row_zig.put(cells[row * cols ..][0..cols], 1, laid.text[line.from..line.to], .{}, cols);
+        const split = std.math.clamp(said, line.from, line.to);
+        end = row_zig.put(cells[row * cols ..][0..cols], 1, laid.text[line.from..split], look.of(.title), cols);
+        end = row_zig.put(cells[row * cols ..][0..cols], end, laid.text[split..line.to], keys, cols);
     }
     const last = cells[(rows - 1) * cols ..][0..cols];
-    if (laid.under) row_zig.entries(last, 1, model.keys, .{}) else row_zig.entries(last, end + 1 + apart, model.keys, .{});
+    if (laid.under) row_zig.entries(last, 1, model.keys, keys) else row_zig.entries(last, end + 1 + apart, model.keys, keys);
     const cursor = laid.cursor orelse return null;
     if (cursor.line < laid.first or cursor.line >= laid.first + laid.shown) return null;
     return .{ .row = top + cursor.line - laid.first, .col = @min(1 + cursor.col, cols - 1) };
