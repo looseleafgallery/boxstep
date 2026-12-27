@@ -1,0 +1,12 @@
+{
+  "version": 1, "pins": 1, "future": true,
+  "agents": [
+    {"handle":"sample.2","role":"sample","workspace":"demo","session":null,"pinned_at":123.5,"asked":1,"asked_since":123},
+    {"handle":"peer","role":"peer","session":"s2","workspace":null,"asked":0,"asked_since":null,"pinned_at":null}
+  ],
+  "threads": [
+    {"agent":"sample.2","number":"7","version":2,"rev":4,"title":"Which option?","state":"asked","kind":"ask","proposed":121,"since":123,"pin":"agent","pinned_at":123.5,"session":null,"ready":true,"holds_up":[{"agent":"peer","number":"1"}],"extra":42},
+    {"state":"future"},
+    {"agent":"peer","number":"1","version":1,"rev":2,"title":"Continue?","state":"blocked","kind":"ask","proposed":122,"since":122,"pin":null,"pinned_at":null,"session":"s2","ready":false,"holds_up":[]}
+  ]
+}

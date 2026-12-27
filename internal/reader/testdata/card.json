@@ -1,0 +1,9 @@
+{
+  "version":1,
+  "thread":{"agent":"peer","number":"1","version":1,"rev":2,"title":"Continue?","state":"blocked","kind":"ask","proposed":122,"since":122,"pin":null,"pinned_at":null,"session":"s2","ready":false,"holds_up":[]},
+  "options":[{"key":"a","label":"Proceed"},{"key":null,"label":"Other"}],
+  "text":[{"name":"why","text":"Need a decision"}],
+  "context":[], "ruling":null, "dropped":null, "outcome":null,
+  "waits_on":{"text":"sample.2#7","agent":"sample.2","number":"7"},
+  "future":{"ignored":true}
+}
