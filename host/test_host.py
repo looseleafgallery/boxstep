@@ -4152,6 +4152,127 @@ while :; do sleep 0.1; done
         self.ctl("status", "1", "s1", "idle")
         w.until(" idle <1m")
 
+    # ---- his own colors: BOX-20
+
+    def style(self, text):
+        """Saves the style file, or removes it for None."""
+        path = os.path.join(self.tmp, ".config", "boxstep", "style")
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        if text is None:
+            os.unlink(path)
+        else:
+            with open(path, "w") as f:
+                f.write(text)
+        return path
+
+    def until_sent(self, w, *wanted, wait=10):
+        """Reads until the window has been sent each of these runs of bytes from now on."""
+        begun, end = len(w.seen), time.time() + wait
+        while missing := [one for one in wanted if one not in A_MOVE.sub(b"", w.seen[begun:])]:
+            left = end - time.time()
+            if left <= 0 or not select.select([w.fd], [], [], left)[0]:
+                raise AssertionError("never sent %r" % missing)
+            w.seen += os.read(w.fd, 65536)
+
+    def host_log(self):
+        with open(os.path.join(self.tmp, "boxstep", "host.log")) as f:
+            return f.read()
+
+    def test_a_saved_style_file_colors_every_place_of_a_meaning_and_no_file_is_the_default(self):
+        # AC3, AC4, AC5, AC6, AC11
+        self.env["COLORTERM"] = "truecolor"
+        self.store()
+        w = self.window()
+        w.until("ready$")
+        w.until(edge(" work [sh]", "3"))
+        w.type(ALT + b"i")
+        before = w.until("/ find")
+        w.later()
+        self.sent(w, sgr(GOLD, STRIP, bold=True) + b"3", sgr(GOLD, BLACK, bold=True) + b"ready for you")
+        for text, ready in (("ready = #87d787\n", "87d787"), ("ready = #112233 # saved again\n", "112233"), (None, GOLD)):
+            self.style(text)
+            self.until_sent(w, sgr(ready, STRIP, bold=True) + b"3", sgr(ready, BLACK, bold=True) + b"ready for you")
+            self.assertEqual(w.screen(), before)
+        self.style("here = #010203\nstrip = #040506\n")
+        self.until_sent(w, sgr("e1d5ff", "010203", bold=True) + b"> dev #1", sgr(GOLD, "040506", bold=True) + b"3")
+
+    def test_a_window_is_drawn_in_his_colors_from_its_first_frame(self):  # AC11
+        self.env["COLORTERM"] = "truecolor"
+        self.style("strip_name = #87d787\n")
+        w = self.window()
+        w.until(edge(" work [sh]", ""))
+        name = sgr("87d787", STRIP, bold=True) + b"work"
+        self.sent(w, name)
+        self.assertNotIn(sgr("acb9d9", STRIP, bold=True), w.seen)
+        self.shut(w)
+        self.style("strip_name = #112233\n")  # saved while no window is open
+        w = self.window()
+        w.until(edge(" work [sh]", ""))
+        self.sent(w, sgr("112233", STRIP, bold=True) + b"work")
+        self.assertNotIn(sgr("87d787", STRIP, bold=True), w.seen)
+        begun = len(w.seen)
+        self.assertEqual(self.ctl("upgrade")["upgraded"], True)
+        w.type(ALT + b"/?")
+        w.until("hold alt")
+        self.assertIn(sgr("112233", STRIP, bold=True), w.seen[begun:])
+        self.assertNotIn(sgr("acb9d9", STRIP, bold=True), w.seen[begun:])
+
+    def test_a_line_that_cannot_be_read_is_named_and_the_others_apply(self):  # AC8, AC9, AC12
+        self.env["COLORTERM"] = "truecolor"
+        path = self.style("# mine\nstrip_name = #87d787\nredy = #87d787\n")
+        said = "skipped line 3 of ~/.config/boxstep/style: no such name"
+        w = self.window()  # it starts all the same
+        w.until(said)
+        self.sent(w, sgr("87d787", STRIP, bold=True) + b"work")
+        w.type(b"x")  # until the next key, which is still the program's
+        w.until(edge(" work [sh]", ""))
+        w.until("ready$ x")
+        self.style("strip_name = green\nstrip = #040506\n")
+        self.until_sent(w, sgr("acb9d9", "040506", bold=True) + b"work")
+        w.until("skipped line 1 of ~/.config/boxstep/style: not a color as #rrggbb")
+        self.style("strip_name = #87d787\n")  # right again: the sentence goes with no key
+        w.until(edge(" work [sh]", ""))
+        self.style("a\nb\nstrip = #040506\nc = #000000\n")
+        w.until("skipped lines 1, 2, 4 of ~/.config/boxstep/style: host.log says why")
+        log = self.host_log()
+        self.assertEqual(log.count(said + "\n"), 1)
+        for line, why in ((1, "not name = #rrggbb"), (2, "not name = #rrggbb"), (4, "no such name")):
+            self.assertIn("skipped line %d of ~/.config/boxstep/style: %s\n" % (line, why), log)
+        os.unlink(path)
+        w.until(edge(" work [sh]", ""))
+
+    def test_a_style_that_is_no_file_does_not_stop_the_host(self):
+        path = os.path.join(self.tmp, "conf", "boxstep", "style")
+        self.env.update(COLORTERM="truecolor", XDG_CONFIG_HOME=os.path.join(self.tmp, "conf"))
+        self.style("strip_name = #87d787\n")  # not the one that is read when XDG_CONFIG_HOME names another
+        os.makedirs(path)
+        w = self.window()
+        w.until("~/conf/boxstep/style can't be read")
+        self.sent(w, sgr("acb9d9", STRIP, bold=True) + b"work")
+        os.rmdir(path)
+        w.until(edge(" work [sh]", ""))
+        os.mkfifo(path)  # one that no one writes to
+        w.later(1)
+        w.type(b"echo sum-$((40 + 2))\n")
+        w.until("sum-42")
+
+    def test_the_file_changes_nothing_in_a_window_with_no_color_and_the_nearest_in_one_with_256(self):  # AC7
+        self.style("strip_name = #87d787\nstrip = #040506\nready = #ff0000\n")
+        w = Window({**self.env, "TERM": "xterm"}, cwd=self.work)
+        self.windows.append(w)
+        w.until(edge(" work [sh]", ""))
+        self.assertEqual(A_COLOR.findall(w.seen), [])
+        self.sent(w, b"\x1b[0;1;7mwork")
+        w.later()
+        begun = len(w.seen)
+        self.style("strip_name = #112233\n")
+        w.later(1.2)
+        self.assertEqual(w.seen[begun:], b"")
+        self.style("strip_name = #87d787\n")
+        w = self.window()  # one with the 256 numbered colors
+        w.until(edge(" work [sh]", ""))
+        self.sent(w, b"\x1b[0;1;38;5;114;48;5;234mwork")
+
 
 if __name__ == "__main__":
     unittest.main()

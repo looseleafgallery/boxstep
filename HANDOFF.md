@@ -1,6 +1,6 @@
 # boxstep handoff
 
-Updated 2026-12-23T18:21Z.
+Updated 2026-12-27T15:02Z.
 
 ## State
 
@@ -39,6 +39,8 @@ Updated 2026-12-23T18:21Z.
   shell and where it starts (2026-12-23T15:58Z). Detail: `host/HANDOFF.md`.
 - **BOX-19, the look** (2026-12-23T18:21Z): what the host draws is in one palette, a color for each of six
   meanings, and reads the same in a window with no color. Detail: `host/HANDOFF.md`.
+- **BOX-20, the style file** (2026-12-27T15:02Z): the operator's own colors, in `~/.config/boxstep/style`. An open
+  window follows a save. Detail: `host/HANDOFF.md`.
 - **BOX-18, the keys** (2026-12-15T01:24Z): one map, in `host/src/keys.zig`. Every key of boxstep's is
   pressed with alt held or after alt+`/`; ctrl-b is the program's again, and with it went the
   detach key, the workspace keys and the terminal numbers. All of them act. Detail: `host/HANDOFF.md`.

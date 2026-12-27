@@ -1,0 +1,23 @@
+# boxstep's colors, as they are with no file at all.
+# Copy this to ~/.config/boxstep/style, change a color and save: an open window follows.
+# A name left out keeps its color. A line that can't be read is skipped, and boxstep says which.
+
+background = #000000
+text       = #acb9d9
+
+ready      = #c8a662   # ready for you: the dot, the count, "ready for you"
+moving     = #9df0f0   # moving: the ring, "ruled, not done"
+quiet      = #6e7583   # quiet: closed rows, a card's facts
+pinned     = #9e81c9   # pinned: the diamond and its number
+
+here       = #33415e   # here: the background of the cursor's row, a button, the terminal in view
+here_text  = #e1d5ff   # here: its text
+
+frame      = #8c94a3   # section names, a box's frame
+keys       = #78a9ff   # the footer of keys
+title      = #73d0ff   # titles
+rule       = #3a4150   # the rule under a header
+
+strip      = #1c1c1c   # the status row's background
+strip_text = #8c94a3   # the status row's text
+strip_name = #acb9d9   # the workspace's name on it

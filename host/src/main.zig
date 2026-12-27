@@ -26,6 +26,7 @@ pub const handover = @import("handover.zig");
 pub const keys = @import("keys.zig");
 pub const status_row = @import("row.zig");
 pub const look = @import("look.zig");
+pub const style = @import("style.zig");
 pub const keys_page = @import("page.zig");
 pub const drawn_list = @import("list.zig");
 pub const wrap = @import("wrap.zig");
@@ -155,6 +156,7 @@ test {
     _ = keys;
     _ = status_row;
     _ = look;
+    _ = style;
     _ = keys_page;
     _ = drawn_list;
     _ = wrap;

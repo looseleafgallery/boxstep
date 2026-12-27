@@ -108,6 +108,13 @@ pub fn stateDir() error{ TooLong, NoHome }!Path {
     return Path.from("{s}/.local/state/boxstep", .{home});
 }
 
+/// A file of the operator's settings: $XDG_CONFIG_HOME/boxstep/NAME, else ~/.config/boxstep/NAME.
+pub fn configFile(name: []const u8) error{ TooLong, NoHome }!Path {
+    if (env("XDG_CONFIG_HOME")) |base| return Path.from("{s}/boxstep/{s}", .{ base, name });
+    const home = env("HOME") orelse return error.NoHome;
+    return Path.from("{s}/.config/boxstep/{s}", .{ home, name });
+}
+
 /// The socket a client finds the host on: the file BOXSTEP_HOST_SOCKET names, else `host.sock`
 /// in the state folder.
 pub fn socketPath() error{ TooLong, NoHome }!Path {
@@ -272,6 +279,24 @@ pub fn readFile(alloc: std.mem.Allocator, path: [*:0]const u8) ?[]u8 {
     return alloc.realloc(bytes, len) catch bytes[0..len];
 }
 
+/// A small file, read into `buf`. Unreadable is also one that does not fit. It never waits: a pipe
+/// with no one writing to it reads as empty.
+pub fn readSmall(path: [*:0]const u8, buf: []u8) error{ NotThere, Unreadable }![]const u8 {
+    const fd = c.open(path, c.O{ .ACCMODE = .RDONLY, .NONBLOCK = true, .CLOEXEC = true }, @as(c.mode_t, 0));
+    if (fd < 0) return switch (c.errno(fd)) {
+        .NOENT, .NOTDIR => error.NotThere,
+        else => error.Unreadable,
+    };
+    defer _ = c.close(fd);
+    var len: usize = 0;
+    while (len < buf.len) {
+        const got = readSome(fd, buf[len..]) orelse return error.Unreadable;
+        if (got.len == 0) return buf[0..len];
+        len += got.len;
+    }
+    return error.Unreadable;
+}
+
 /// The full path of the program this process is running.
 pub fn selfExe(buf: *[max_path]u8) ?[]const u8 {
     switch (@import("builtin").os.tag) {
@@ -297,6 +322,15 @@ test "a path keeps its zero" {
     const p = try Path.from("{s}/x", .{"/tmp"});
     try std.testing.expectEqualStrings("/tmp/x", p.slice());
     try std.testing.expectEqual(0, p.z()[6]);
+}
+
+test "a small file: one not there, one that can't be read and one that does not fit are told apart" {
+    var buf: [64 * 1024]u8 = undefined;
+    try std.testing.expectError(error.NotThere, readSmall("/nonexistent/file", &buf));
+    try std.testing.expectError(error.NotThere, readSmall("/dev/null/file", &buf));
+    try std.testing.expectError(error.Unreadable, readSmall("/", &buf)); // a folder
+    try std.testing.expectError(error.Unreadable, readSmall("/dev/zero", &buf));
+    try std.testing.expectEqualStrings("", try readSmall("/dev/null", &buf));
 }
 
 test "a path that is too long is refused" {
