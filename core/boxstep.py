@@ -35,6 +35,7 @@ Usage:
                                  the same for a new session in a role, in a folder
   boxstep identity --help     list, preview, inspect or bind Git attribution
   boxstep binding HANDLE [--confirm FINGERPRINT] --json
+  boxstep resolve FILE --profile NAME [--harness NAME] --json
   boxstep roles [--bound] --json           the roles a session can be started in here
   boxstep inherited --json       the environment's variables that say which pane a caller is in
   boxstep pin HANDLE [N]         pins an agent, or its thread N; from a terminal only
@@ -62,6 +63,7 @@ import unicodedata
 HERE = os.path.dirname(os.path.realpath(__file__))
 sys.path.insert(0, HERE)
 import binding  # noqa: E402
+import portable  # noqa: E402
 import catalog  # noqa: E402
 import identity  # noqa: E402
 import index  # noqa: E402
@@ -1549,6 +1551,15 @@ def main(argv):
             return 0
         except threads.Refused as e:
             return refused(e)
+    if argv[:1] == ["resolve"] and argv[-1:] == ["--json"]:
+        if len(argv) not in (5, 7) or argv[2] != "--profile" or (len(argv) == 7 and argv[4] != "--harness"):
+            return 2
+        try:
+            result = portable.resolve(argv[1], argv[3], argv[5] if len(argv) == 7 else None, adapters)
+        except threads.Refused as e:
+            return refused(e)
+        print(json.dumps(result, indent=2, sort_keys=True))
+        return 0
     if argv in (["roles", "--json"], ["roles", "--bound", "--json"]):
         try:
             rows = catalog.discover(adapters())

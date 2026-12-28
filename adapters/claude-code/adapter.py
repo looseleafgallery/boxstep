@@ -10,6 +10,7 @@ import re
 import subprocess
 
 NAME = "claude-code"
+CAPABILITIES = ("repo.read",)  # Support only. The active session still controls permissions.
 LINK_LINES = 200
 
 
