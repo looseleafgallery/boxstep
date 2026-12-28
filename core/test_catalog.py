@@ -116,3 +116,87 @@ def pane_ids(env): return None
                 self.harness("a", "left", entries)
                 self.cli("roles", "--json", refused=True)
                 self.new("sample", refused=True)
+
+    def offer(self, source, profile="local", revision="r1", tools=("repo.read",)):
+        self.harness(source, source, [{"role": "sample", "profile": profile, "revision": revision,
+                                       "requires": ["repo.read"]}], tools)
+        binary = self.home / source
+        binary.write_text(f'#!/bin/sh\nexec "{CLI}" hook {source}\n')
+        binary.chmod(0o755)
+        self.env["PATH"] = str(self.home) + os.pathsep + os.defpath
+
+    def bound(self, source, *args, refused=False):
+        return self.cli("launch", "--role", source + ":sample", "--in", self.home,
+                        *args, "--bound", "--json", refused=refused)
+
+    def status(self, handle="sample"):
+        return self.cli("binding", handle, "--json")
+
+    def test_bound_launch_is_read_only_until_the_matching_writer_registers(self):
+        self.offer("left")
+        self.offer("right", "careful", "r2")
+        self.bound("left")  # abandon this plan
+        self.assertFalse(self.cli("overview", "--json")["agents"])
+        plans = [self.bound(name) for name in ("left", "right")]
+        jobs = [subprocess.Popen(plan["run"], env=self.env, stdin=subprocess.PIPE, text=True) for plan in plans]
+        try:
+            for i in (1, 0):
+                jobs[i].communicate(json.dumps({"event": "SessionStarted", "session_id": str(i), "role": "sample",
+                                                "source": "startup", "folder": str(self.home)}), timeout=10)
+                self.assertEqual(jobs[i].returncode, 0)
+        finally:
+            for job in jobs:
+                if job.poll() is None:
+                    job.kill()
+                    job.wait()
+        for handle, i in (("sample", 1), ("sample.2", 0)):
+            result = self.status(handle)
+            self.assertEqual(result["session"], str(i))
+            self.assertEqual(result["binding"], plans[i]["binding"])
+            self.assertEqual(result["observed"], result["binding"])
+        self.assertEqual(self.status()["binding"], {"role": "sample", "source": "right", "harness": "right",
+                                                      "revision": "r2", "profile": "careful", "requires": ["repo.read"]})
+
+    def test_picker_snapshot_and_restart_drift(self):
+        self.offer("left")
+        digest, = self.cli("roles", "--bound", "--json")["fingerprints"]
+        plan = self.bound("left", "--expect", digest)
+        subprocess.run(plan["run"], env=self.env, check=True, text=True, timeout=10,
+                       input=json.dumps({"event": "SessionStarted", "session_id": "s", "role": "sample",
+                                         "source": "startup", "folder": str(self.home)}))
+        restart = ("launch", "sample", "--again", "--bound", "--json")
+        self.assertEqual(self.cli(*restart)["binding"], plan["binding"])
+        self.offer("left", revision="r2")
+        self.assertIn("role changed", self.bound("left", "--expect", digest, refused=True))
+        self.assertIn("binding changed", self.cli(*restart, refused=True))
+        self.assertEqual(self.status()["session"], "s")
+        confirm = ("binding", "sample", "--confirm")
+        self.cli(*confirm, digest, "--json", refused=True)
+        new = self.status()["fingerprint"]
+        self.env["TEST_SESSION"] = "s"
+        self.cli(*confirm, new, "--json", refused=True)
+        del self.env["TEST_SESSION"]
+        self.cli(*confirm, new, "--json")
+        self.assertEqual(self.status()["observed"]["revision"], "r1")
+        self.assertEqual(self.cli(*restart)["binding"]["revision"], "r2")
+        self.offer("left", profile="changed", revision="r2")
+        self.assertIn("binding changed", self.cli(*restart, refused=True))
+        self.offer("left", tools=())
+        self.assertIn("lacks repo.read", self.cli(*restart, refused=True))
+        self.offer("right")
+        (self.adapters / "left" / "adapter.py").unlink()
+        self.assertIn("refusing to switch", self.cli(*restart, refused=True))
+        self.assertEqual(self.status()["session"], "s")
+
+
+    def test_external_legacy_instance_and_missing_executable(self):
+        self.offer("left")
+        self.cli("hook", "left", event={"event": "SessionStarted", "session_id": "external", "role": "sample",
+                                         "source": "startup", "folder": str(self.home)})
+        self.assertIsNone(self.status()["binding"])
+        restart = ("launch", "sample", "--again", "--bound", "--json")
+        self.assertEqual(self.cli(*restart)["binding"]["harness"], "left")
+        self.assertIsNone(self.status()["binding"])
+        (self.home / "left").unlink()
+        self.assertIn("executable unavailable", self.cli(*restart, refused=True))
+        self.assertEqual(self.status()["session"], "external")

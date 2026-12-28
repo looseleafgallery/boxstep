@@ -570,14 +570,45 @@ catalog also refuses discovery, so discarding a bad offer cannot make a role uni
 
 **Adapter contract.** A launcher implements `roles(env)` and `launch(role, name)`.
 It may return the existing list of strings or entries like
-`{"role":"sample","revision":"r7","requires":["repo.read"]}`. Only role is required.
+`{"role":"sample","revision":"r7","requires":["repo.read"]}`. Only role is required. An optional `profile` names the adapter’s execution profile (default `native`).
 Roles, source names and capability names are 1–64 ASCII letters, digits, dots,
 underscores or hyphens, beginning with a letter or digit. Source names must be
 unique. An unnamed legacy adapter can offer a unique role. The adapter declares
 supported operations in `CAPABILITIES`, empty by default. Requirements filter
 launch eligibility and never grant authority. Discovery does not call launch.
 
-Revision is an optional opaque, printable, nonblank string identifying the source's
-definition. This contract validates it without adding a field to the v1 responses.
-No revision is pinned or restored yet. A restart resolves the current offer from
-the recorded harness. No provider, identity config or external repository is required.
+Revision is an optional opaque, printable, nonblank string of at most 256 characters.
+An adapter may supply `role_revision(env, role)` to read the installed definition instead.
+A null revision supports legacy adapters but cannot detect content changes. The profile
+is an adapter-reported key, not a Git identity. Requirements are compared as a set.
+
+### Launch bindings
+
+A binding records source, native role, harness, profile, revision and sorted required
+capabilities. For local adapters source and harness both use the adapter's NAME.
+The fingerprint is a digest of those fields. The current file-backed adapter hashes the
+installed role file only. External settings and hook-loaded documents are outside that
+revision. Boxstep stores no copy of the role or harness credentials.
+
+| Command | Contract |
+| --- | --- |
+| `boxstep roles --bound --json` | Adds fingerprints parallel to roles. The picker copies one when the operator chooses the role. |
+| `boxstep launch --role ROLE --in DIR [--identity NAME] [--expect DIGEST] --bound --json` | Resolve the selected offer again. Refuse a stale selection. Add binding to the v1 plan. Run the returned argument array literally, once. |
+| `boxstep launch HANDLE [--again] --bound --json` | Use the bound harness or, for older instances, the last session's harness. Refuse drift, missing capabilities, an unavailable executable or a missing identity before ending the writer. |
+| `boxstep binding HANDLE --json` | Return the saved binding, session, observed receipt and available offer with fingerprint, or unavailable with a reason. |
+| `boxstep binding HANDLE --confirm DIGEST --json` | Operator only. Recompute the available offer and store it for next launch if its fingerprint matches. Does not stop a process or change an existing session receipt. |
+
+The original unbound queries retain their response shapes. They respect a saved
+binding but do not issue a receipt. The host uses bound plans for both starts and
+restarts. The plan sets BOXSTEP_LAUNCH in its child through an argv prefix. This
+contains a random correlation ID, intended handle (null for new) and binding.
+Neither discovery nor planning writes state. A writer's start hook checks its role,
+harness and target under the index lock. A matching session records launch_id and
+binding in index.json. The first bound writer initializes the instance binding.
+Concurrent launches have separate receipts even when the role names match.
+A launch that never registers creates no instance. An external session without
+a receipt cannot replace the saved binding. These markers confer no authority.
+
+A restart compares the available offer to the saved one before the host hangs up
+the program. Changes after this check can still affect the harness as it opens the
+role file. A receipt describes the launch plan, not proof of the bytes read by a model.

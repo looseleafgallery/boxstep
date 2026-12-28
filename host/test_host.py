@@ -3729,6 +3729,28 @@ while :; do sleep 0.1; done
         self.assertEqual(status["observed"]["ref"], "two")
         self.assertEqual(status["binding"], status["observed"])
 
+        # BOX-35: the picker choice and identity survive a real terminal restart.
+        initial = json.loads(self.boxstep("binding", "dev", "--json"))
+        self.assertEqual(initial["binding"]["harness"], "claude-code")
+        self.assertEqual(initial["binding"], initial["observed"])
+        w.type(ALT + b"s")
+        w.until("restart dev?")
+        w.type(RIGHT + b"\r")
+        second = self.another("dev", initial["session"])
+        w.until("-for-dev")
+        restarted = json.loads(self.boxstep("binding", "dev", "--json"))
+        self.assertEqual(restarted["session"], second)
+        self.assertEqual(restarted["observed"], initial["binding"])
+        self.assertEqual(json.loads(self.boxstep("identity", "status", "dev"))["observed"], status["binding"])
+
+        with open(os.path.join(self.tmp, ".claude", "agents", "dev.md"), "w") as f:
+            f.write("Updated role")
+        w.type(ALT + b"s")
+        w.until("restart dev?")
+        w.type(RIGHT + b"\r")
+        w.until("dev goes on, not restarted: binding changed")
+        self.assertEqual(self.session_of("dev"), second)
+
     def test_a_role_is_started_in_the_workspace_he_picks_with_the_one_he_is_in_first(self):
         w = self.newcomers()
         w.type(ALT + b"a")  # AC49

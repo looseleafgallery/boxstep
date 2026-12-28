@@ -1,6 +1,10 @@
 # Inbox handoff
 
-Updated 2026-12-28T13:58Z.
+Updated 2026-12-28T14:21Z.
+
+- **BOX-35**: `binding.py` compares the picker's fingerprint and saves the receipt
+  under the index lock on registration. Test with `python3 -m unittest core/test_catalog.py`.
+  Definition confirmation and Git identity confirmation are independent.
 
 ## State
 

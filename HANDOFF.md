@@ -1,6 +1,9 @@
 # boxstep handoff
 
-Updated 2026-12-28T13:58Z.
+Updated 2026-12-28T14:21Z.
+
+- **BOX-35**: the host checks the selected offer at launch and the saved binding before
+  restart. See `boxstep binding HANDLE --json`, `core/CARD.md` and the host handoff.
 
 ## State
 

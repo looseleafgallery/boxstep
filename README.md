@@ -104,6 +104,25 @@ out a branch without a file removes it. The host is a program that has to be bui
 builds it, and a host that is running becomes the new one with its terminals, their screens and
 your window kept. A build that fails leaves the host as it was, and says so.
 
+## Inspect a launch binding
+
+The terminal host remembers which harness and role definition started an instance.
+If the selection changes while the picker is open, reopen it. If a restart says
+the binding changed, the old session keeps running. Inspect the difference first:
+
+    boxstep binding dev.2 --json
+
+Compare `binding` (the next launch), `observed` (the current session's receipt) and
+`available` (what the adapter offers now). To accept that exact offer for the next
+launch, copy its fingerprint into the following command from an operator terminal:
+
+    boxstep binding dev.2 --confirm FINGERPRINT --json
+
+Restart with `s` when ready. A missing harness must be restored. Git identity changes
+have their own confirmation below. A null revision means the adapter cannot detect
+changes to definition content. The [contract](core/CARD.md#launch-bindings) describes
+what each fingerprint covers.
+
 ## Git identities
 
 Run `./install.sh` with Go 1.22 or later to build the optional identity helper.

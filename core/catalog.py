@@ -26,6 +26,8 @@ class Entry:
     role: str
     adapter: object
     revision: Optional[str] = None
+    profile: str = "native"
+    required: frozenset = frozenset()
     missing: frozenset = frozenset()
 
     @property
@@ -33,18 +35,25 @@ class Entry:
         return self.source + ":" + self.role if self.source else self.role
 
 
+def valid_revision(value):
+    return isinstance(value, str) and 0 < len(value) <= 256 and bool(value.strip()) and value.isprintable()
+
+
 def entry(adapter, item):
     source = getattr(adapter, "NAME", None)
     if isinstance(item, str):
         item = {"role": item}
-    if not isinstance(item, dict) or item.keys() - {"role", "revision", "requires"} or not key(item.get("role")):
+    if not isinstance(item, dict) or item.keys() - {"role", "revision", "requires", "profile"} or not key(item.get("role")):
         raise Refused("invalid role entry from %s" % (source or "unnamed harness"))
     revision = item.get("revision")
-    if revision is not None and (not isinstance(revision, str) or not revision.strip() or not revision.isprintable()):
+    if revision is not None and not valid_revision(revision):
         raise Refused("invalid role revision")
+    profile = item.get("profile", "native")
+    if not key(profile):
+        raise Refused("invalid role profile")
     required = capabilities(item.get("requires", []))
     offered = capabilities(getattr(adapter, "CAPABILITIES", []))
-    return Entry(source, item["role"], adapter, revision, required - offered)
+    return Entry(source, item["role"], adapter, revision, profile, required, required - offered)
 
 
 def discover(mods):
@@ -71,8 +80,7 @@ def discover(mods):
     return sorted(found.values(), key=lambda row: (row.role, row.selector))
 
 
-def names(mods):
-    rows = discover(mods)
+def selectors(rows):
     counts = Counter(row.role for row in rows)
     if any(not row.source and counts[row.role] > 1 for row in rows):
         raise Refused("a shared role needs named harnesses")
