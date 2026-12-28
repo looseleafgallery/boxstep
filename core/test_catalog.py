@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import py_compile
 import subprocess
 import sys
 import tempfile
@@ -166,7 +167,13 @@ def pane_ids(env): return None
                                          "source": "startup", "folder": str(self.home)}))
         restart = ("launch", "sample", "--again", "--bound", "--json")
         self.assertEqual(self.cli(*restart)["binding"], plan["binding"])
+        # Reproduce a same-size edit within the bytecode cache's timestamp resolution.
+        adapter = self.adapters / "left" / "adapter.py"
+        stamp = adapter.stat().st_mtime_ns
+        py_compile.compile(str(adapter), doraise=True,
+                           invalidation_mode=py_compile.PycInvalidationMode.TIMESTAMP)
         self.offer("left", revision="r2")
+        os.utime(adapter, ns=(stamp, stamp))
         self.assertIn("role changed", self.bound("left", "--expect", digest, refused=True))
         self.assertIn("binding changed", self.cli(*restart, refused=True))
         self.assertEqual(self.status()["session"], "s")
@@ -198,5 +205,5 @@ def pane_ids(env): return None
         self.assertEqual(self.cli(*restart)["binding"]["harness"], "left")
         self.assertIsNone(self.status()["binding"])
         (self.home / "left").unlink()
-        self.assertIn("executable unavailable", self.cli(*restart, refused=True))
+        self.assertIn("left could not be run", self.cli(*restart, refused=True))
         self.assertEqual(self.status()["session"], "external")

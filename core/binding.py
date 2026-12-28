@@ -49,7 +49,7 @@ def prepare(plan, selected, saved, bound, expected=None):
     if not bound:
         return plan
     if not shutil.which(plan["run"][0]):
-        raise Refused("harness executable unavailable for " + selected.selector)
+        raise Refused(os.path.basename(plan["run"][0]) + " could not be run")
     # This envelope goes to this process only. No shared pending slot, argv, or secrets in the store.
     receipt = {"id": secrets.token_hex(16), "handle": plan["handle"], "binding": current}
     plan["binding"] = current

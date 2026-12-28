@@ -77,7 +77,11 @@ def adapters():
     for path in sorted(glob.glob(os.path.join(ADAPTERS, "*", "adapter.py"))):
         spec = importlib.util.spec_from_file_location("boxstep_adapter_%d" % len(found), path)
         module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
+        # A same-size edit within one second can leave timestamp-based bytecode
+        # looking current. Preflight must see the adapter on disk.
+        with open(path, "rb") as source:
+            code = compile(source.read(), path, "exec", dont_inherit=True)
+        exec(code, vars(module))
         found.append(module)
     return found
 

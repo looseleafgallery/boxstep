@@ -2,6 +2,8 @@
 
 Updated 2026-12-28T14:21Z.
 
+- Adapter discovery reads source directly so timestamp-cached bytecode cannot hide revision changes. Missing executables retain the host diagnostic during preflight.
+
 - **BOX-35**: `binding.py` compares the picker's fingerprint and saves the receipt
   under the index lock on registration. Test with `python3 -m unittest core/test_catalog.py`.
   Definition confirmation and Git identity confirmation are independent.
