@@ -3706,6 +3706,29 @@ while :; do sleep 0.1; done
         rows = w.until(" agents")
         self.assertEqual(self.body(rows)[2:], [" find: new", "", " > new agent →"])
 
+    def test_git_identity_picker_overrides_workspace_default(self):
+        w = self.newcomers()
+
+        folder = os.path.join(self.tmp, ".config", "boxstep")
+        os.makedirs(folder)
+        with open(os.path.join(folder, "identities.yaml"), "w") as f:
+            json.dump({"identities": {"one": {"name": "One", "email": "one@example.org"},
+                                      "two": {"name": "Two", "email": "two@example.org"}},
+                       "workspaces": {self.work: "one"}}, f)
+        w.type(ALT + b"a")
+        w.until(" > dev")
+        w.type(RIGHT)
+        w.until("Git identity")
+        w.type(LEFT)
+        w.until(" > dev")
+        w.type(RIGHT + DOWN + DOWN + RIGHT)
+        w.until("start dev in")
+        w.type(RIGHT)
+        w.until("up---agent dev --name dev-work")
+        status = json.loads(self.boxstep("identity", "status", "dev"))
+        self.assertEqual(status["observed"]["ref"], "two")
+        self.assertEqual(status["binding"], status["observed"])
+
     def test_a_role_is_started_in_the_workspace_he_picks_with_the_one_he_is_in_first(self):
         w = self.newcomers()
         w.type(ALT + b"a")  # AC49

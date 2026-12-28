@@ -1,8 +1,12 @@
 # boxstep handoff
 
-Updated 2026-12-27T17:05Z.
+Updated 2026-12-28T13:31Z.
 
 ## State
+
+- **BOX-31, Git attribution**: optional local profiles on launch, per-instance bindings and
+  an identity picker in host 0.16.0. No account or signing changes. See the README,
+  `core/CARD.md` and the handoffs in core, host and internal/identity.
 
 - **BOX-28, reading from Go**: `internal/reader` consumes overview and card v1 through the CLI.
   `cmd/boxstep-read` is a diagnostic for the next client. See `internal/reader/HANDOFF.md`.

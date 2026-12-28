@@ -259,6 +259,8 @@ const New = struct {
     by_key: bool = true,
     /// What is to start: a role, or a shell.
     what: list_zig.Id = .{},
+    choosing_identity: bool = false,
+    identity: list_zig.Id = .{},
     home: sys.Path = .{},
     /// The folder he has gone into, or null on the list of workspaces.
     path: ?sys.Path = null,
@@ -492,7 +494,7 @@ const LaunchFact = struct {
 const launch_version = 1;
 
 /// What `boxstep roles --json` says: the roles a session can be started in.
-const RolesFact = struct { version: u32 = 0, roles: []const []const u8 = &.{} };
+const RolesFact = struct { version: u32 = 0, roles: []const []const u8 = &.{}, identities: []const []const u8 = &.{} };
 const roles_version = 1;
 
 /// How long an agent may be quiet, in ms, with an answer it was sent not in the store.
@@ -2313,6 +2315,17 @@ const Host = struct {
             .role, .shell => {
                 list_zig.acted(&self.list_state[@backingInt(kind)]);
                 self.new.what = row.id;
+                self.new.identity = .{};
+                if (row.id.tag == .role and self.hasIdentities()) {
+                    self.new.choosing_identity = true;
+                    self.list_state[@backingInt(List.roles)] = .{};
+                    return;
+                }
+                self.showPlaces(list_zig.Id.of(.place, self.terms[self.active].workspace.name.slice(), 0));
+            },
+            .identity, .workspace_default => {
+                list_zig.acted(&self.list_state[@backingInt(kind)]);
+                self.new.identity = row.id;
                 self.showPlaces(list_zig.Id.of(.place, self.terms[self.active].workspace.name.slice(), 0));
             },
             .place => if (self.workspaceNamed(row.id.text())) |ws| self.startNew(ws, ws.folder),
@@ -2489,18 +2502,39 @@ const Host = struct {
     fn openRoles(self: *Host, by_key: bool) void {
         self.closeCard();
         self.new.by_key = by_key;
+        self.new.choosing_identity = false;
         self.list_state[@backingInt(List.roles)] = .{};
         self.roles_due = true; // the ones it has are shown meanwhile
         self.showList(.roles);
     }
 
     /// Left from the roles: where he opened them from.
+    fn hasIdentities(self: *const Host) bool {
+        return if (self.roles) |parsed| parsed.value.identities.len != 0 else false;
+    }
+
     fn leaveRoles(self: *Host) void {
+        if (self.new.choosing_identity) {
+            self.new.choosing_identity = false;
+            self.list_state[@backingInt(List.roles)] = .{ .cursor = self.new.what, .fresh = false };
+            return;
+        }
         if (self.new.by_key) return self.leaveList();
         self.showList(.agents); // its cursor is on the row he went in by
     }
 
     fn rolesModel(self: *const Host, arena: std.mem.Allocator) list_zig.Model {
+        if (self.new.choosing_identity) {
+            var picker: list_zig.Model = .{ .title = "Git identity", .sections = &.{} };
+            const names = (self.roles orelse return picker).value.identities;
+            const choices = arena.alloc(list_zig.Row, names.len + 1) catch return picker;
+            choices[0] = .{ .id = list_zig.Id.of(.workspace_default, "default", 0), .who = "workspace default or inherited", .can_open = true };
+            for (names, choices[1..]) |name, *row| {
+                row.* = .{ .id = list_zig.Id.of(.identity, name, 0), .who = name, .finds = .{ name, "" }, .can_open = true };
+            }
+            picker.sections = arena.dupe(list_zig.Section, &.{.{ .rows = choices }}) catch return picker;
+            return picker;
+        }
         const roles: []const []const u8 = if (self.roles) |parsed| parsed.value.roles else &.{};
         var model: list_zig.Model = .{ .title = "new agent", .sections = &.{} };
         // Until they are known there are no rows: the cursor would be on the shell.
@@ -2682,8 +2716,12 @@ const Host = struct {
         var role: [64:0]u8 = @splat(0);
         @memcpy(role[0..what.len], what.text());
         const argv = [_:null]?[*:0]const u8{ "boxstep", "launch", "--role", &role, "--in", real, "--json" };
+        const choice = self.new.identity;
+        var ref: [64:0]u8 = @splat(0);
+        @memcpy(ref[0..choice.len], choice.text());
+        const selected = [_:null]?[*:0]const u8{ "boxstep", "launch", "--role", &role, "--in", real, "--identity", &ref, "--json" };
         const slot = self.running(.launch);
-        slot.* = self.start(&argv);
+        slot.* = if (choice.tag == .identity) self.start(&selected) else self.start(&argv);
         if (slot.* == null) return self.sayNotStarted(what.text(), "the host could not run boxstep", .none);
         self.starting = .{ .agent = what, .in = if (named) |name| list_zig.Id.of(.place, name, 0) else .{} };
     }

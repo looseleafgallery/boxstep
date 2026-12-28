@@ -31,8 +31,9 @@ Usage:
   boxstep launch HANDLE [--again] --json
                                  what starts a session for an agent that has none, and where; it
                                  starts nothing. With --again, for one whose session is to be ended first
-  boxstep launch --role ROLE --in FOLDER --json
+  boxstep launch --role ROLE --in FOLDER [--identity NAME] --json
                                  the same for a new session in a role, in a folder
+  boxstep identity --help     list, preview, inspect or bind Git attribution
   boxstep roles --json           the roles a session can be started in here
   boxstep inherited --json       the environment's variables that say which pane a caller is in
   boxstep pin HANDLE [N]         pins an agent, or its thread N; from a terminal only
@@ -59,6 +60,7 @@ import unicodedata
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 sys.path.insert(0, HERE)
+import identity  # noqa: E402
 import index  # noqa: E402
 import answers  # noqa: E402
 import ingest  # noqa: E402
@@ -381,6 +383,7 @@ def hooked(mods, mod, events):
                 if ev["session_id"] not in idx["sessions"] and surface:
                     reconcile(idx, mods, surface)
                 told(index.session_started(idx, dict(ev, placement=place, workspace=workspace, meant=meant, meant_new=meant_new, **(proc or {}))))
+                identity.record(idx, ev)
                 noted(surface, place, ev["session_id"])
                 if place is None and surface and not (idx["sessions"].get(ev["session_id"]) or {}).get("placement"):
                     reconcile(idx, mods, surface)  # the surface may say where it is shown
@@ -824,7 +827,11 @@ def start_agent(mods, role, folder):
         return "nothing started: %s is not a folder" % folder
     name = name_in(role, path)
     executable, args = harness.launch(role, name)
-    return surface.start_agent(os.environ, executable, args, path, name)[1]
+    try:
+        run = identity.prepare({"folder": path, "run": [executable, *args]})["run"]
+    except threads.Refused as e:
+        return str(e)
+    return surface.start_agent(os.environ, run[0], run[1:], path, name)[1]
 
 
 def agent_here(mods):
@@ -1363,11 +1370,12 @@ def launch(mods, handle, again=False):
         raise threads.Refused("there is no folder %s any more" % folder)
     name = last.get("title") or handle
     executable, args = harness.launch(instance["role"], handle if name.startswith("-") else name)
-    return {"version": LAUNCH_VERSION, "handle": handle, "run": [executable, *args],
+    plan = {"version": LAUNCH_VERSION, "handle": handle, "run": [executable, *args],
             "workspace": workspace, "folder": os.path.realpath(folder)}
+    return identity.prepare(plan, instance.get("git_identity"))
 
 
-def launch_new(mods, role, folder):
+def launch_new(mods, role, folder, explicit=None):
     """What starts a new session in a role, in a folder. Raises Refused. Which instance it is in is
     decided when it starts: a new one, when the surface says that is what was asked for."""
     harness = harness_for(mods, role)
@@ -1377,12 +1385,14 @@ def launch_new(mods, role, folder):
     if not os.path.isdir(path):
         raise threads.Refused("there is no folder %s" % folder)
     executable, args = harness.launch(role, name_in(role, path))
-    return {"version": LAUNCH_VERSION, "handle": None, "run": [executable, *args], "workspace": None, "folder": path}
+    plan = {"version": LAUNCH_VERSION, "handle": None, "run": [executable, *args],
+            "workspace": None, "folder": path}
+    return identity.prepare(plan, explicit=explicit)
 
 
-def cmd_launch_new(role, folder):
+def cmd_launch_new(role, folder, explicit=None):
     try:
-        print(json.dumps(launch_new(adapters(), role, folder)))
+        print(json.dumps(launch_new(adapters(), role, folder, explicit)))
     except threads.Refused as e:
         return refused(e)
     return 0
@@ -1521,8 +1531,24 @@ def main(argv):
     if argv[:1] == ["card"] and len(argv) == 4 and argv[3] == "--json":
         return cmd_card(argv[1], argv[2])
     if argv == ["roles", "--json"]:
-        print(json.dumps({"version": 1, "roles": harness_roles(adapters())}))
+        result = {"version": 1, "roles": harness_roles(adapters())}
+        try:
+            if os.path.lexists(identity.config()):
+                result["identities"] = identity.query("list")
+        except threads.Refused as e:
+            return refused(e)
+        print(json.dumps(result))
         return 0
+    if argv[:1] == ["identity"]:
+        try:
+            sid, _ = first(adapters(), "caller_session", os.environ)
+            print(json.dumps(identity.command(argv[1:], sid), indent=2))
+            return 0
+        except threads.Refused as e:
+            return refused(e)
+    if (argv[:2] == ["launch", "--role"] and len(argv) == 8 and argv[3] == "--in"
+            and argv[5] == "--identity" and argv[7] == "--json"):
+        return cmd_launch_new(argv[2], argv[4], argv[6])
     if argv[:2] == ["launch", "--role"] and len(argv) == 6 and argv[3] == "--in" and argv[5] == "--json":
         return cmd_launch_new(argv[2], argv[4])
     if argv[:1] == ["launch"] and len(argv) == 3 and argv[2] == "--json" and not argv[1].startswith("-"):
