@@ -104,6 +104,56 @@ out a branch without a file removes it. The host is a program that has to be bui
 builds it, and a host that is running becomes the new one with its terminals, their screens and
 your window kept. A build that fails leaves the host as it was, and says so.
 
+## Git identities
+
+Run `./install.sh` with Go 1.22 or later to build the optional identity helper.
+For just the helper, run `go build -o .boxstep-bin/identity ./cmd/boxstep-identity`
+from this checkout. The new picker needs the updated terminal host too.
+
+Create `~/.config/boxstep/identities.yaml` (under `$XDG_CONFIG_HOME` if set).
+Use absolute workspace paths. For example:
+
+```yaml
+identities:
+  dev:
+    name: Demo Developer
+    email: dev@example.org
+  review:
+    author: {name: Demo Reviewer, email: review@example.org}
+    committer: {name: Demo Builder, email: build@example.org}
+workspaces:
+  /Users/me/projects: dev
+  /Users/me/projects/reviews: review
+```
+
+The committer defaults to the author. Keep this file local. It takes names and emails only.
+These are Git commit defaults. They grant no access and do not select an SSH key, sign
+commits, or change which account authenticates a push.
+
+    boxstep identity list
+    boxstep identity preview --in "$PWD"
+    boxstep identity preview --in "$PWD" --identity review
+
+In the host, press alt+a and choose a role. If there are profiles, choose one or leave
+the cursor on the first row to use the closest enclosing workspace default. Then choose
+the folder. No matching default means the usual inherited environment. Plain shells
+skip the picker. Without a config file the original flow is unchanged.
+
+To inspect an existing instance, substitute its handle for `dev.2`:
+
+    boxstep identity status dev.2
+    boxstep identity preview dev.2
+    boxstep identity preview dev.2 --identity review
+
+To change the next launch, inspect the preview and use its revision:
+
+    boxstep identity set dev.2 review --confirm REVISION
+
+Restart the instance with `s` from its row. Setting a profile leaves the running
+process alone. A changed profile blocks restart until confirmed. If a bound profile
+is missing, restore it or explicitly set another. External sessions without the
+launch markers show as unverified. See [the CLI contract](core/CARD.md#git-identity).
+
 ## Read from Go
 
 With Go 1.22 or later and Python 3, from the repo root:
@@ -124,4 +174,5 @@ session, pins one thread and checks both directions of the dependency.
 
 ## Tests
 
-    python3 -m unittest core/test_inbox.py core/test_index.py core/test_threads.py core/test_answers.py core/test_ui.py adapters/claude-code/test_herdr_answers_guard.py adapters/claude-code/test_adapter.py adapters/claude-code/test_measure_hooks.py adapters/herdr/test_adapter.py adapters/boxstep/test_adapter.py test_install.py host/test_host.py
+    go build -o .boxstep-bin/identity ./cmd/boxstep-identity
+    python3 -m unittest core/test_identity.py core/test_inbox.py core/test_index.py core/test_threads.py core/test_answers.py core/test_ui.py adapters/claude-code/test_herdr_answers_guard.py adapters/claude-code/test_adapter.py adapters/claude-code/test_measure_hooks.py adapters/herdr/test_adapter.py adapters/boxstep/test_adapter.py test_install.py host/test_host.py

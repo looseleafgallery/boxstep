@@ -2,3 +2,4 @@ __pycache__/
 *.pyc
 host/.zig-cache/
 host/zig-out/
+.boxstep-bin/

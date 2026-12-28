@@ -232,17 +232,19 @@ the list's own key does, for the terminal it was drawn over; going anywhere else
 too. A turn that ends while a list is drawn over its agent's terminal leaves that agent
 `ready` until the list is left. An agent's view is the same list with that agent's rows,
 drawn the same way, and the status row says the agent's name.
-A new agent is two more lists, `new agent` on the status row. The first has the roles of
-`boxstep roles --json` under `role` and then `shell`, a shell with no agent. Right on one is
+A new agent starts with the role and place lists, `new agent` on the status row. The first has the roles of
+`boxstep roles --json` under `role` and then `shell`, a shell with no agent. When identities are configured, right on a role first opens
+`Git identity`, with the workspace default or inherited environment first and then the
+named identities. Right chooses, left goes back. A shell skips this step. Next is
 `start <role> in`, or `start a shell in`: the host's workspaces, each with its folder, the
 one in view marked `here` and under the cursor, and then `another folder →`. That is the
 home folder, its path at the right of the first line: `start <role> here →`, then its
 `folders`, by name, without those whose name begins with `.`; right goes into one. Right on
 a workspace or on `start <role> here →`
-runs what `boxstep launch --role <role> --in <folder> --json` says, in that workspace, or in
+runs what `boxstep launch --role <role> --in <folder> [--identity NAME] --json` says, in that workspace, or in
 the one of that folder, made when there is none, and shows its terminal as for an agent
 started again; a shell opens at once. The footer says `→ start` there. Left goes up a folder,
-from the home folder to the workspaces, then to the roles, then to where they were opened from. Its first line is the agent's
+from the home folder to the workspaces, then through any identity selection to the roles, then to where they were opened from. Its first line is the agent's
 name and, at the right, its workspace, followed by `no session` for an agent with none or
 `not here` for one whose session is in no terminal of this host. Its first row is
 `go to agent →`, the terminal's title, and the agent's word and how long, and right or enter
@@ -437,8 +439,8 @@ ends it or has seen how the thread came out. Nothing pins itself.
 | `boxstep line <handle> <n>@<v> go\|no\|answer\|discuss\|drop --json [-- <words>]` | The one line that says so to thread `n` as its version `v` put it, and the session to type it into, on one line: `{"version": 1, "line", "session"}`. It types nothing and writes nothing: whoever shows the thread types `line` into the terminal that holds `session`, and that session's prompt hook records it (see "Rulings"). `line` is `go 3@2`, `no 3@2`, `3@2: <words>`, `discuss #3: <words>` or `drop #3@2: <words>`. With no words a discuss is `discuss #3: explain it again from scratch, as if I had not seen it.` and a drop is `drop #3@2: dropped from the card.` The words are joined, and their whitespace becomes single spaces. `session` is the instance's writer, read in the same pass as the thread. For the operator, from a terminal or through a surface's key: run from inside a session it exits 3. It exits 3 as well, with `refused, nothing written: <why>` and nothing on stdout: when the thread is closed, or `v` is not its current version; for `go`, `no` and `answer`, when it is already ruled; when the answer is one the thread can't take (words to a go item, no words to a decision); when the words hold a control or format character; when the line would read as anything but that one answer, which `,` or `;` before a number and a colon makes it; and when no session holds the instance. Exits 1 when there is no such agent, 2 on a malformed call, which words after `go` or `no` are. |
 | `boxstep launch <handle> --json` | What starts a session for an agent that has none, on one line: `{"version": 1, "handle", "run", "workspace", "folder"}`. It starts nothing and writes nothing: whoever has the terminals runs `run`, a program and its arguments, in `folder`. `run` starts the agent's role under the name its last session had, else its handle. `workspace` is the one its last session started in, or null. `folder` is that workspace's, else the one the last session started in. Exits 3 with the reason when a session is running in it, when no harness here has its role, and when the folder is not known or gone; 1 when there is no such agent. |
 | `boxstep launch <handle> --again --json` | The same for an agent whose session the caller is about to end: a running session is no reason to refuse, and every other reason still is. It ends nothing. `run` is made from the agent's role and its session's name; what else that session was started with is not known, and is not there. |
-| `boxstep launch --role <role> --in <folder> --json` | The same for a new session in a role: `folder` is that folder, `handle` and `workspace` are null, and it is called `<role>` in the home folder and `<role>-<folder name>` in any other. Which instance it is in is decided when it starts. Exits 3 when no harness here has the role and when there is no such folder. |
-| `boxstep roles --json` | The roles a session can be started in here, as the harness adapters name them: `{"version": 1, "roles": [<role>, ...]}`, empty when there are none. |
+| `boxstep launch --role <role> --in <folder> [--identity NAME] --json` | The same for a new session in a role: `folder` is that folder, `handle` and `workspace` are null, and it is called `<role>` in the home folder and `<role>-<folder name>` in any other. Which instance it is in is decided when it starts. Exits 3 when no harness here has the role and when there is no such folder. |
+| `boxstep roles --json` | The roles a session can be started in here, as the harness adapters name them: `{"version": 1, "roles": [<role>, ...]}`, empty when there are none. With a configuration file, also returns `identities`, a sorted array of profile names. |
 | `boxstep inherited --json` | The variables in the caller's environment that a surface sets for its own panes, as its adapter's `inherited(env)` names them, on one line: `{"version": 1, "names": [<name>, ...]}`, and an empty list when there are none. `boxstep-host` starts its programs without them. |
 | `boxstep pin <handle> [<n>]`, `boxstep unpin <handle> [<n>]` | Pins the agent, or its thread `n`, and ends that pin. Prints `<handle> pinned` or `<handle> #<n> unpinned`. For the operator, from a terminal or through `boxstep-host`'s key: run from inside a session it exits 3 and changes nothing. Exits 3 as well when it is already so, when there is no such thread, and for a pin on a thread that is closed; 1 when there is no such agent; 2 on a malformed call. A pin changes no thread: it is not in any instance's log. |
 | `boxstep seen <handle> <n>` | The operator has seen how pinned thread `n` came out: its pin ends. Prints `<handle> #<n> seen`. Exits 3 when the thread is open or not pinned, and from inside a session. |
@@ -513,3 +515,34 @@ A row of `agents`:
 | `observed` | the status the surface reports for the pane; null without one. From boxstep's own host it is `working`, `blocked`, `idle` or `unknown`, as the harness's hooks last said (`boxstep hook` passes each on), with `?` after it when it is the host's guess |
 | `waiting`, `oldest_waiting` | the instance's threads that are proposed and not blocked, and the oldest one's `created_at`. For a pane the index doesn't know, those of the instance whose handle is the pane's title |
 | `task`, `surface`, `pane`, `place`, `dir` | from the surface: the pane's title, the surface's name, the pane id, where it is, and its folder |
+
+### Git identity
+
+All `identity` commands return JSON. Names are 1–64 ASCII letters, digits, dots,
+underscores or hyphens, starting with a letter or digit. [Configuration](../README.md#git-identities)
+is local. Invalid configuration or a missing requested identity refuses the operation
+(exit 3). Argument errors exit 2.
+
+| Command | Result |
+| --- | --- |
+| `boxstep identity list` | Sorted array of profile names. No file means an empty list. |
+| `boxstep identity preview [--in FOLDER] [--identity NAME]` | Attribution for a new launch, defaulting to the current directory. Returns origin (explicit, workspace path, or inherited), and for a selected profile its ref, revision, author and committer. |
+| `boxstep identity preview HANDLE [--identity NAME]` | Resolve an instance's next launch. Its saved ref wins over workspace defaults. An override previews a change. With a binding, confirmation_required reports a difference. |
+| `boxstep identity status HANDLE` | Next launch binding, current writer session, observed markers and status (reported, unverified or inactive). These markers are informational, never proof of identity or authority. |
+| `boxstep identity set HANDLE NAME --confirm REVISION` | Operator only. Save the named profile for next launch if its current revision matches. Return next_launch. No signal is sent to a running process. |
+
+For a new instance the explicit selection wins over the longest enclosing workspace
+path. If neither applies, keep the inherited environment. A selected launch adds
+`identity: {ref, revision, origin}` to the v1 launch response. The run array invokes
+the local helper to check the revision again, set the four GIT_AUTHOR and GIT_COMMITTER
+name and email variables, and exec the harness. Run the array literally. Never pass
+it to a shell. Only this process and descendants inherit these changes. An edit
+between preflight and exec can stop the replacement after its predecessor exits.
+
+On session start the hook records BOXSTEP_GIT_IDENTITY and BOXSTEP_GIT_REVISION
+as an optional `git_identity: {ref, revision}` in the session record in index.json.
+The first reporting writer binds an unbound instance. A resume without markers
+clears the session observation but preserves the instance binding. Its revision is a
+digest of effective attribution only. Changes to workspace defaults do not silently
+rebind instances. Approval to change attribution is separate from the restart
+confirmation. No credential, key or environment dump is stored.

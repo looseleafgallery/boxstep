@@ -1,8 +1,13 @@
 # Terminal host handoff
 
-Updated 2026-12-27T16:41Z.
+Updated 2026-12-28T13:31Z.
 
 ## State
+
+**BOX-31 (0.16.0)**: the roles list doubles as a Git identity picker when profiles
+are configured. Left returns to the role. A shell skips the step. The host passes only the
+selected name to the CLI, and still waits for a valid launch before ending an old writer.
+The transient picker is reset on host upgrade. Build the helper before host tests.
 
 Stages 1 to 5 and 7 of [`docs/terminal-host.md`](../docs/terminal-host.md).
 

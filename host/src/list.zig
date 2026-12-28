@@ -36,6 +36,8 @@ pub const Id = struct {
         /// agent, a workspace to start in, the way to any folder, a folder, and starting in it.
         new,
         role,
+        identity,
+        workspace_default,
         shell,
         place,
         more,

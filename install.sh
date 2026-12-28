@@ -85,6 +85,13 @@ print(p[0].get("plugin_root") or "")' 2>/dev/null)
     fi
 }
 
+# Identity support is opt-in. A checkout without Go still runs unconfigured agents.
+if command -v go >/dev/null 2>&1 && go env GOVERSION >/dev/null 2>&1; then
+    (cd "$HERE" && go build -o .boxstep-bin/identity ./cmd/boxstep-identity) || err "could not build the Git identity helper"
+else
+    say "skipped" "Go unavailable; named Git identities need the helper (see README)"
+fi
+
 mkdir -p "$BIN" "$HOOKS_DEST"
 link "$HERE/core/boxstep.py" "$BIN/boxstep"
 link "$HERE/core/ingest.py" "$BIN/herdr-inbox-ingest"

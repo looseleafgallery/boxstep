@@ -1,8 +1,13 @@
 # Inbox handoff
 
-Updated 2026-12-23T16:43Z.
+Updated 2026-12-28T13:31Z.
 
 ## State
+
+- **BOX-31**: `identity.py` bridges the CLI and the Go identity helper. Launch plans
+  stay read-only. A session's start hook records the selected profile and revision. An
+  operator can change the next launch with `identity set`. See `CARD.md` for the contract.
+  Build the helper as shown in the README before running `python3 -m unittest core/test_identity.py`.
 
 - `boxstep launch <handle> --json` (2026-12-23T15:35Z, BOX-17): what starts a session for an agent that has none,
   and where (`launch`, `cmd_launch`). A query, as `line` is: the host runs it. A session keeps the
