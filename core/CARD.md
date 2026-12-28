@@ -546,3 +546,38 @@ clears the session observation but preserves the instance binding. Its revision 
 digest of effective attribution only. Changes to workspace defaults do not silently
 rebind instances. Approval to change attribution is separate from the restart
 confirmation. No credential, key or environment dump is stored.
+
+### Role selection
+
+A local source is the harness adapter's stable `NAME`. The catalog key is the pair
+(source, native role). A role name alone selects a unique offer. When two adapters
+offer the same role, `boxstep roles --json` lists each as `source:role` in native role,
+then source order. A qualified name also works when there is just one offer.
+
+    boxstep launch --role local:sample --in . --json
+
+Only the selector is qualified. The adapter receives `sample`, the session title
+uses the native role and the new-instance placement hint is matched against
+`sample`. The instance handle, thread ownership and optional Git identity remain
+separate. The existing terminal picker can display selectors up to 64 bytes.
+Longer qualified names can be passed to the CLI.
+
+Launching an existing handle, including with `--again`, selects its current writer's
+harness or the last session's harness if idle. When a legacy record has no harness,
+the role must be unambiguous. An unavailable selection or missing capability refuses
+the launch with exit 3 and no plan, before the host ends a session. A malformed
+catalog also refuses discovery, so discarding a bad offer cannot make a role unique.
+
+**Adapter contract.** A launcher implements `roles(env)` and `launch(role, name)`.
+It may return the existing list of strings or entries like
+`{"role":"sample","revision":"r7","requires":["repo.read"]}`. Only role is required.
+Roles, source names and capability names are 1–64 ASCII letters, digits, dots,
+underscores or hyphens, beginning with a letter or digit. Source names must be
+unique. An unnamed legacy adapter can offer a unique role. The adapter declares
+supported operations in `CAPABILITIES`, empty by default. Requirements filter
+launch eligibility and never grant authority. Discovery does not call launch.
+
+Revision is an optional opaque, printable, nonblank string identifying the source's
+definition. This contract validates it without adding a field to the v1 responses.
+No revision is pinned or restored yet. A restart resolves the current offer from
+the recorded harness. No provider, identity config or external repository is required.

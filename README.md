@@ -175,4 +175,4 @@ session, pins one thread and checks both directions of the dependency.
 ## Tests
 
     go build -o .boxstep-bin/identity ./cmd/boxstep-identity
-    python3 -m unittest core/test_identity.py core/test_inbox.py core/test_index.py core/test_threads.py core/test_answers.py core/test_ui.py adapters/claude-code/test_herdr_answers_guard.py adapters/claude-code/test_adapter.py adapters/claude-code/test_measure_hooks.py adapters/herdr/test_adapter.py adapters/boxstep/test_adapter.py test_install.py host/test_host.py
+    python3 -m unittest core/test_catalog.py core/test_identity.py core/test_inbox.py core/test_index.py core/test_threads.py core/test_answers.py core/test_ui.py adapters/claude-code/test_herdr_answers_guard.py adapters/claude-code/test_adapter.py adapters/claude-code/test_measure_hooks.py adapters/herdr/test_adapter.py adapters/boxstep/test_adapter.py test_install.py host/test_host.py
