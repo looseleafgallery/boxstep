@@ -3433,6 +3433,33 @@ while read line; do [ "$line" = exit ] && exit; echo "heard-$line"; done
         """The box in the middle of a window, without what is drawn round it."""
         return [found.group() for found in (re.search("[┌│└].*[┐│┘]", row) for row in rows) if found]
 
+    def test_read_only_desktop_stall_and_exit_leave_the_tui_attached(self):
+        import urllib.request
+        desktop = os.path.join(os.path.dirname(HERE), ".boxstep-bin", "desktop")
+        if not os.access(desktop, os.X_OK):
+            self.skipTest("build the Go desktop prototype first")
+        w = self.running()
+        sid = self.session_of("dev")
+        self.propose(sid, {"question": "Which key?"})
+        socket_id = os.stat(self.sock).st_ino
+        with subprocess.Popen([desktop, "--live"], env=self.env, stdout=subprocess.PIPE, text=True) as app:
+            try:
+                self.assertTrue(select.select([app.stdout], [], [], 10)[0])
+                url = app.stdout.readline().strip()
+                self.assertTrue(url.startswith("http://127.0.0.1:"))
+                local = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+                with local.open(url, timeout=10) as response:
+                    self.assertIn(b"Which key?", response.read())
+                app.send_signal(signal.SIGSTOP)
+                w.type(b"still-here\r")
+                w.until("heard-still-here")
+            finally:
+                app.kill()
+        w.type(b"after-exit\r")
+        w.until("heard-after-exit")
+        self.assertEqual(os.stat(self.sock).st_ino, socket_id)
+        self.assertEqual(self.session_of("dev"), sid)
+
     def test_a_restart_from_its_row_is_the_same_agent_in_the_same_place_with_a_new_session(self):
         w = self.running()
         first = self.session_of("dev")

@@ -9,6 +9,9 @@ type Overview struct {
 }
 
 type Agent struct {
+	SessionTitle             *string `json:"session_title,omitempty"`
+	TerminalTitle            *string `json:"terminal_title,omitempty"`
+	Task, Observed           *string `json:",omitempty"`
 	Handle                   string
 	Role, Session, Workspace *string
 	PinnedAt                 *float64 `json:"pinned_at"`

@@ -236,3 +236,27 @@ A receipt only stops redelivery. Keep the same IDs and text when retrying.
 No command starts or wakes an agent. Only an explicit proposal creates an operator
 question. See the [mailbox contract](core/CARD.md#consultations) for discussion,
 cancellation, versioned thread links and storage.
+
+### Desktop preview
+
+From the checkout, run `go run ./cmd/boxstep-desktop` with Go 1.22 or later.
+Open the printed loopback URL in a desktop browser. The default demo reads
+embedded fixtures only. Try following **Holds up** to a dependent card and
+**Waits on** back to the original.
+
+For a live view, put this checkout's `boxstep` on PATH (for example with
+`./install.sh`) and run `go run ./cmd/boxstep-desktop --live`. Leave the TUI
+running. Open the new URL, select a card, change the list in the TUI and press
+**Refresh** in the browser. Selection follows the instance and thread number.
+A changed or missing card is flagged. After 30 seconds the snapshot is marked
+stale. A failed refresh keeps the last successful view.
+
+The server binds a random port on 127.0.0.1. Keep the temporary URL private.
+Ctrl-C in the launching shell stops the preview. The client only reads overview
+and card data. It cannot rule, dispatch, attach to a terminal or run user-supplied
+commands. The browser receives local thread text, so use a trusted browser profile.
+
+The demo illustrates three observation gaps. A working status can lag a permission
+prompt (BOX-24). A trust prompt before registration can leave no writer to observe
+(BOX-25). A terminal title can repeat the session name (BOX-26). The client keeps
+those labels separate and shows an unknown task until a source reports one.

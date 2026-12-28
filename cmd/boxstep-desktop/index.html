@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Boxstep · Review</title><link rel="stylesheet" href="style.css"><script defer src="refresh.js"></script></head>
+<body>
+<header><strong><svg width="25" height="25" viewBox="0 0 25 25" aria-hidden="true"><path fill="currentColor" d="M1 12h10V2h13v13H14v9H1z"/></svg> Boxstep</strong>
+<span class="mode">{{if .Demo}}Demo{{else}}Local{{end}} · Read only</span>
+<span id="stamp" role="status">Snapshot</span><button id="refresh">↻ &nbsp;Refresh</button></header>
+<main data-agent="{{.Selected.Agent}}" data-number="{{.Selected.Number}}">
+<section><h2>Agents <small>{{len .Agents}}</small></h2>
+{{range .Agents}}<article><b>{{if .PinnedAt}}<i title="Pinned agent">◆</i> {{end}}{{.Handle}}</b> {{with .Workspace}}<small>{{.}}</small>{{end}}
+<dl><dt>Session</dt><dd>{{if .Session}}{{value .SessionTitle}}{{else}}No writer{{end}}</dd>
+<dt>Task</dt><dd>{{value .Task}}</dd>
+<dt>Observed</dt><dd class="status">{{value .Observed}}</dd></dl>
+{{if .TerminalTitle}}<small>Terminal · {{.TerminalTitle}}</small>{{end}}</article>
+{{else}}<p>No agents reported.</p>{{end}}
+<footer>Last reported status can lag a permission prompt. Before registration, trust prompts may be invisible.</footer></section>
+<section><h2>Threads <small>{{len .Threads}}</small></h2>
+<div class="counts">{{.Ready}} ready &nbsp; <i>◆</i> {{.Pins}} pins</div>
+{{range .Threads}}<a class="row" href="?agent={{.Agent}}&amp;number={{.Number}}" {{if eq .Ref $.Selected}}aria-current="true"{{end}}>
+<div class="meta">{{if .Pin}}<i title="Pinned by {{.Pin}}">◆</i> {{end}}{{.Agent}} #{{.Number}} <span class="{{.State}}">{{if .Ready}}Ready{{else}}{{.State}}{{end}}</span></div>
+<b>{{.Title}}</b>{{if .HoldsUp}}<small>Holds up {{len .HoldsUp}}</small>{{end}}</a>
+{{else}}<p>No open questions or pinned outcomes.</p>{{end}}</section>
+<section class="detail">{{if .Warning}}<p role="alert">{{.Warning}}</p>{{else}}{{with .Detail}}
+<div class="meta">{{.Thread.Agent}} #{{.Thread.Number}} · v{{.Thread.Version}} <span>{{.Thread.State}}</span></div>
+<h1>{{.Thread.Title}}</h1>
+{{with .WaitsOn}}<h3>Waits on</h3>{{if and .Agent .Number}}<a href="?agent={{.Agent}}&amp;number={{.Number}}">{{.Agent}} #{{.Number}}</a>{{else}}<p>{{.Text}}</p>{{end}}{{end}}
+{{range .Text}}<h3>{{.Name}}</h3><p>{{.Text}}</p>{{end}}
+{{if .Options}}<h3>Options</h3>{{range .Options}}<div class="option">{{if .Key}}<code>{{.Key}}</code>{{end}}{{value .Label}}</div>{{end}}{{end}}
+{{if .Context}}<h3>Context</h3>{{range .Context}}<p>{{.Text}}</p>{{end}}{{end}}
+{{with .Ruling}}<h3>Ruling · v{{.Version}}</h3><p>{{with .Choice}}{{.}} {{end}}{{with .Note}}{{.}} {{end}}{{with .Said}}{{.}}{{end}}</p>{{end}}
+{{with .Dropped}}<h3>Dropped</h3><p>{{with .Reason}}{{.}} {{end}}{{with .Said}}{{.}}{{end}}</p>{{end}}
+{{with .Outcome}}<h3>Outcome</h3><p>{{.}}</p>{{end}}
+{{if .Thread.HoldsUp}}<h3>Holds up</h3>{{range .Thread.HoldsUp}}<a href="?agent={{.Agent}}&amp;number={{.Number}}">{{.Agent}} #{{.Number}} ↗︎</a> {{end}}{{end}}
+{{else}}<p>Select a thread to inspect its card.</p>{{end}}{{end}}</section>
+</main></body></html>

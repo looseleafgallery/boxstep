@@ -1,6 +1,8 @@
 # Terminal host handoff
 
-Updated 2026-12-28T14:21Z.
+Updated 2026-12-28T23:11Z.
+
+- **BOX-32**. The side-by-side test pauses and kills the desktop reader while the TUI stays attached. Build `.boxstep-bin/desktop` from `./cmd/boxstep-desktop` to enable it.
 
 **BOX-35 (0.17.0)**: request bound role and launch plans. Copy the selected
 fingerprint into New before the roles response can be replaced. It is transient,

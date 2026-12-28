@@ -1,0 +1,94 @@
+{
+  "version": 1,
+  "pins": 2,
+  "agents": [
+    {
+      "handle": "atlas",
+      "workspace": "studio",
+      "session": "s1",
+      "session_title": "atlas-studio",
+      "terminal_title": "atlas-studio",
+      "observed": "working",
+      "pinned_at": 1
+    },
+    {
+      "handle": "iris",
+      "workspace": "studio",
+      "session": "s2",
+      "session_title": "Search paths",
+      "task": "Check index coverage",
+      "observed": "idle"
+    },
+    {
+      "handle": "delta",
+      "workspace": "studio",
+      "session": "s3",
+      "session_title": "Import checks",
+      "observed": "blocked"
+    },
+    { "handle": "lumen", "workspace": "sandbox", "session": null }
+  ],
+  "threads": [
+    {
+      "agent": "atlas",
+      "number": "12",
+      "title": "How long should we keep import history?",
+      "state": "asked",
+      "ready": true,
+      "version": 2,
+      "rev": 4,
+      "pin": "agent",
+      "holds_up": [{ "agent": "delta", "number": "3" }]
+    },
+    {
+      "agent": "iris",
+      "number": "8",
+      "title": "Include archived projects in search?",
+      "state": "asked",
+      "ready": true,
+      "version": 1,
+      "rev": 1,
+      "pin": "thread"
+    },
+    {
+      "agent": "delta",
+      "number": "3",
+      "title": "Schedule the first cleanup run",
+      "state": "blocked",
+      "version": 1,
+      "rev": 2
+    },
+    {
+      "agent": "atlas",
+      "number": "9",
+      "title": "Publish the migration guide",
+      "state": "ruled",
+      "version": 1,
+      "rev": 2
+    }
+  ],
+  "cards": [
+    {
+      "text": [
+        {
+          "name": "Why",
+          "text": "Teams use the history to investigate duplicate records. Keeping it indefinitely would double storage within a year."
+        }
+      ],
+      "options": [
+        { "key": "a", "label": "30 days · Covers a monthly review" },
+        { "key": "b", "label": "90 days · Covers a full quarter" }
+      ],
+      "context": [{ "text": "The audit log has its own retention policy." }]
+    },
+    {
+      "text": [{ "name": "Scope", "text": "Archived results would appear below active projects." }],
+      "options": [
+        { "key": "a", "label": "Include archived projects" },
+        { "key": "b", "label": "Only active projects" }
+      ]
+    },
+    { "waits_on": { "text": "atlas#12", "agent": "atlas", "number": "12" } },
+    { "ruling": { "choice": "Approved", "version": 1 } }
+  ]
+}

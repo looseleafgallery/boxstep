@@ -1,6 +1,8 @@
 # Inbox handoff
 
-Updated 2026-12-28T16:40Z.
+Updated 2026-12-28T23:11Z.
+
+- **BOX-32**. The optional observed overview reads a surface listing without reconciling it. See CARD.md and the isolated test in test_threads.py.
 
 - **BOX-29 / BOX-34**. The CLI holds the writer lock across the SQLite commit. Build the consult helper per README, then run `python3 -m unittest core/test_consult.py` and `go test -race ./internal/consult`. See CARD.md for the workspace allowlist.
 
