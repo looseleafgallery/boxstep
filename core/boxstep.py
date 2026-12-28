@@ -24,7 +24,7 @@ Usage:
   boxstep threads --json         every instance's threads
   boxstep waiting                how many threads wait on the operator, over every instance
   boxstep ready --json           what is ready for the operator, and what is pinned
-  boxstep overview --json        every thread and agent the operator is shown, as facts
+  boxstep overview [--observed] --json        every thread and agent the operator is shown, as facts
   boxstep card HANDLE N --json   one thread, whole, as facts
   boxstep line HANDLE N@V go|no|answer|discuss|drop --json [-- WORDS]
                                  the one line that says so to thread N as its version V put it, and
@@ -1184,10 +1184,10 @@ def _midnight():
     return time.mktime((t.tm_year, t.tm_mon, t.tm_mday, 0, 0, 0, 0, 0, -1))
 
 
-def overview():
+def overview(observed=False):
     """Every thread and agent the operator is shown, as facts, and what is pinned. It says what a
     thread is and since when; where a screen puts it is the screen's. What an agent's session is
-    doing is not in the store, so whoever shows this adds that.
+    doing is not in the store. Only the observed variant queries a surface.
     A query: it reads the store and never writes. It stands in for an event, StoreChanged: until
     the store says when it changed, whoever shows this asks again."""
     idx = index.read()
@@ -1200,18 +1200,33 @@ def overview():
         instance = idx["instances"][handle]
         held = index.writer(idx, handle)
         pinned = threads._seconds(index.pin_at(idx, handle))
-        asked, oldest = 0, None
+        count, oldest = 0, None
         for thread, row in _thread_rows(idx, handle, logs[handle], held_up):
             closed = None if threads.is_open(thread) else threads._seconds(thread["closed_at"])
             if not threads.is_open(thread) and row["pin"] != "thread" and not (closed is not None and closed >= today):
                 continue  # closed before today, and not a pinned outcome still to be seen
             if row["state"] == "asked":
-                asked += 1
+                count += 1
                 oldest = row["since"] if oldest is None else min(oldest, row["since"])
             out["threads"].append(row)
         if held or pinned is not None or not index.hidden(idx, handle):
             out["agents"].append({"handle": handle, "role": instance.get("role"), "session": held, "pinned_at": pinned,
-                                  "asked": asked, "asked_since": oldest, "workspace": instance.get("workspace")})
+                                  "asked": count, "asked_since": oldest, "workspace": instance.get("workspace")})
+    if observed:
+        # agent_rows also reconciles sessions and terminal links. This projection
+        # must never do either, even when the surface is missing.
+        panes = {}
+        for mod in asked(adapters()):
+            rows = mod.panes(os.environ) if hasattr(mod, "panes") else None
+            if rows is not None:
+                panes = {p["session_id"]: p for p in rows if p.get("session_id")}
+                break
+        for agent in out["agents"]:
+            sid = agent["session"]
+            pane = panes.get(sid, {})
+            session = idx["sessions"].get(sid, {})
+            agent.update(session_title=session.get("title"), terminal_title=pane.get("title"),
+                         task=None, observed=pane.get("status"))
     return out
 
 
@@ -1283,8 +1298,8 @@ def _thread_rows(idx, handle, log, held_up):
             "holds_up": held_up.get((handle, thread["number"]), [])}
 
 
-def cmd_overview():
-    print(json.dumps(overview()))
+def cmd_overview(observed=False):
+    print(json.dumps(overview(observed)))
     return 0
 
 
@@ -1541,8 +1556,8 @@ def main(argv):
         return cmd_waiting()
     if argv == ["ready", "--json"]:
         return cmd_ready()
-    if argv == ["overview", "--json"]:
-        return cmd_overview()
+    if argv in (["overview", "--json"], ["overview", "--observed", "--json"]):
+        return cmd_overview("--observed" in argv)
     if argv == ["inherited", "--json"]:
         return cmd_inherited()
     if argv[:1] == ["card"] and len(argv) == 4 and argv[3] == "--json":

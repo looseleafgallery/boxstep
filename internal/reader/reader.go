@@ -20,8 +20,17 @@ var (
 type Client struct{ Path string }
 
 func (c Client) Overview(ctx context.Context) (Overview, error) {
+	return c.overview(ctx, "overview")
+}
+
+// ObservedOverview adds last reported surface facts without reconciling sessions.
+func (c Client) ObservedOverview(ctx context.Context) (Overview, error) {
+	return c.overview(ctx, "overview", "--observed")
+}
+
+func (c Client) overview(ctx context.Context, args ...string) (Overview, error) {
 	var data Overview
-	if err := c.query(ctx, &data, "overview"); err != nil {
+	if err := c.query(ctx, &data, args...); err != nil {
 		return Overview{}, err
 	}
 	if data.Pins < 0 || data.Threads == nil || data.Agents == nil {

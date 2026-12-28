@@ -1069,6 +1069,25 @@ def panes(env):
             f.write("".join(json.dumps(e) + "\n" for e in events))
         return threads._seconds(then)
 
+    def test_observations_match_only_the_writer_and_do_not_reconcile(self):
+        self.start("s1")
+        before = self.index_doc()
+        self.env["BOXSTEP_ADAPTERS"] = self.tmp.name
+        surface = os.path.join(self.tmp.name, "surface")
+        os.mkdir(surface)
+        path = os.path.join(surface, "adapter.py")
+        for session, observed in [("s1", "working"), ("other", None)]:
+            with open(path, "w") as f:
+                f.write("NAME='sample'\ndef panes(env): return [dict(session_id=%r, title='dev', status='working')]\n" % session)
+            result = self.boxstep("overview", "--observed", "--json")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            agent, = json.loads(result.stdout)["agents"]
+            self.assertEqual(agent["observed"], observed)
+            self.assertEqual(agent["terminal_title"], "dev" if observed else None)
+            self.assertIsNone(agent["task"])
+            self.assertIsNone(agent["session_title"])
+            self.assertEqual(self.index_doc(), before)
+
     def test_the_overview_is_empty_in_an_empty_store_and_writes_nothing(self):
         self.assertEqual(self.overview(), {"version": 1, "pins": 0, "threads": [], "agents": []})
         self.assertFalse(os.path.exists(os.path.join(self.env["XDG_STATE_HOME"], "boxstep")))

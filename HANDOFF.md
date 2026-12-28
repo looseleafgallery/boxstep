@@ -1,6 +1,8 @@
 # boxstep handoff
 
-Updated 2026-12-28T16:40Z.
+Updated 2026-12-28T23:11Z.
+
+- **BOX-32**. Run `go run ./cmd/boxstep-desktop` for the demo or add `--live` for a local read-only browser window. See README.
 
 - **BOX-29 / BOX-34**. The opt-in workspace mailbox uses explicit CLI polling. See README and the core handoff. No automatic wake-up or TUI change.
 

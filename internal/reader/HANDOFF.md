@@ -1,6 +1,8 @@
 # Go reader handoff
 
-Updated 2026-12-27T17:05Z.
+Updated 2026-12-28T23:11Z.
+
+- **BOX-32**. ObservedOverview requests optional surface facts. The desktop preview uses explicit refresh, stable Ref selection and a revision check across queries. Test with `go test ./internal/reader ./cmd/boxstep-desktop`.
 
 ## State
 

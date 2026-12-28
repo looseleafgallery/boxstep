@@ -101,3 +101,16 @@ sys.exit(2)`)
 		t.Fatal(err)
 	}
 }
+
+func TestObservedOverview(t *testing.T) {
+	c := fixture(t, `assert sys.argv[1:] == ["overview","--observed","--json"]
+print('{"version":1,"threads":[],"agents":[{"handle":"a","session_title":"label","terminal_title":"label","observed":"working"}]}')`)
+	o, err := c.ObservedOverview(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := o.Agents[0]
+	if a.Task != nil || *a.SessionTitle != "label" || *a.TerminalTitle != "label" || *a.Observed != "working" {
+		t.Fatal(a)
+	}
+}
