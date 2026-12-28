@@ -150,7 +150,7 @@ allows reads, and moves from `answers/` into that same `answers/applied/` or `an
 ## The index and threads: `boxstep`
 
 Instances, sessions and threads: see `docs/agent-model.md` and `invariants.md`. The store is
-`$XDG_STATE_HOME/boxstep` (default `~/.local/state/boxstep`): `index.json`, and one append-only
+`$XDG_STATE_HOME/boxstep` (default `~/.local/state/boxstep`): `index.json`, the optional [mailbox](#consultations), and one append-only
 log per instance, `threads/<handle>/events.jsonl`. Nothing but `boxstep` reads or writes those.
 The terminal host, `boxstep-host` (`host/`), keeps files of its own there, which nothing
 else reads: `host.sock`, its socket, there while a host runs (`BOXSTEP_HOST_SOCKET` names
@@ -654,3 +654,56 @@ a receipt cannot replace the saved binding. These markers confer no authority.
 A restart compares the available offer to the saved one before the host hangs up
 the program. Changes after this check can still affect the harness as it opens the
 role file. A receipt describes the launch plan, not proof of the bytes read by a model.
+
+## Consultations
+
+Opt in per named workspace in `$XDG_CONFIG_HOME/boxstep/consultations.json`
+(default `~/.config/boxstep/consultations.json`). Each property is a workspace
+name and its value is an array of permitted instance handles, for example
+`{"lab":["one","two"]}`. Every pair on that list can consult. Each conversation
+is private to its two participants under the existing local session trust model.
+A process with the same OS privileges can impersonate a session or read its files.
+
+All commands require the caller's indexed, active writer and recorded workspace.
+The peer must belong to that workspace too, using the active writer or the last
+instance workspace while offline. Moving or removing either participant suspends
+access until both are eligible again. No command accepts a claimed sender.
+The only delivery mechanism is explicit polling.
+
+| Command after `boxstep consult` | Effect |
+|---|---|
+| `send HANDLE CID [--thread N@V]` | Open a request, optionally linking the requester's current open thread version. |
+| `receive` | Read all unacknowledged incoming messages, grouped by conversation creation order and then by sequence. |
+| `ack CID MID` | Acknowledge one incoming message. Repeating this is safe. |
+| `show CID` | Read the ordered exchange including acknowledged messages. |
+| `reply CID MID` | Either participant can clarify while open. |
+| `complete CID MID [--artifact REF]...` | The recipient supplies the final result. Up to 16 nonblank references of up to 1024 bytes each are opaque text. Boxstep never opens them. |
+| `cancel CID MID` | The requester withdraws the consultation with a reason. |
+
+Send, reply, complete and cancel read nonblank text from stdin (up to 64 KiB).
+Use stable IDs of 1–96 ASCII letters, digits, dots, hyphens or underscores,
+starting with a letter or digit. CID is unique in the workspace and doubles as
+the first MID. Other MIDs are unique within the exchange. Repeating an accepted
+action with the same ID, sender, kind, body and metadata returns the current
+conversation without appending. Conflicting reuse is refused. The first committed
+completion or cancellation wins. Acknowledgements and retries remain available.
+A consumer that crashes before ack sees the same message on its next receive
+and should reuse the same reply ID. This does not deduplicate external effects.
+
+Success returns JSON with version 1. Mutations and show return id, requester,
+recipient, optional thread and messages. Message fields are id, sequence (from 1),
+kind, from, to, text, acknowledged and optional artifacts. Receive returns a
+messages array of envelopes with conversation, requester, message, thread and
+thread_status. Show also reports thread_status. A link is current, stale, missing
+or closed, or the status is null when unlinked. A stale or missing link cannot
+open a new request. Changes never retarget an existing link. Only its reference
+and status are shared. Message text never rules, closes, blocks or proposes a
+thread, changes readiness or enters a terminal. Invalid usage exits 2 and
+policy or lifecycle refusal exits 3.
+
+Boxstep owns `consultations/v1.sqlite3` under the state directory. A row holds
+one exchange, including acknowledgement flags, keyed by workspace and CID.
+The CLI holds the index lock from writer validation through SQLite commit.
+The Go helper evaluates transitions in memory. No mailbox content goes into
+the index, hook output or thread log. The pilot retains history locally without
+automatic expiry. Disabling the feature leaves pending requests on disk.

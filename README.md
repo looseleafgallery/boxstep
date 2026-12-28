@@ -202,3 +202,37 @@ Run `boxstep resolve role.json --profile direct --json` to inspect a local snaps
 and its standard revisions. Add `--harness NAME` to check required capabilities.
 See the [file format and example](core/CARD.md#portable-role-preview).
 This command leaves installed roles and running sessions untouched.
+
+### Try a local consultation
+
+Use two instances in the same named workspace. Find their handles with
+`boxstep agents --json`. Run `./install.sh` with Go 1.22+ or build just the helper
+from this checkout with `go build -o .boxstep-bin/consult ./cmd/boxstep-consult`.
+
+In `~/.config/boxstep/consultations.json` (or under `$XDG_CONFIG_HOME`), list the
+handles allowed to exchange messages in each workspace. For example, the two
+participants below share the workspace `lab`.
+
+```json
+{"lab": ["one", "two"]}
+```
+
+From the current writer of `one`, choose a stable request ID and send the question.
+
+```sh
+echo 'Which unit should we use?' | boxstep consult send two units-1
+```
+
+From the current writer of `two`, even after a restart, read and answer it.
+
+```sh
+boxstep consult receive
+echo 'Use meters.' | boxstep consult complete units-1 answer-1
+boxstep consult ack units-1 units-1
+```
+
+Back in `one`, run `boxstep consult receive`, then `boxstep consult ack units-1 answer-1`.
+A receipt only stops redelivery. Keep the same IDs and text when retrying.
+No command starts or wakes an agent. Only an explicit proposal creates an operator
+question. See the [mailbox contract](core/CARD.md#consultations) for discussion,
+cancellation, versioned thread links and storage.

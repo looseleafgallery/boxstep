@@ -85,11 +85,12 @@ print(p[0].get("plugin_root") or "")' 2>/dev/null)
     fi
 }
 
-# Identity support is opt-in. A checkout without Go still runs unconfigured agents.
+# Named identities and consultations are optional. Native agents also run without Go.
 if command -v go >/dev/null 2>&1 && go env GOVERSION >/dev/null 2>&1; then
     (cd "$HERE" && go build -o .boxstep-bin/identity ./cmd/boxstep-identity) || err "could not build the Git identity helper"
+    (cd "$HERE" && go build -o .boxstep-bin/consult ./cmd/boxstep-consult) || err "could not build the consultation helper"
 else
-    say "skipped" "Go unavailable; named Git identities need the helper (see README)"
+    say "skipped" "Go unavailable; named Git identities and consultations need the helpers (see README)"
 fi
 
 mkdir -p "$BIN" "$HOOKS_DEST"
