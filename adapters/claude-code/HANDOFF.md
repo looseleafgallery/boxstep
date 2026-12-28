@@ -1,6 +1,8 @@
 # Claude Code adapter handoff
 
-Updated 2026-12-28T14:21Z.
+Updated 2026-12-28T15:11Z.
+
+- **BOX-33**. The adapter declares repo.read support for portable previews. Actual permissions remain session-specific.
 
 **BOX-35**: role_revision hashes the installed role file, following symlinks.
 It does not cover settings, hook-loaded standards or model aliases resolved elsewhere.

@@ -44,6 +44,50 @@ def caller_session(env): return env.get("TEST_SESSION")
     def new(self, selector, refused=False):
         return self.cli("launch", "--role", selector, "--in", self.home, "--json", refused=refused)
 
+    def test_portable_snapshot(self):
+        self.harness("a", "local", ["native"], ["repo.read"])
+        self.harness("b", "other", ["different"])
+        path = self.home / "snapshot.json"
+        data = {"version": 1, "role": "cartographer", "instructions": "Review maps.",
+                "requires": ["repo.read"], "standards": [{"name": "scale", "text": "Use meters."}],
+                "profiles": {"direct": {"model": "large", "effort": "high"},
+                             "dispatched": {"model": "small", "effort": "low"}}}
+
+        def resolve(profile="direct", harness="local", refused=False):
+            path.write_text(json.dumps(data))
+            return self.cli("resolve", path, "--profile", profile, "--harness", harness, "--json", refused=refused)
+
+        first = resolve()
+        self.assertEqual(first, resolve())
+        self.assertEqual(first["defaults"], data["profiles"]["direct"])
+        self.assertEqual(resolve("dispatched")["defaults"], data["profiles"]["dispatched"])
+        self.assertIn("other lacks repo.read", resolve(harness="other", refused=True))
+        self.assertIn("missing portable profile", resolve("unknown", refused=True))
+        data["standards"][0]["text"] = "Use feet."
+        changed = resolve()
+        self.assertEqual({k for k in first if first[k] != changed[k]}, {"revision", "standards"})
+        self.assertNotEqual(first["standards"][0]["revision"], changed["standards"][0]["revision"])
+        self.assertEqual(self.new("native")["run"], ["local", "native", "native"])
+
+    def test_portable_data_cannot_configure_execution(self):
+        path = self.home / "snapshot.json"
+        marker = self.home / "executed"
+        command = "touch " + str(marker)
+        data = {"version": 1, "role": "sample", "instructions": command,
+                "requires": [], "standards": [], "profiles": {"direct": {"model": "x", "effort": "y"}}}
+        args = ("resolve", path, "--profile", "direct", "--json")
+        path.write_text(json.dumps(data))
+        self.assertEqual(self.cli(*args)["role"], "sample")
+        for obj, key in [(data, "command"), (data, "identity"), (data, "capabilities"),
+                         (data["profiles"]["direct"], "credentials"), (data, "path")]:
+            obj[key] = command
+            path.write_text(json.dumps(data))
+            self.cli(*args, refused=True)
+            del obj[key]
+        path.write_text('{"role":"shadow",' + json.dumps(data)[1:])
+        self.assertIn("duplicate", self.cli(*args, refused=True))
+        self.assertFalse(marker.exists())
+
     def test_order_independent_and_qualified_only_on_collision(self):
         for first, second in (("left", "right"), ("right", "left")):
             self.harness("a", first, ["sample"])

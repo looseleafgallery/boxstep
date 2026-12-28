@@ -582,6 +582,48 @@ An adapter may supply `role_revision(env, role)` to read the installed definitio
 A null revision supports legacy adapters but cannot detect content changes. The profile
 is an adapter-reported key, not a Git identity. Requirements are compared as a set.
 
+### Portable role preview
+
+`boxstep resolve FILE --profile NAME [--harness NAME] --json` reads a local UTF-8 JSON
+snapshot up to 1 MiB. Example input follows.
+
+```json
+{
+  "version": 1,
+  "role": "cartographer",
+  "instructions": "Review maps.",
+  "standards": [{"name": "scale", "text": "Use meters."}],
+  "requires": ["repo.read"],
+  "profiles": {
+    "direct": {"model": "large", "effort": "high"},
+    "dispatched": {"model": "small", "effort": "low"}
+  }
+}
+```
+
+All fields shown are required, with at least the requested profile. The two lists
+may be empty. Names, model and effort use the adapter key syntax above. Instructions
+and standard text are nonblank strings. Unknown fields, duplicate keys, repeated
+standard names and unsupported versions fail with exit 3 and no report.
+
+The v1 report contains role, role_revision, ordered standards (name and revision),
+selected profile, its defaults, sorted unique requires and an effective revision.
+Text revisions are SHA-256 of decoded UTF-8 text. The effective revision is SHA-256
+of compact, key-sorted JSON of those report fields including version, before adding
+revision and optional harness. Other profiles do not affect it. Compare two reports
+with `diff -u` after re-exporting to see which standards changed.
+
+With --harness, the named local launch adapter must declare every requirement in
+CAPABILITIES or resolution refuses with exit 3. Without it no adapter is loaded.
+The check compares advertised support only. It cannot establish session permissions
+or model availability. Snapshot content is data. Boxstep runs no provider, follows
+no references and grants no tools or credentials. Model and effort are descriptive.
+
+This preview leaves the native picker, installation, launch bindings and store alone.
+A second live harness integration is still missing. The catalog tests use a fake
+second adapter to exercise rejection. Launching a snapshot would require a trusted
+harness implementation to consume the exact resolved instructions and standards.
+
 ### Launch bindings
 
 A binding records source, native role, harness, profile, revision and sorted required

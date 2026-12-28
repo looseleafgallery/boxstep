@@ -195,3 +195,10 @@ session, pins one thread and checks both directions of the dependency.
 
     go build -o .boxstep-bin/identity ./cmd/boxstep-identity
     python3 -m unittest core/test_catalog.py core/test_identity.py core/test_inbox.py core/test_index.py core/test_threads.py core/test_answers.py core/test_ui.py adapters/claude-code/test_herdr_answers_guard.py adapters/claude-code/test_adapter.py adapters/claude-code/test_measure_hooks.py adapters/herdr/test_adapter.py adapters/boxstep/test_adapter.py test_install.py host/test_host.py
+
+### Preview a portable role
+
+Run `boxstep resolve role.json --profile direct --json` to inspect a local snapshot
+and its standard revisions. Add `--harness NAME` to check required capabilities.
+See the [file format and example](core/CARD.md#portable-role-preview).
+This command leaves installed roles and running sessions untouched.

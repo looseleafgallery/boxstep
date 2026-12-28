@@ -1,6 +1,8 @@
 # Inbox handoff
 
-Updated 2026-12-28T14:21Z.
+Updated 2026-12-28T15:11Z.
+
+- **BOX-33**. Use `boxstep resolve FILE --profile NAME --json` to compare snapshots. The optional harness check uses local capabilities only. Test with `python3 -m unittest core/test_catalog.py`.
 
 - Adapter discovery reads source directly so timestamp-cached bytecode cannot hide revision changes. Missing executables retain the host diagnostic during preflight.
 

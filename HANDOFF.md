@@ -1,6 +1,8 @@
 # boxstep handoff
 
-Updated 2026-12-28T14:21Z.
+Updated 2026-12-28T15:11Z.
+
+- **BOX-33**. See core/CARD.md for the read-only portable role preview. Native launches are unchanged.
 
 - **BOX-35**: the host checks the selected offer at launch and the saved binding before
   restart. See `boxstep binding HANDLE --json`, `core/CARD.md` and the host handoff.
