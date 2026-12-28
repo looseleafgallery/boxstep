@@ -1,6 +1,11 @@
 # Terminal host handoff
 
-Updated 2026-12-28T13:31Z.
+Updated 2026-12-28T14:21Z.
+
+**BOX-35 (0.17.0)**: request bound role and launch plans. Copy the selected
+fingerprint into New before the roles response can be replaced. It is transient,
+like the folder choice. The core wraps the argv so only that child carries its
+receipt. The BOX-31 picker test now also exercises restart and definition drift.
 
 ## State
 

@@ -28,13 +28,14 @@ Usage:
   boxstep line HANDLE N@V go|no|answer|discuss|drop --json [-- WORDS]
                                  the one line that says so to thread N as its version V put it, and
                                  the session to type it into; from a terminal only, and it types nothing
-  boxstep launch HANDLE [--again] --json
+  boxstep launch HANDLE [--again] [--bound] --json
                                  what starts a session for an agent that has none, and where; it
                                  starts nothing. With --again, for one whose session is to be ended first
-  boxstep launch --role ROLE --in FOLDER [--identity NAME] --json
+  boxstep launch --role ROLE --in FOLDER [--identity NAME] [--expect DIGEST] [--bound] --json
                                  the same for a new session in a role, in a folder
   boxstep identity --help     list, preview, inspect or bind Git attribution
-  boxstep roles --json           the roles a session can be started in here
+  boxstep binding HANDLE [--confirm FINGERPRINT] --json
+  boxstep roles [--bound] --json           the roles a session can be started in here
   boxstep inherited --json       the environment's variables that say which pane a caller is in
   boxstep pin HANDLE [N]         pins an agent, or its thread N; from a terminal only
   boxstep unpin HANDLE [N]       ends that pin
@@ -60,6 +61,7 @@ import unicodedata
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 sys.path.insert(0, HERE)
+import binding  # noqa: E402
 import catalog  # noqa: E402
 import identity  # noqa: E402
 import index  # noqa: E402
@@ -75,7 +77,11 @@ def adapters():
     for path in sorted(glob.glob(os.path.join(ADAPTERS, "*", "adapter.py"))):
         spec = importlib.util.spec_from_file_location("boxstep_adapter_%d" % len(found), path)
         module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
+        # A same-size edit within one second can leave timestamp-based bytecode
+        # looking current. Preflight must see the adapter on disk.
+        with open(path, "rb") as source:
+            code = compile(source.read(), path, "exec", dont_inherit=True)
+        exec(code, vars(module))
         found.append(module)
     return found
 
@@ -387,6 +393,7 @@ def hooked(mods, mod, events):
                     reconcile(idx, mods, surface)
                 told(index.session_started(idx, dict(ev, placement=place, workspace=workspace, meant=meant, meant_new=meant_new, **(proc or {}))))
                 identity.record(idx, ev)
+                binding.record(idx, ev)
                 noted(surface, place, ev["session_id"])
                 if place is None and surface and not (idx["sessions"].get(ev["session_id"]) or {}).get("placement"):
                     reconcile(idx, mods, surface)  # the surface may say where it is shown
@@ -795,7 +802,7 @@ def tell(mods, row, verb):
 
 
 def harness_roles(mods):
-    return catalog.names(mods)
+    return catalog.selectors(catalog.discover(mods))
 
 
 def name_in(role, path):
@@ -1342,7 +1349,7 @@ def cmd_card(handle, number):
 LAUNCH_VERSION = 1
 
 
-def launch(mods, handle, again=False):
+def launch(mods, handle, again=False, bound=False):
     """What starts a session for an instance that has none, or with `again` for one whose session the
     caller ends before it runs this: the command, and where it runs. It is
     called what its last session was, and runs in the instance's workspace, or else in the folder
@@ -1353,7 +1360,7 @@ def launch(mods, handle, again=False):
     if index.writer(idx, handle) and not again:
         raise threads.Refused("a session is running in %s" % handle)
     last = idx["sessions"].get(index.last_session(idx, handle)) or {}
-    selected = catalog.select(mods, instance["role"], previous=last.get("harness"))
+    selected = binding.resolve(mods, idx, handle)
     workspace = instance.get("workspace")
     folder = ((idx.get("workspaces") or {}).get(workspace) or {}).get("folder")
     if not folder:
@@ -1367,10 +1374,11 @@ def launch(mods, handle, again=False):
     executable, args = selected.adapter.launch(instance["role"], handle if name.startswith("-") else name)
     plan = {"version": LAUNCH_VERSION, "handle": handle, "run": [executable, *args],
             "workspace": workspace, "folder": os.path.realpath(folder)}
+    plan = binding.prepare(plan, selected, instance.get("binding"), bound)
     return identity.prepare(plan, instance.get("git_identity"))
 
 
-def launch_new(mods, role, folder, explicit=None):
+def launch_new(mods, role, folder, explicit=None, bound=False, expected=None):
     """What starts a new session in a role, in a folder. Raises Refused. Which instance it is in is
     decided when it starts: a new one, when the surface says that is what was asked for."""
     selected = catalog.select(mods, role)
@@ -1381,23 +1389,24 @@ def launch_new(mods, role, folder, explicit=None):
     executable, args = selected.adapter.launch(role, name_in(role, path))
     plan = {"version": LAUNCH_VERSION, "handle": None, "run": [executable, *args],
             "workspace": None, "folder": path}
+    plan = binding.prepare(plan, selected, None, bound, expected)
     return identity.prepare(plan, explicit=explicit)
 
 
-def cmd_launch_new(role, folder, explicit=None):
+def cmd_launch_new(role, folder, explicit=None, bound=False, expected=None):
     try:
-        print(json.dumps(launch_new(adapters(), role, folder, explicit)))
+        print(json.dumps(launch_new(adapters(), role, folder, explicit, bound, expected)))
     except threads.Refused as e:
         return refused(e)
     return 0
 
 
-def cmd_launch(handle, again=False):
+def cmd_launch(handle, again=False, bound=False):
     if handle not in index.read()["instances"]:
         print("boxstep: there is no agent called %s" % handle, file=sys.stderr)
         return 1
     try:
-        print(json.dumps(launch(adapters(), handle, again)))
+        print(json.dumps(launch(adapters(), handle, again, bound)))
     except threads.Refused as e:
         return refused(e)
     return 0
@@ -1524,9 +1533,28 @@ def main(argv):
         return cmd_inherited()
     if argv[:1] == ["card"] and len(argv) == 4 and argv[3] == "--json":
         return cmd_card(argv[1], argv[2])
-    if argv == ["roles", "--json"]:
+    if argv[:1] == ["binding"] and argv[-1:] == ["--json"]:
+        mods = adapters()
         try:
-            result = {"version": 1, "roles": harness_roles(adapters())}
+            if len(argv) == 3:
+                result = binding.inspect(mods, index.read(), argv[1])
+            elif len(argv) == 5 and argv[2] == "--confirm":
+                if first(mods, "caller_session", os.environ)[0]:
+                    return refused("only the operator can confirm a binding")
+                with index.changing() as idx:
+                    result = binding.inspect(mods, idx, argv[1], argv[3])
+            else:
+                return 2
+            print(json.dumps(result))
+            return 0
+        except threads.Refused as e:
+            return refused(e)
+    if argv in (["roles", "--json"], ["roles", "--bound", "--json"]):
+        try:
+            rows = catalog.discover(adapters())
+            result = {"version": 1, "roles": catalog.selectors(rows)}
+            if "--bound" in argv:
+                result["fingerprints"] = [binding.fingerprint(binding.describe(row)) for row in rows]
             if os.path.lexists(identity.config()):
                 result["identities"] = identity.query("list")
         except threads.Refused as e:
@@ -1540,15 +1568,20 @@ def main(argv):
             return 0
         except threads.Refused as e:
             return refused(e)
-    if (argv[:2] == ["launch", "--role"] and len(argv) == 8 and argv[3] == "--in"
-            and argv[5] == "--identity" and argv[7] == "--json"):
-        return cmd_launch_new(argv[2], argv[4], argv[6])
-    if argv[:2] == ["launch", "--role"] and len(argv) == 6 and argv[3] == "--in" and argv[5] == "--json":
-        return cmd_launch_new(argv[2], argv[4])
-    if argv[:1] == ["launch"] and len(argv) == 3 and argv[2] == "--json" and not argv[1].startswith("-"):
-        return cmd_launch(argv[1])
-    if argv[:1] == ["launch"] and len(argv) == 4 and argv[2:] == ["--again", "--json"] and not argv[1].startswith("-"):
-        return cmd_launch(argv[1], again=True)
+    if argv[:1] == ["launch"] and argv[-1:] == ["--json"]:
+        args = argv[1:-1]
+        bound = args[-1:] == ["--bound"]
+        if bound:
+            args.pop()
+        expected = None
+        if bound and args[-2:-1] == ["--expect"]:
+            expected = args[-1]
+            args = args[:-2]
+        if args[:1] == ["--role"] and len(args) in (4, 6) and args[2] == "--in":
+            if len(args) == 4 or args[4] == "--identity":
+                return cmd_launch_new(args[1], args[3], args[5] if len(args) == 6 else None, bound, expected)
+        if expected is None and args and not args[0].startswith("-") and args[1:] in ([], ["--again"]):
+            return cmd_launch(args[0], again=len(args) == 2, bound=bound)
     if argv[:1] == ["line"]:
         return cmd_line(argv[1:])
     if (argv[:1] in (["pin"], ["unpin"]) and len(argv) in (2, 3)) or (argv[:1] == ["seen"] and len(argv) == 3):

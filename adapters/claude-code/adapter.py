@@ -3,6 +3,7 @@ process a session runs in and what session it came from.
 
 Register `boxstep hook claude-code` for SessionStart, UserPromptSubmit and SessionEnd.
 """
+import hashlib
 import json
 import os
 import re
@@ -105,10 +106,22 @@ def typed(prompt):
 ROLE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
 
 
+def role_folder(env):
+    return os.path.join(env.get("CLAUDE_CONFIG_DIR") or os.path.join(env.get("HOME") or os.path.expanduser("~"), ".claude"), "agents")
+
+
+def role_revision(env, role):
+    """Fingerprint the installed role file, including any local override."""
+    if not ROLE.fullmatch(role):
+        raise ValueError("invalid role")
+    with open(os.path.join(role_folder(env), role + ".md"), "rb") as f:
+        return hashlib.sha256(f.read()).hexdigest()
+
+
 def roles(env):
     """The roles a session can be started in: the agent files in Claude Code's own folder.
     INVARIANT: a role is plain letters, digits, - and _, since it is typed at a shell."""
-    folder = os.path.join(env.get("CLAUDE_CONFIG_DIR") or os.path.join(env.get("HOME") or os.path.expanduser("~"), ".claude"), "agents")
+    folder = role_folder(env)
     try:
         names = [name[:-3] for name in os.listdir(folder) if name.endswith(".md")]
     except OSError:

@@ -1,6 +1,10 @@
 # Claude Code adapter handoff
 
-Updated 2026-12-27T17:05Z.
+Updated 2026-12-28T14:21Z.
+
+**BOX-35**: role_revision hashes the installed role file, following symlinks.
+It does not cover settings, hook-loaded standards or model aliases resolved elsewhere.
+The adapter still launches the role by name.
 
 The Go test in `reader_test.go` uses synthetic start and end hooks to exercise the real CLI
 in an isolated home. It changes no adapter behavior. See `internal/reader/HANDOFF.md`.

@@ -259,6 +259,7 @@ const New = struct {
     by_key: bool = true,
     /// What is to start: a role, or a shell.
     what: list_zig.Id = .{},
+    fingerprint: [64:0]u8 = @splat(0),
     choosing_identity: bool = false,
     identity: list_zig.Id = .{},
     home: sys.Path = .{},
@@ -494,7 +495,7 @@ const LaunchFact = struct {
 const launch_version = 1;
 
 /// What `boxstep roles --json` says: the roles a session can be started in.
-const RolesFact = struct { version: u32 = 0, roles: []const []const u8 = &.{}, identities: []const []const u8 = &.{} };
+const RolesFact = struct { version: u32 = 0, roles: []const []const u8 = &.{}, identities: []const []const u8 = &.{}, fingerprints: []const []const u8 = &.{} };
 const roles_version = 1;
 
 /// How long an agent may be quiet, in ms, with an answer it was sent not in the store.
@@ -2314,6 +2315,14 @@ const Host = struct {
             },
             .role, .shell => {
                 list_zig.acted(&self.list_state[@backingInt(kind)]);
+                if (row.id.tag == .role) {
+                    const facts = (self.roles orelse return).value;
+                    for (facts.roles, facts.fingerprints) |role, digest| {
+                        if (!std.mem.eql(u8, role, row.id.text())) continue;
+                        @memcpy(self.new.fingerprint[0..64], digest);
+                        break;
+                    } else return;
+                }
                 self.new.what = row.id;
                 self.new.identity = .{};
                 if (row.id.tag == .role and self.hasIdentities()) {
@@ -2355,8 +2364,8 @@ const Host = struct {
         if (self.starting != null or one.agent.len == one.agent.key.len) return;
         var handle: [64:0]u8 = @splat(0);
         @memcpy(handle[0..one.agent.len], one.agent.text());
-        const first = [_:null]?[*:0]const u8{ "boxstep", "launch", &handle, "--json" };
-        const again = [_:null]?[*:0]const u8{ "boxstep", "launch", &handle, "--again", "--json" };
+        const first = [_:null]?[*:0]const u8{ "boxstep", "launch", &handle, "--bound", "--json" };
+        const again = [_:null]?[*:0]const u8{ "boxstep", "launch", &handle, "--again", "--bound", "--json" };
         const slot = self.running(.launch);
         slot.* = self.start(if (one.again > 0) &again else &first);
         if (slot.* == null) return self.sayNotStarted(one.agent.text(), "the host could not run boxstep", if (one.again > 0) .kept else .none);
@@ -2563,7 +2572,8 @@ const Host = struct {
             return;
         }
         const parsed = std.json.parseFromSlice(RolesFact, alloc, job.said.slice(), .{ .ignore_unknown_fields = true, .allocate = .alloc_always }) catch return;
-        if (parsed.value.version != roles_version) return parsed.deinit();
+        if (parsed.value.version != roles_version or parsed.value.fingerprints.len != parsed.value.roles.len) return parsed.deinit();
+        for (parsed.value.fingerprints) |digest| if (digest.len != 64) return parsed.deinit();
         if (self.roles) |old| old.deinit();
         self.roles = parsed;
         self.roles_failed = false;
@@ -2715,11 +2725,11 @@ const Host = struct {
         }
         var role: [64:0]u8 = @splat(0);
         @memcpy(role[0..what.len], what.text());
-        const argv = [_:null]?[*:0]const u8{ "boxstep", "launch", "--role", &role, "--in", real, "--json" };
+        const argv = [_:null]?[*:0]const u8{ "boxstep", "launch", "--role", &role, "--in", real, "--expect", &self.new.fingerprint, "--bound", "--json" };
         const choice = self.new.identity;
         var ref: [64:0]u8 = @splat(0);
         @memcpy(ref[0..choice.len], choice.text());
-        const selected = [_:null]?[*:0]const u8{ "boxstep", "launch", "--role", &role, "--in", real, "--identity", &ref, "--json" };
+        const selected = [_:null]?[*:0]const u8{ "boxstep", "launch", "--role", &role, "--in", real, "--identity", &ref, "--expect", &self.new.fingerprint, "--bound", "--json" };
         const slot = self.running(.launch);
         slot.* = if (choice.tag == .identity) self.start(&selected) else self.start(&argv);
         if (slot.* == null) return self.sayNotStarted(what.text(), "the host could not run boxstep", .none);
@@ -3521,7 +3531,7 @@ const Host = struct {
         }
         if (self.roles_due and self.running(.roles).* == null) {
             self.roles_due = false;
-            const argv = [_:null]?[*:0]const u8{ "boxstep", "roles", "--json" };
+            const argv = [_:null]?[*:0]const u8{ "boxstep", "roles", "--bound", "--json" };
             const slot = self.running(.roles);
             slot.* = self.start(&argv);
             if (slot.* == null) self.roles_failed = true;
