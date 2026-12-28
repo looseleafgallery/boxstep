@@ -1,9 +1,11 @@
 # boxstep handoff
 
-Updated 2026-12-27T16:41Z.
+Updated 2026-12-27T17:05Z.
 
 ## State
 
+- **BOX-28, reading from Go**: `internal/reader` consumes overview and card v1 through the CLI.
+  `cmd/boxstep-read` is a diagnostic for the next client. See `internal/reader/HANDOFF.md`.
 - **Presentation has begun** (2026-12-14T19:36Z): the TUI is designed as nine tickets, BOX-12 to BOX-20,
   and the operator ruled that the host draws every screen; `core/ui.py` stays as it is until
   the host's screens replace it. BOX-12, the status row, is built: where you are on the

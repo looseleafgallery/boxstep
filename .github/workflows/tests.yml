@@ -13,6 +13,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: go test -count=1 ./...
       # Zig from PyPI, pinned: the host in host/ is built first so its end-to-end tests run
       - run: python3 -m venv "$RUNNER_TEMP/zig" && "$RUNNER_TEMP/zig/bin/pip" install ziglang==0.17.1
       - run: cd host && "$RUNNER_TEMP/zig/bin/python" -m ziglang fmt --check src build.zig && "$RUNNER_TEMP/zig/bin/python" -m ziglang build && "$RUNNER_TEMP/zig/bin/python" -m ziglang build test

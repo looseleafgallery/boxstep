@@ -1,6 +1,9 @@
 # Claude Code adapter handoff
 
-Updated 2026-12-27T16:43Z.
+Updated 2026-12-27T17:05Z.
+
+The Go test in `reader_test.go` uses synthetic start and end hooks to exercise the real CLI
+in an isolated home. It changes no adapter behavior. See `internal/reader/HANDOFF.md`.
 
 ## adapter.py: the index hook
 

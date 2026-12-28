@@ -104,6 +104,24 @@ out a branch without a file removes it. The host is a program that has to be bui
 builds it, and a host that is running becomes the new one with its terminals, their screens and
 your window kept. A build that fails leaves the host as it was, and says so.
 
+## Read from Go
+
+With Go 1.22 or later and Python 3, from the repo root:
+
+    go test -count=1 ./...
+    go run ./cmd/boxstep-read -cli ./core/boxstep.py
+    go run ./cmd/boxstep-read -cli ./core/boxstep.py sample 1
+
+The last two read your current overview and one card. Replace `sample 1` with a handle and
+number from the overview. Omit `-cli` to use the installed `boxstep`. No host is needed.
+The command is a diagnostic, not a new wire format. The [CLI contract](core/CARD.md) still
+owns both JSON shapes.
+
+To see a thread survive its session without touching your own data, run
+`go test -count=1 -v ./adapters/claude-code -run TestReaderAfterSessionEnd`.
+It creates two linked threads through the real CLI in a temporary home, ends the
+session, pins one thread and checks both directions of the dependency.
+
 ## Tests
 
     python3 -m unittest core/test_inbox.py core/test_index.py core/test_threads.py core/test_answers.py core/test_ui.py adapters/claude-code/test_herdr_answers_guard.py adapters/claude-code/test_adapter.py adapters/claude-code/test_measure_hooks.py adapters/herdr/test_adapter.py adapters/boxstep/test_adapter.py test_install.py host/test_host.py
