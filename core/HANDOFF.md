@@ -1,6 +1,8 @@
 # Inbox handoff
 
-Updated 2026-12-28T15:11Z.
+Updated 2026-12-28T16:40Z.
+
+- **BOX-29 / BOX-34**. The CLI holds the writer lock across the SQLite commit. Build the consult helper per README, then run `python3 -m unittest core/test_consult.py` and `go test -race ./internal/consult`. See CARD.md for the workspace allowlist.
 
 - **BOX-33**. Use `boxstep resolve FILE --profile NAME --json` to compare snapshots. The optional harness check uses local capabilities only. Test with `python3 -m unittest core/test_catalog.py`.
 

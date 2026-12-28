@@ -12,6 +12,7 @@ Usage:
   boxstep hook ADAPTER        a harness adapter's hook entry: its hook input on stdin
   boxstep item-hash HANDLE N [--version V]
                               the hash of thread N's headline in HANDLE's instance
+  boxstep consult --help         exchange messages with a permitted instance in this workspace
   boxstep propose [--thread N]   a new thread from a JSON item on stdin; prints its number.
                                  With --thread, a new version of one not yet ruled on
   boxstep context N              adds the text on stdin to thread N
@@ -1491,6 +1492,17 @@ def cmd_pin(verb, handle, number=None):
 
 
 def main(argv):
+    if argv[:1] == ["consult"]:
+        import consult
+        args = consult.parse(argv[1:])
+        text = stdin_text() if args.kind in ("send", "reply", "complete", "cancel") else ""
+        sid, _ = first(adapters(), "caller_session", os.environ)
+        try:
+            result = consult.command(args, sid, text)
+        except (threads.Refused, index.Contended, index.Unplaced) as error:
+            return refused(error)
+        print(json.dumps(dict(result, version=1)))
+        return 0
     if argv[:1] == ["hook"] and len(argv) == 2:
         # A hook must never fail the session it runs in: errors go to a log.
         try:

@@ -1,6 +1,8 @@
 # boxstep handoff
 
-Updated 2026-12-28T15:11Z.
+Updated 2026-12-28T16:40Z.
+
+- **BOX-29 / BOX-34**. The opt-in workspace mailbox uses explicit CLI polling. See README and the core handoff. No automatic wake-up or TUI change.
 
 - **BOX-33**. See core/CARD.md for the read-only portable role preview. Native launches are unchanged.
 
