@@ -1,0 +1,118 @@
+"""BOX-30 exercises the public CLI against two disposable harnesses, without a role repo."""
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+CLI = Path(__file__).resolve().with_name("boxstep.py")
+
+
+class CatalogTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.home = Path(tmp.name).resolve()
+        self.adapters = self.home / "adapters"
+        self.env = {"HOME": str(self.home), "BOXSTEP_ADAPTERS": str(self.adapters),
+                    "XDG_STATE_HOME": str(self.home / "state"), "PATH": os.defpath}
+
+    def harness(self, dirname, name, roles, capabilities=()):
+        folder = self.adapters / dirname
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "adapter.py").write_text(f"""
+NAME = {name!r}
+CAPABILITIES = {capabilities!r}
+def roles(env): return {roles!r}
+def launch(role, name): return NAME, [role, name]
+def hook_events(payload): return [dict(payload, harness=NAME)]
+def caller_session(env): return env.get("TEST_SESSION")
+""")
+
+    def cli(self, *args, event=None, refused=False):
+        p = subprocess.run([sys.executable, "-B", CLI, *args], env=self.env, capture_output=True,
+                           text=True, input=json.dumps(event) if event else None, timeout=10)
+        self.assertEqual(p.returncode, 3 if refused else 0, p.stderr)
+        if refused:
+            self.assertEqual(p.stdout, "")
+            return p.stderr
+        return json.loads(p.stdout) if "--json" in args else p.stdout
+
+    def new(self, selector, refused=False):
+        return self.cli("launch", "--role", selector, "--in", self.home, "--json", refused=refused)
+
+    def test_order_independent_and_qualified_only_on_collision(self):
+        for first, second in (("left", "right"), ("right", "left")):
+            self.harness("a", first, ["sample"])
+            self.harness("b", second, ["sample"])
+            self.assertEqual(self.cli("roles", "--json"),
+                             {"version": 1, "roles": ["left:sample", "right:sample"]})
+            self.assertIn("choose left:sample or right:sample", self.new("sample", refused=True))
+            for source in ("left", "right"):
+                self.assertEqual(self.new(source + ":sample")["run"], [source, "sample", "sample"])
+            self.assertIn("missing:sample", self.new("missing:sample", refused=True))
+
+    def test_unique_legacy_responses(self):
+        self.harness("a", "left", ["sample"])
+        self.assertEqual(self.cli("roles", "--json"), {"version": 1, "roles": ["sample"]})
+        expected = {"version": 1, "run": ["left", "sample", "sample"], "handle": None,
+                    "workspace": None, "folder": str(self.home)}
+        self.assertEqual(self.new("sample"), expected)
+        self.assertEqual(self.new("left:sample"), expected)
+
+    def test_restart_refuses_a_missing_or_incapable_previous_harness(self):
+        self.harness("a", "left", ["sample"])
+        self.harness("b", "right", ["sample"])
+        self.cli("hook", "right", event={"event": "SessionStarted", "session_id": "demo", "role": "sample",
+                                         "folder": str(self.home), "source": "startup"})
+        before = self.cli("overview", "--json")
+        self.assertEqual(before["agents"][0]["session"], "demo")
+        again = ("launch", "sample", "--again", "--json")
+        self.assertEqual(self.cli(*again)["run"][0], "right")
+        self.harness("b", "right", [])
+        self.assertIn("refusing to switch", self.cli(*again, refused=True))
+        role = {"role": "sample", "revision": "r7", "requires": ["repo.read"]}
+        self.harness("b", "right", [role])
+        self.assertIn("lacks repo.read", self.cli(*again, refused=True))
+        self.assertIn("lacks repo.read", self.new("right:sample", refused=True))
+        self.harness("b", "right", [role], ["repo.read"])
+        self.assertEqual(self.cli(*again)["run"][0], "right")
+        self.assertEqual(self.cli("overview", "--json"), before)
+
+    def test_a_qualified_new_role_does_not_take_over_an_idle_instance(self):
+        self.harness("a", "left", ["sample"])
+        self.harness("b", "right", ["sample"])
+        surface = self.adapters / "surface"
+        surface.mkdir()
+        (surface / "adapter.py").write_text("""
+NAME = "surface"
+def placement(env): return {"surface": NAME, "pane": env["PANE"]}
+def meant_new(env): return env.get("SELECTION")
+def pane_ids(env): return None
+""")
+        self.env.update(PANE="1", TEST_SESSION="old")
+        self.cli("hook", "left", event={"event": "SessionStarted", "role": "sample", "session_id": "old"})
+        self.cli("propose", event={"question": "Keep this open?"})
+        self.cli("hook", "left", event={"event": "SessionEnded", "session_id": "old", "reason": "other"})
+        self.env.update(PANE="2", TEST_SESSION="new", SELECTION="right:sample")
+        self.cli("hook", "right", event={"event": "SessionStarted", "role": "sample", "session_id": "new"})
+        overview = self.cli("overview", "--json")
+        self.assertEqual([(a["handle"], a["session"]) for a in overview["agents"]],
+                         [("sample", None), ("sample.2", "new")])
+        self.assertEqual(overview["threads"][0]["agent"], "sample")
+
+    def test_duplicate_source_names_cannot_identify_the_previous_harness(self):
+        self.harness("a", "same", ["sample"])
+        self.harness("b", "same", ["other"])
+        self.assertIn("duplicate harness", self.new("same:sample", refused=True))
+
+    def test_bad_entries_never_yield_a_launch(self):
+        for entries in ("sample", ["left:sample"], [None], ["sample", "sample"],
+                        [{"role": "sample", "requires": "repo.read"}],
+                        [{"role": "sample", "revision": 5}], [{"role": "sample", "require": []}]):
+            with self.subTest(entries=entries):
+                self.harness("a", "left", entries)
+                self.cli("roles", "--json", refused=True)
+                self.new("sample", refused=True)

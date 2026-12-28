@@ -60,6 +60,7 @@ import unicodedata
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 sys.path.insert(0, HERE)
+import catalog  # noqa: E402
 import identity  # noqa: E402
 import index  # noqa: E402
 import answers  # noqa: E402
@@ -367,6 +368,8 @@ def hooked(mods, mod, events):
     workspace = getattr(surface, "workspace", lambda env: None)(os.environ) if surface else None
     meant = getattr(surface, "meant", lambda env: None)(os.environ) if surface else None
     meant_new = getattr(surface, "meant_new", lambda env: None)(os.environ) if surface else None
+    if meant_new:
+        meant_new = meant_new.rsplit(":", 1)[-1]  # placement compares the native role
     # The process is read at each start a harness reports, and at a prompt only for a session
     # that has none recorded or was ended: a resumed session runs in a new process.
     proc = None
@@ -792,17 +795,7 @@ def tell(mods, row, verb):
 
 
 def harness_roles(mods):
-    """Every role a harness here can start a session in, in order, each once."""
-    found = []
-    for mod in mods:
-        if hasattr(mod, "launch"):
-            found += [r for r in getattr(mod, "roles", lambda env: [])(os.environ) or [] if r not in found]
-    return found
-
-
-def harness_for(mods, role):
-    """The harness that can start a session in a role, or None."""
-    return next((m for m in mods if hasattr(m, "launch") and role in (getattr(m, "roles", lambda env: [])(os.environ) or [])), None)
+    return catalog.names(mods)
 
 
 def name_in(role, path):
@@ -816,17 +809,19 @@ def start_agent(mods, role, folder):
     """Starts a session in `role` in `folder`, in a place of its own on the surface, and shows it.
     It is named for its role, and for the folder too when that isn't home. Returns None, or why
     it couldn't. The session enters the index by its own hooks, like any other."""
-    harness = harness_for(mods, role)
+    try:
+        selected = catalog.select(mods, role)
+    except threads.Refused as e:
+        return str(e)
+    role = selected.role
     surface = surface_that(mods, "start_agent")
-    if not harness:
-        return "no harness here has a role called %s" % role
     if not surface:
         return "nothing here can start an agent"
     path = os.path.realpath(os.path.expanduser(folder))
     if not os.path.isdir(path):
         return "nothing started: %s is not a folder" % folder
     name = name_in(role, path)
-    executable, args = harness.launch(role, name)
+    executable, args = selected.adapter.launch(role, name)
     try:
         run = identity.prepare({"folder": path, "run": [executable, *args]})["run"]
     except threads.Refused as e:
@@ -927,6 +922,8 @@ def cmd_ui(kind, paint_once, quick=False, here=False):
                        lambda: harness_roles(mods), lambda role, folder: start_agent(mods, role, folder),
                        link=link, unlink=unlink, beside=beside, quick=quick, desk=desk,
                        message="this pane belongs to no agent; pick one" if here and not desk else "")
+    except threads.Refused as e:
+        return refused(e)
     except ValueError as e:
         print("boxstep: %s" % e, file=sys.stderr)
         return 2
@@ -1355,10 +1352,8 @@ def launch(mods, handle, again=False):
     instance = idx["instances"][handle]
     if index.writer(idx, handle) and not again:
         raise threads.Refused("a session is running in %s" % handle)
-    harness = harness_for(mods, instance["role"])
-    if not harness:
-        raise threads.Refused("no harness here has a role called %s" % instance["role"])
     last = idx["sessions"].get(index.last_session(idx, handle)) or {}
+    selected = catalog.select(mods, instance["role"], previous=last.get("harness"))
     workspace = instance.get("workspace")
     folder = ((idx.get("workspaces") or {}).get(workspace) or {}).get("folder")
     if not folder:
@@ -1369,7 +1364,7 @@ def launch(mods, handle, again=False):
     if not os.path.isdir(folder):
         raise threads.Refused("there is no folder %s any more" % folder)
     name = last.get("title") or handle
-    executable, args = harness.launch(instance["role"], handle if name.startswith("-") else name)
+    executable, args = selected.adapter.launch(instance["role"], handle if name.startswith("-") else name)
     plan = {"version": LAUNCH_VERSION, "handle": handle, "run": [executable, *args],
             "workspace": workspace, "folder": os.path.realpath(folder)}
     return identity.prepare(plan, instance.get("git_identity"))
@@ -1378,13 +1373,12 @@ def launch(mods, handle, again=False):
 def launch_new(mods, role, folder, explicit=None):
     """What starts a new session in a role, in a folder. Raises Refused. Which instance it is in is
     decided when it starts: a new one, when the surface says that is what was asked for."""
-    harness = harness_for(mods, role)
-    if not harness:
-        raise threads.Refused("no harness here has a role called %s" % role)
+    selected = catalog.select(mods, role)
+    role = selected.role
     path = os.path.realpath(os.path.expanduser(folder))
     if not os.path.isdir(path):
         raise threads.Refused("there is no folder %s" % folder)
-    executable, args = harness.launch(role, name_in(role, path))
+    executable, args = selected.adapter.launch(role, name_in(role, path))
     plan = {"version": LAUNCH_VERSION, "handle": None, "run": [executable, *args],
             "workspace": None, "folder": path}
     return identity.prepare(plan, explicit=explicit)
@@ -1531,8 +1525,8 @@ def main(argv):
     if argv[:1] == ["card"] and len(argv) == 4 and argv[3] == "--json":
         return cmd_card(argv[1], argv[2])
     if argv == ["roles", "--json"]:
-        result = {"version": 1, "roles": harness_roles(adapters())}
         try:
+            result = {"version": 1, "roles": harness_roles(adapters())}
             if os.path.lexists(identity.config()):
                 result["identities"] = identity.query("list")
         except threads.Refused as e:

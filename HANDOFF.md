@@ -1,8 +1,11 @@
 # boxstep handoff
 
-Updated 2026-12-28T13:31Z.
+Updated 2026-12-28T13:58Z.
 
 ## State
+
+- **BOX-30**: shared role names now appear as `source:role`. Restart checks the
+  previous harness before replacing a writer. See `core/HANDOFF.md`.
 
 - **BOX-31, Git attribution**: optional local profiles on launch, per-instance bindings and
   an identity picker in host 0.16.0. No account or signing changes. See the README,

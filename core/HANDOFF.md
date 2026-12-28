@@ -1,8 +1,13 @@
 # Inbox handoff
 
-Updated 2026-12-28T13:31Z.
+Updated 2026-12-28T13:58Z.
 
 ## State
+
+- **BOX-30**: `catalog.py` resolves local offers for both launch commands and the
+  legacy UI. `test_catalog.py` uses fake adapters in temporary folders. No change to
+  stored identity or launch JSON. Revision pinning belongs to BOX-35. See the role
+  selection section of `CARD.md` before adding a provider.
 
 - **BOX-31**: `identity.py` bridges the CLI and the Go identity helper. Launch plans
   stay read-only. A session's start hook records the selected profile and revision. An
