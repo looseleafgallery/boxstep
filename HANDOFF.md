@@ -1,6 +1,8 @@
 # boxstep handoff
 
-Updated 2026-12-29T02:40Z.
+Updated 2026-12-29T14:33Z.
+
+- **Operator guide**. README covers setup, identity verification, roster and workspace access.
 
 - **BOX-38**. Local roster management and Alt+A launches. See README and core/CARD.md.
 
