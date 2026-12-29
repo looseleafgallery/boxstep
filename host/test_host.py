@@ -3433,6 +3433,29 @@ while read line; do [ "$line" = exit ] && exit; echo "heard-$line"; done
         """The box in the middle of a window, without what is drawn round it."""
         return [found.group() for found in (re.search("[┌│└].*[┐│┘]", row) for row in rows) if found]
 
+    def test_consultation_and_desktop_show_same_result(self):
+        from core.test_exchange import DESKTOP, scenario, check_desktop
+        if not DESKTOP.exists():
+            self.skipTest("build the Go desktop prototype first")
+        env, key = scenario(self, self.tmp)
+        self.env["BOXSTEP_ADAPTERS"] = env["BOXSTEP_ADAPTERS"]
+        self.env["SNAPSHOT"] = env["SNAPSHOT"]
+        w = self.window(rows=36)
+        w.until("ready$")
+        w.type(ALT + b"1")
+        w.until(" > atlas")
+        w.type(RIGHT)
+        w.until("consultations")
+        w.type(DOWN + RIGHT)
+        w.until("Thirty days.")
+        w.until("notes/window.md")
+        check_desktop(self, env, key)
+        w.type(b"gdk" + LEFT)
+        w.until("consultations")
+        w.type(LEFT)
+        w.until(" > atlas")
+        self.assertEqual(len(json.loads(self.boxstep("ready", "--json"))["threads"]), 1)
+
     def test_read_only_desktop_stall_and_exit_leave_the_tui_attached(self):
         import urllib.request
         desktop = os.path.join(os.path.dirname(HERE), ".boxstep-bin", "desktop")

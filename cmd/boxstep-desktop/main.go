@@ -32,12 +32,14 @@ var script string
 var css string
 
 type source interface {
+	Exchange(context.Context, string) (reader.Exchange, error)
 	ObservedOverview(context.Context) (reader.Overview, error)
 	Card(context.Context, reader.Ref) (reader.Card, error)
 }
 type demo struct {
 	reader.Overview
-	Cards []reader.Card
+	Cards      []reader.Card
+	Transcript []reader.Message
 }
 
 func (d demo) ObservedOverview(context.Context) (reader.Overview, error) { return d.Overview, nil }
@@ -52,7 +54,18 @@ func (d demo) Card(_ context.Context, r reader.Ref) (reader.Card, error) {
 	return reader.Card{}, reader.ErrMalformed
 }
 
+func (d demo) Exchange(_ context.Context, key string) (reader.Exchange, error) {
+	for _, item := range d.Consultations {
+		if item.Key == key {
+			return reader.Exchange{Version: 1, Consultation: item, Messages: d.Transcript}, nil
+		}
+	}
+	return reader.Exchange{}, reader.ErrMalformed
+}
+
 type view struct {
+	Exchange *reader.Exchange
+	Back     string
 	reader.Overview
 	Selected reader.Ref
 	Detail   *reader.Card
@@ -62,6 +75,10 @@ type view struct {
 }
 
 func snapshot(ctx context.Context, s source, selected reader.Ref) (view, error) {
+	return project(ctx, s, selected, "", "")
+}
+
+func project(ctx context.Context, s source, selected reader.Ref, key, back string) (view, error) {
 	o, err := s.ObservedOverview(ctx)
 	if err != nil {
 		return view{}, err
@@ -77,6 +94,26 @@ func snapshot(ctx context.Context, s source, selected reader.Ref) (view, error) 
 		if t.Ready {
 			v.Ready++
 		}
+	}
+	if key != "" {
+		v.Selected = reader.Ref{}
+		v.Warning = "Consultation unavailable or changed. Refresh to retry."
+		for _, row := range o.Consultations {
+			if row.Key != key {
+				continue
+			}
+			x, err := s.Exchange(ctx, key)
+			if err == nil && x.Consultation == row {
+				v.Warning = ""
+				v.Exchange = &x
+				v.Back = row.Requester
+				if back == row.Recipient {
+					v.Back = back
+				}
+			}
+			break
+		}
+		return v, nil
 	}
 	if v.Selected == (reader.Ref{}) && len(v.Threads) > 0 {
 		v.Selected = v.Threads[0].Ref
@@ -144,7 +181,7 @@ func handler(host, path string, s source) http.Handler {
 		ctx, cancel := context.WithTimeout(r.Context(), 6*time.Second)
 		defer cancel()
 		q := r.URL.Query()
-		v, err := snapshot(ctx, s, reader.Ref{Agent: q.Get("agent"), Number: q.Get("number")})
+		v, err := project(ctx, s, reader.Ref{Agent: q.Get("agent"), Number: q.Get("number")}, q.Get("exchange"), q.Get("from"))
 		if err != nil {
 			msg := "Overview unavailable. Check the installed boxstep CLI and refresh."
 			if errors.Is(err, context.DeadlineExceeded) {

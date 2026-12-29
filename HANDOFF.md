@@ -1,6 +1,8 @@
 # boxstep handoff
 
-Updated 2026-12-28T23:11Z.
+Updated 2026-12-29T00:02Z.
+
+- **BOX-36**. Follow a consultation from either participant. See docs/consultations.md for the disposable experiment and remaining live harness work.
 
 - **BOX-32**. Run `go run ./cmd/boxstep-desktop` for the demo or add `--live` for a local read-only browser window. See README.
 

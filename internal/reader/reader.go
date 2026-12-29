@@ -94,3 +94,20 @@ func decode(out []byte, dest any) error {
 	}
 	return nil
 }
+
+// Exchange returns an ordered transcript without acknowledging any delivery.
+func (c Client) Exchange(ctx context.Context, key string) (Exchange, error) {
+	var x Exchange
+	if err := c.query(ctx, &x, "exchange", key); err != nil {
+		return Exchange{}, err
+	}
+	if x.Key != key || x.Count != len(x.Messages) || x.Count < 1 {
+		return Exchange{}, ErrMalformed
+	}
+	for i, m := range x.Messages {
+		if m.Sequence != i+1 {
+			return Exchange{}, ErrMalformed
+		}
+	}
+	return x, nil
+}

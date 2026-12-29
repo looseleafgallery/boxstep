@@ -708,3 +708,28 @@ The CLI holds the index lock from writer validation through SQLite commit.
 The Go helper evaluates transitions in memory. No mailbox content goes into
 the index, hook output or thread log. The pilot retains history locally without
 automatic expiry. Disabling the feature leaves pending requests on disk.
+
+### Operator consultation view
+
+An operator can explicitly opt in to read consultation history by naming
+workspaces in `$XDG_CONFIG_HOME/boxstep/consultation-view.json` (default
+`~/.config/boxstep/consultation-view.json`). The file is a JSON array of
+workspace names. Both participants must still be allowed in consultations.json
+and belong to that workspace. The operator projection is unavailable to
+callers identified by a session adapter. As with ruling commands, this is
+a local trust boundary. A process running as the operator can remove its own
+session markers. A previously displayed snapshot may remain visible until refreshed.
+
+Both forms of `overview` can include a v1 `consultations` array with key, id,
+workspace, requester, recipient, state (open, completed or cancelled) and
+message count (`count`). Keys are opaque, stable across session replacements
+and scoped to the workspace and CID. Summaries contain no message bodies.
+The array is omitted when empty or disabled. A failed read can set
+`consultations_unavailable` without failing the rest of the overview.
+
+`boxstep exchange KEY --json` checks access again and returns the summary
+fields, version 1, ordered messages, optional thread and thread_status as
+described above. A missing or unauthorized key exits 3 without a transcript.
+The key is a lookup reference and grants no access. Clients treat artifact
+references and message text as inert data. No view writes to the mailbox,
+acknowledges delivery, changes readiness or issues a ruling.

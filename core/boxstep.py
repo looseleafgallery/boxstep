@@ -25,6 +25,7 @@ Usage:
   boxstep waiting                how many threads wait on the operator, over every instance
   boxstep ready --json           what is ready for the operator, and what is pinned
   boxstep overview [--observed] --json        every thread and agent the operator is shown, as facts
+  boxstep exchange KEY --json   operator view of one enabled consultation
   boxstep card HANDLE N --json   one thread, whole, as facts
   boxstep line HANDLE N@V go|no|answer|discuss|drop --json [-- WORDS]
                                  the one line that says so to thread N as its version V put it, and
@@ -1298,8 +1299,27 @@ def _thread_rows(idx, handle, log, held_up):
             "holds_up": held_up.get((handle, thread["number"]), [])}
 
 
+def exchanges(key=None):
+    from pathlib import Path
+    root = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
+    policy = Path(root) / "boxstep/consultation-view.json"
+    if not policy.is_file() or first(adapters(), "caller_session", os.environ)[0]:
+        return []
+    import consult
+    try:
+        return consult.review(index.read(), policy, key)
+    except (ValueError, OSError, consult.sqlite3.Error, KeyError, TypeError, IndexError):
+        return None
+
+
 def cmd_overview(observed=False):
-    print(json.dumps(overview(observed)))
+    doc = overview(observed)
+    rows = exchanges()
+    if rows:
+        doc["consultations"] = rows
+    elif rows is None:
+        doc["consultations_unavailable"] = True
+    print(json.dumps(doc))
     return 0
 
 
@@ -1560,6 +1580,12 @@ def main(argv):
         return cmd_overview("--observed" in argv)
     if argv == ["inherited", "--json"]:
         return cmd_inherited()
+    if argv[:1] == ["exchange"] and len(argv) == 3 and argv[2] == "--json":
+        result = exchanges(argv[1])
+        if not result:
+            return refused("unavailable consultation")
+        print(json.dumps(result))
+        return 0
     if argv[:1] == ["card"] and len(argv) == 4 and argv[3] == "--json":
         return cmd_card(argv[1], argv[2])
     if argv[:1] == ["binding"] and argv[-1:] == ["--json"]:

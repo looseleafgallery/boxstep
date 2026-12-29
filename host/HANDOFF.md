@@ -1,6 +1,8 @@
 # Terminal host handoff
 
-Updated 2026-12-28T23:11Z.
+Updated 2026-12-29T00:02Z.
+
+- **BOX-36**. Host 0.18.0 adds read-only consultation rows under each participant. The card job reads exchange detail separately from thread facts. See docs/consultations.md.
 
 - **BOX-32**. The side-by-side test pauses and kills the desktop reader while the TUI stays attached. Build `.boxstep-bin/desktop` from `./cmd/boxstep-desktop` to enable it.
 

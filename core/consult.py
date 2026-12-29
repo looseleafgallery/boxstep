@@ -45,15 +45,19 @@ def participants(idx, sid, actor):
     if not isinstance(allowed, list) or not all(isinstance(h, str) for h in allowed):
         raise Refused("no participant list for this workspace")
 
+    members = workspace_members(idx, workspace, allowed)
+    if actor not in members:
+        raise Refused("instance not permitted here")
+    return workspace, members
+
+
+def workspace_members(idx, workspace, allowed):
     def belongs(handle):
         writer = index.writer(idx, handle)
         record = idx["sessions"][writer] if writer else idx["instances"].get(handle, {})
         return record.get("workspace") == workspace
 
-    members = {h for h in allowed if belongs(h)}
-    if actor not in members:
-        raise Refused("instance not permitted here")
-    return workspace, members
+    return {h for h in allowed if isinstance(h, str) and belongs(h)}
 
 
 def link_status(owner, ref):
@@ -153,3 +157,41 @@ def command(args, sid, text):
                 return exchange(db, workspace, members, actor, args, text)
         except (OSError, sqlite3.Error, ValueError) as error:
             raise Refused("could not access consultation storage") from error
+
+
+def review(idx, policy, key=None):
+    """Operator projection. Recheck both grants and workspace on every read."""
+    import hashlib
+
+    workspaces = json.loads(policy.read_text(encoding="utf-8"))
+    allowed = json.loads(policy.with_name("consultations.json").read_text(encoding="utf-8"))
+    if not isinstance(workspaces, list) or not isinstance(allowed, dict):
+        raise ValueError("invalid review policy")
+    db_path = Path(index.STATE_DIR) / "consultations/v1.sqlite3"
+    if not db_path.is_file():
+        return []
+    rows = []
+    with closing(sqlite3.connect(db_path.absolute().as_uri() + "?mode=ro", uri=True, timeout=0.2)) as db:
+        for workspace in dict.fromkeys(w for w in workspaces if isinstance(w, str)):
+            handles = allowed.get(workspace)
+            if not isinstance(workspace, str) or not isinstance(handles, list):
+                continue
+            members = workspace_members(idx, workspace, handles)
+            for cid, owner, peer, body in db.execute(
+                    "SELECT id, requester, recipient, body FROM conversations WHERE workspace=? ORDER BY rowid DESC",
+                    (workspace,)):
+                if owner not in members or peer not in members:
+                    continue
+                token = hashlib.sha256(json.dumps([workspace, cid]).encode()).hexdigest()[:32]
+                if key is not None and key != token:
+                    continue
+                doc = json.loads(body)
+                messages = doc["messages"]
+                state = {"complete": "completed", "cancel": "cancelled"}.get(messages[-1]["kind"], "open")
+                row = dict(key=token, id=cid, workspace=workspace, requester=owner, recipient=peer,
+                           state=state, count=len(messages))
+                if key is not None:
+                    return dict(row, version=1, messages=messages, thread=doc.get("thread"),
+                                thread_status=link_status(owner, doc.get("thread")))
+                rows.append(row)
+    return rows

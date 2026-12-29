@@ -2,10 +2,12 @@ package reader
 
 // Times are Unix seconds with fractional precision. A nil Session means no writer.
 type Overview struct {
-	Version int
-	Pins    int
-	Threads []Thread
-	Agents  []Agent
+	Consultations            []Consultation `json:"consultations,omitempty"`
+	ConsultationsUnavailable bool           `json:"consultations_unavailable,omitempty"`
+	Version                  int
+	Pins                     int
+	Threads                  []Thread
+	Agents                   []Agent
 }
 
 type Agent struct {
@@ -76,4 +78,22 @@ type Drop struct {
 type Dependency struct {
 	Text          string
 	Agent, Number *string
+}
+
+// Consultation is a summary. Message bodies require a separate operator read.
+type Consultation struct {
+	Key, ID, Workspace, Requester, Recipient, State string
+	Count                                           int
+}
+type Exchange struct {
+	Version int
+	Consultation
+	Messages     []Message
+	Thread       *string
+	ThreadStatus *string `json:"thread_status"`
+}
+type Message struct {
+	Sequence             int
+	From, To, Kind, Text string
+	Artifacts            []string
 }
