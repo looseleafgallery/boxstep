@@ -1,6 +1,8 @@
 # Inbox handoff
 
-Updated 2026-12-29T00:02Z.
+Updated 2026-12-29T01:07Z.
+
+- **BOX-37**. A structured hook dispatcher can wrap normal event processing. Fresh placements respect existing harness ownership. See CARD.md.
 
 - **BOX-36**. Consultation summaries and detail are opt-in for operator callers. See CARD.md for both grants. Run core.test_exchange with the three helpers built.
 

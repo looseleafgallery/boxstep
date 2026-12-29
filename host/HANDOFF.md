@@ -1,6 +1,8 @@
 # Terminal host handoff
 
-Updated 2026-12-29T00:02Z.
+Updated 2026-12-29T01:07Z.
+
+- **BOX-37**. The Codex picker and restart test uses a disposable interactive stand-in. Host code is unchanged.
 
 - **BOX-36**. Host 0.18.0 adds read-only consultation rows under each participant. The card job reads exchange detail separately from thread facts. See docs/consultations.md.
 

@@ -1,6 +1,8 @@
 # boxstep handoff
 
-Updated 2026-12-29T00:02Z.
+Updated 2026-12-29T01:07Z.
+
+- **BOX-37**. Local Codex roles are opt-in. See adapters/codex/README.md for setup and its handoff for smoke test coverage.
 
 - **BOX-36**. Follow a consultation from either participant. See docs/consultations.md for the disposable experiment and remaining live harness work.
 

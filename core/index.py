@@ -123,11 +123,21 @@ def next_handle(idx, role):
     return "%s.%d" % (role, n)
 
 
-def continue_or_new(idx, role, now):
+def compatible(idx, handle, harness):
+    """An idle name is not permission to switch its harness."""
+    saved = idx["instances"].get(handle, {}).get("binding") or {}
+    previous = saved.get("harness")
+    if not previous:
+        previous = idx["sessions"].get(last_session(idx, handle), {}).get("harness")
+    return not harness or not previous or harness == previous
+
+
+def continue_or_new(idx, role, now, harness=None):
     """The fresh-start rule. Of the role's instances with no live session: continue the one with
     open threads; with none, the lowest handle; with several, none of them. Returns (handle, the
     earlier instances it was not given)."""
-    idle = sorted((h for h, i in idx["instances"].items() if i["role"] == role and not writer(idx, h)),
+    idle = sorted((h for h, i in idx["instances"].items() if i["role"] == role and not writer(idx, h)
+                   and compatible(idx, h, harness)),
                   key=lambda h: (len(h), h))
     open_ = [h for h in idle if has_open_threads(idx, h)]
     if len(open_) == 1:
@@ -189,7 +199,9 @@ def _place_fresh(idx, sid, now, meant=None, meant_new=None):
     if not role:
         idx["sessions"][sid].pop("pending", None)
         return {"handle": None, "session_id": sid, "created": False, "earlier": []}
-    if (idx["instances"].get(meant) or {}).get("role") == role and not writer(idx, meant):
+    harness = idx["sessions"][sid].get("harness")
+    if ((idx["instances"].get(meant) or {}).get("role") == role and not writer(idx, meant)
+            and compatible(idx, meant, harness)):
         _placed(idx, sid, meant)
         return {"handle": meant, "session_id": sid, "created": False, "earlier": []}
     if meant_new == role and _first_there(idx, sid):
@@ -197,7 +209,7 @@ def _place_fresh(idx, sid, now, meant=None, meant_new=None):
         _placed(idx, sid, handle)
         return {"handle": handle, "session_id": sid, "created": True, "earlier": []}
     before = set(idx["instances"])
-    handle, earlier = continue_or_new(idx, role, now)
+    handle, earlier = continue_or_new(idx, role, now, harness)
     _placed(idx, sid, handle)
     return {"handle": handle, "session_id": sid, "created": handle not in before, "earlier": earlier}
 

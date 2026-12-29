@@ -51,7 +51,11 @@ def revision(text):
 
 
 def resolve(path, profile, harness, mods):
-    data = load(path)
+    return resolve_data(load(path), profile, harness, mods)
+
+
+def resolve_data(data, profile, harness=None, mods=None):
+    """Validate and fingerprint the exact snapshot an adapter will consume."""
     fields(data, "version", "role", "instructions", "standards", "requires", "profiles")
     if type(data["version"]) is not int or data["version"] != 1 or not catalog.key(data["role"]):
         raise Refused("invalid portable version or role")

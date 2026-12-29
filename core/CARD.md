@@ -733,3 +733,18 @@ described above. A missing or unauthorized key exits 3 without a transcript.
 The key is a lookup reference and grants no access. Clients treat artifact
 references and message text as inert data. No view writes to the mailbox,
 acknowledges delivery, changes readiness or issues a ruling.
+
+### Harness registration and hook responses
+
+An adapter may implement `dispatch_hook(payload, dispatch)` to validate and
+normalize a hook payload before passing it to the existing event and activity
+handlers. It owns stdout formatting when its harness expects a structured
+response. Caller lookup, registration and activity must agree on the same
+session ID. See the [local CLI adapter](../adapters/codex/README.md) for its
+role directory, hook registration and session lifecycle.
+
+The fresh-start rule considers idle instances of the same role only when
+their bound harness, or last known harness for a legacy instance, matches
+the incoming one. This also applies to placement hints. An unknown harness
+retains legacy behavior. Two harnesses advertising the same role cannot
+silently inherit each other's idle instance or open decisions by name.

@@ -282,3 +282,10 @@ This includes existing history. Remove the workspace to stop future reads.
 Reading a consultation does not acknowledge it or add it to the operator's
 ready list. See the [isolated experiment](docs/consultations.md) for the
 two-harness scenario and its limitations.
+
+### Local Codex CLI
+
+The [Codex adapter](adapters/codex/README.md) adds local Markdown roles and
+portable JSON snapshots to the existing role picker. Preview hook setup with
+`python3 adapters/codex/setup.py`. Setup and hook trust are opt-in. Running
+`install.sh` alone leaves your Codex configuration untouched.
