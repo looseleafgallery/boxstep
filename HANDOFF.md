@@ -1,6 +1,8 @@
 # boxstep handoff
 
-Updated 2026-12-29T01:07Z.
+Updated 2026-12-29T02:40Z.
+
+- **BOX-38**. Local roster management and Alt+A launches. See README and core/CARD.md.
 
 - **BOX-37**. Local Codex roles are opt-in. See adapters/codex/README.md for setup and its handoff for smoke test coverage.
 

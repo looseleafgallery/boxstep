@@ -49,6 +49,16 @@ def hook_events(payload): return [dict(payload, harness=NAME)]
     def plan(self, *args):
         return json.loads(self.cli("launch", "--role", "sample", "--in", self.home, *args, "--json"))
 
+    def test_roster_identity_takes_precedence_over_workspace(self):
+        edit = ("roster", "set", "member", "demo:sample")
+        self.cli(*edit, "--identity", "two")
+        launch = ("launch", "--role", "@member", "--in", self.home)
+        plan = json.loads(self.cli(*launch, "--bound", "--json"))
+        self.assertEqual(plan["identity"]["ref"], "two")
+        self.cli(*launch, "--identity", "one", "--bound", "--json", code=3)
+        self.cli(*edit)
+        self.assertEqual(json.loads(self.cli(*launch, "--bound", "--json"))["identity"]["ref"], "one")
+
     def test_parallel_commits(self):
         def git(folder, *args):
             return subprocess.check_output(["git", *args], env=self.env, cwd=folder, text=True).strip()

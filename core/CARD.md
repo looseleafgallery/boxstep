@@ -748,3 +748,23 @@ their bound harness, or last known harness for a legacy instance, matches
 the incoming one. This also applies to placement hints. An unknown harness
 retains legacy behavior. Two harnesses advertising the same role cannot
 silently inherit each other's idle instance or open decisions by name.
+
+## Local roster (BOX-38)
+
+`boxstep roster list` returns the object in `$XDG_CONFIG_HOME/boxstep/roster.json`
+(default `~/.config/boxstep/roster.json`, absent means empty). Keys are catalog names
+of up to 63 characters. Values contain `selector` (HARNESS:ROLE) and optional
+`identity` (local reference). `show NAME` returns one value. Operator-only
+`set NAME HARNESS:ROLE [--identity NAME]` replaces the whole entry after local
+resolution. `remove NAME` deletes it. Both return the updated object. All four
+emit JSON and accept --json. Invalid entries and unknown members exit 3.
+
+`roles --bound --json` appends available members as @NAME with fingerprints covering
+their configuration and the resolved role. Unavailable roles remain visible in
+roster list. `launch --role @NAME --in FOLDER [--expect DIGEST] --bound --json`
+uses the preset or workspace identity and refuses an explicit override. The launch
+plan and one-use receipt include `member`. A matching fresh writer gets a new
+instance named from that member with the native role unchanged. Store `member`
+on that instance and report it in binding inspection. Plain role launches skip idle
+member instances. Restart by handle uses the saved binding and identity independently
+of later roster changes. Unbound role discovery remains unchanged.

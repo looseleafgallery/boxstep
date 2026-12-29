@@ -1,6 +1,8 @@
 # Terminal host handoff
 
-Updated 2026-12-29T01:07Z.
+Updated 2026-12-29T02:40Z.
+
+- **BOX-38**. Alt+A accepts @member rows from bound discovery. Skip the one-off identity picker for those rows. See test_roster_launch_and_restart_use_member_handle_and_native_role.
 
 - **BOX-37**. The Codex picker and restart test uses a disposable interactive stand-in. Host code is unchanged.
 

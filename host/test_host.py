@@ -3756,6 +3756,31 @@ while :; do sleep 0.1; done
         rows = w.until(" agents")
         self.assertEqual(self.body(rows)[2:], [" find: new", "", " > new agent →"])
 
+    def test_roster_launch_and_restart_use_member_handle_and_native_role(self):
+        w = self.newcomers()
+        folder = os.path.join(self.tmp, ".config", "boxstep")
+        os.makedirs(folder)
+        with open(os.path.join(folder, "identities.yaml"), "w") as f:
+            json.dump({"identities": {"one": {"name": "One", "email": "one@example.org"}}}, f)
+        self.boxstep("roster", "set", "member", "claude-code:dev", "--identity", "one")
+        w.type(ALT + b"a")
+        w.until(" > dev")
+        w.type(DOWN + DOWN)
+        w.until(" > @member")
+        w.type(RIGHT)
+        w.until("start @member in")
+        w.type(RIGHT)
+        w.until("up---agent dev --name member-work")
+        initial = json.loads(self.boxstep("binding", "member", "--json"))
+        self.assertEqual(initial["binding"]["role"], "dev")
+        self.assertEqual(json.loads(self.boxstep("identity", "status", "member"))["observed"]["ref"], "one")
+        self.boxstep("roster", "remove", "member")
+        w.type(ALT + b"s")
+        w.until("restart member?")
+        w.type(RIGHT + b"\r")
+        self.another("member", initial["session"])
+        self.assertEqual(json.loads(self.boxstep("binding", "member", "--json"))["observed"], initial["binding"])
+
     def test_git_identity_picker_overrides_workspace_default(self):
         w = self.newcomers()
 

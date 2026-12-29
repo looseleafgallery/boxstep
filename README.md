@@ -289,3 +289,23 @@ The [Codex adapter](adapters/codex/README.md) adds local Markdown roles and
 portable JSON snapshots to the existing role picker. Preview hook setup with
 `python3 adapters/codex/setup.py`. Setup and hook trust are opt-in. Running
 `install.sh` alone leaves your Codex configuration untouched.
+
+## Named agents
+
+Use a roster member when you want to reuse a particular harness, role and optional
+Git identity. With a locally configured Codex role called `review`, for example, run
+
+```sh
+boxstep roster set sentinel codex:review
+boxstep roster list
+boxstep roster show sentinel
+```
+
+In the terminal host press Alt+A, choose `@sentinel`, then a workspace. Each new launch
+gets its own handle (`sentinel`, `sentinel.2`, ...). Restart an existing handle to
+continue its work. The harness still owns permissions and execution.
+
+Repeat `set` with `--identity NAME` to select a configured Git identity. Omitting that
+option restores workspace or inherited attribution for future launches. The regular
+role picker remains available for one-off choices. `boxstep roster remove sentinel`
+removes the shortcut and leaves existing instances alone.

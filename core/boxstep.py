@@ -35,6 +35,7 @@ Usage:
                                  starts nothing. With --again, for one whose session is to be ended first
   boxstep launch --role ROLE --in FOLDER [--identity NAME] [--expect DIGEST] [--bound] --json
                                  the same for a new session in a role, in a folder
+  boxstep roster --help       manage local named agents
   boxstep identity --help     list, preview, inspect or bind Git attribution
   boxstep binding HANDLE [--confirm FINGERPRINT] --json
   boxstep resolve FILE --profile NAME [--harness NAME] --json
@@ -67,6 +68,7 @@ sys.path.insert(0, HERE)
 import binding  # noqa: E402
 import portable  # noqa: E402
 import catalog  # noqa: E402
+import roster  # noqa: E402
 import identity  # noqa: E402
 import index  # noqa: E402
 import answers  # noqa: E402
@@ -401,7 +403,9 @@ def hooked(mods, mod, events):
             if ev["event"] == "SessionStarted":
                 if ev["session_id"] not in idx["sessions"] and surface:
                     reconcile(idx, mods, surface)
-                told(index.session_started(idx, dict(ev, placement=place, workspace=workspace, meant=meant, meant_new=meant_new, **(proc or {}))))
+                told(index.session_started(idx, dict(
+                    ev, placement=place, workspace=workspace, meant=meant, meant_new=meant_new,
+                    member=binding.fresh_member(idx, ev), **(proc or {}))))
                 identity.record(idx, ev)
                 binding.record(idx, ev)
                 noted(surface, place, ev["session_id"])
@@ -1418,22 +1422,32 @@ def launch(mods, handle, again=False, bound=False):
     executable, args = selected.adapter.launch(instance["role"], handle if name.startswith("-") else name)
     plan = {"version": LAUNCH_VERSION, "handle": handle, "run": [executable, *args],
             "workspace": workspace, "folder": os.path.realpath(folder)}
-    plan = binding.prepare(plan, selected, instance.get("binding"), bound)
+    plan = binding.prepare(plan, selected, instance.get("binding"), bound, member=instance.get("member"))
     return identity.prepare(plan, instance.get("git_identity"))
 
 
 def launch_new(mods, role, folder, explicit=None, bound=False, expected=None):
     """What starts a new session in a role, in a folder. Raises Refused. Which instance it is in is
     decided when it starts: a new one, when the surface says that is what was asked for."""
+    member = spec = None
+    if role.startswith("@"):
+        if not bound:
+            raise threads.Refused("roster launches require --bound")
+        member = role[1:]
+        spec = roster.get(roster.read(), member)
+        role = spec["selector"]
+        if explicit is not None:
+            raise threads.Refused("use roster set to change a member identity")
+        explicit = spec.get("identity")
     selected = catalog.select(mods, role)
     role = selected.role
     path = os.path.realpath(os.path.expanduser(folder))
     if not os.path.isdir(path):
         raise threads.Refused("there is no folder %s" % folder)
-    executable, args = selected.adapter.launch(role, name_in(role, path))
+    executable, args = selected.adapter.launch(role, name_in(member or role, path))
     plan = {"version": LAUNCH_VERSION, "handle": None, "run": [executable, *args],
             "workspace": None, "folder": path}
-    plan = binding.prepare(plan, selected, None, bound, expected)
+    plan = binding.prepare(plan, selected, None, bound, expected, member, spec)
     return identity.prepare(plan, explicit=explicit)
 
 
@@ -1625,12 +1639,21 @@ def main(argv):
             result = {"version": 1, "roles": catalog.selectors(rows)}
             if "--bound" in argv:
                 result["fingerprints"] = [binding.fingerprint(binding.describe(row)) for row in rows]
+                roster.extend(result, rows)
             if os.path.lexists(identity.config()):
                 result["identities"] = identity.query("list")
         except threads.Refused as e:
             return refused(e)
         print(json.dumps(result))
         return 0
+    if argv[:1] == ["roster"]:
+        try:
+            mods = adapters()
+            sid, _ = first(mods, "caller_session", os.environ)
+            print(json.dumps(roster.command(argv[1:], sid, mods), indent=2, sort_keys=True))
+            return 0
+        except threads.Refused as e:
+            return refused(e)
     if argv[:1] == ["identity"]:
         try:
             sid, _ = first(adapters(), "caller_session", os.environ)

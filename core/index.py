@@ -136,7 +136,7 @@ def continue_or_new(idx, role, now, harness=None):
     """The fresh-start rule. Of the role's instances with no live session: continue the one with
     open threads; with none, the lowest handle; with several, none of them. Returns (handle, the
     earlier instances it was not given)."""
-    idle = sorted((h for h, i in idx["instances"].items() if i["role"] == role and not writer(idx, h)
+    idle = sorted((h for h, i in idx["instances"].items() if not i.get("member") and i["role"] == role and not writer(idx, h)
                    and compatible(idx, h, harness)),
                   key=lambda h: (len(h), h))
     open_ = [h for h in idle if has_open_threads(idx, h)]
@@ -300,6 +300,11 @@ def _session_started(idx, ev, now):
     _live(idx, session)
     if session.get("pending") or session.get("child_of"):
         return result
+    if ev.get("member"):
+        handle = next_handle(idx, ev["member"])
+        idx["instances"][handle] = {"role": role, "member": ev["member"], "created_at": now}
+        _placed(idx, sid, handle)
+        return dict(result, handle=handle, created=True)
     return _place_fresh(idx, sid, now, ev.get("meant"), ev.get("meant_new"))
 
 

@@ -38,11 +38,11 @@ def resolve(mods, idx, handle):
     return catalog.select(mods, instance["role"], previous=previous)
 
 
-def prepare(plan, selected, saved, bound, expected=None):
+def prepare(plan, selected, saved, bound, expected=None, member=None, spec=None):
     if not bound and not saved:
         return plan
     current = describe(selected)
-    if expected is not None and expected != fingerprint(current):
+    if expected is not None and expected != fingerprint([spec, current] if spec else current):
         raise Refused("role changed; reopen the role picker")
     if saved and current != saved:
         raise Refused("binding changed; run boxstep binding " + plan["handle"] + " --json")
@@ -52,20 +52,16 @@ def prepare(plan, selected, saved, bound, expected=None):
         raise Refused(os.path.basename(plan["run"][0]) + " could not be run")
     # This envelope goes to this process only. No shared pending slot, argv, or secrets in the store.
     receipt = {"id": secrets.token_hex(16), "handle": plan["handle"], "binding": current}
+    if member:
+        receipt["member"] = plan["member"] = member
     plan["binding"] = current
     plan["run"] = ["/usr/bin/env", "BOXSTEP_LAUNCH=" + json.dumps(receipt, separators=(",", ":")), *plan["run"]]
     return plan
 
 
-def record(idx, event):
-    """Consume once under the index lock. Markers are observations, never grants."""
+def receipt_for(idx, event, handle):
     raw = os.environ.get("BOXSTEP_LAUNCH")
-    sid = event["session_id"]
-    session = idx["sessions"].get(sid)
-    if not raw or not session or not session.get("instance") or event.get("source") in ("fork", "clear"):
-        return
-    handle = session["instance"]
-    if index.writer(idx, handle) != sid:
+    if not raw or event.get("source") in ("fork", "clear"):
         return
     try:
         receipt = json.loads(raw)
@@ -86,6 +82,28 @@ def record(idx, event):
         return
     if not isinstance(data["requires"], list) or not all(map(catalog.key, data["requires"])):
         return
+    return receipt
+
+
+def fresh_member(idx, event):
+    receipt = receipt_for(idx, event, None)
+    if receipt and catalog.key(receipt.get("member")):
+        data = receipt["binding"]
+        if data["role"] == event.get("role") and data["source"] == data["harness"] == event.get("harness"):
+            return receipt["member"]
+
+
+def record(idx, event):
+    """Only consume the receipt for the writer that actually registered."""
+    sid = event["session_id"]
+    session = idx["sessions"].get(sid)
+    handle = session and session.get("instance")
+    if not handle or index.writer(idx, handle) != sid:
+        return
+    receipt = receipt_for(idx, event, handle)
+    if not receipt:
+        return
+    token, data = receipt["id"], receipt["binding"]
     instance = idx["instances"][handle]
     if (data["harness"] != session["harness"] or data["source"] != data["harness"]
             or data["role"] != instance["role"] or data["role"] != session["role"]):
@@ -102,6 +120,8 @@ def inspect(mods, idx, handle, confirm=None):
     sid = index.writer(idx, handle)
     result = {"version": 1, "binding": saved, "session": sid,
               "observed": idx["sessions"][sid].get("binding") if sid else None}
+    if agent.get("member"):
+        result["member"] = agent["member"]
     try:
         current = describe(resolve(mods, idx, handle))
     except Refused as error:
