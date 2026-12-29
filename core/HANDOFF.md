@@ -1,6 +1,8 @@
 # Inbox handoff
 
-Updated 2026-12-29T01:07Z.
+Updated 2026-12-29T02:40Z.
+
+- **BOX-38**. roster.py owns local presets. Only a matching launch receipt creates a named instance. See test_catalog and test_identity.
 
 - **BOX-37**. A structured hook dispatcher can wrap normal event processing. Fresh placements respect existing harness ownership. See CARD.md.
 

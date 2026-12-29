@@ -177,6 +177,42 @@ def pane_ids(env): return None
     def status(self, handle="sample"):
         return self.cli("binding", handle, "--json")
 
+    def test_roster_keeps_members_separate_and_pins_picker_and_restart(self):
+        self.offer("left")
+        self.offer("right")
+        for name in ("first", "second"):
+            self.cli("roster", "set", name, "left:sample")
+        self.assertEqual(self.cli("roster", "show", "first", "--json"), {"selector": "left:sample"})
+        menu = self.cli("roles", "--bound", "--json")
+        self.assertEqual(menu["roles"], ["left:sample", "right:sample", "@first", "@second"])
+        digest = menu["fingerprints"][2]
+        for name, handle in (("first", "first"), ("second", "second"), ("first", "first.2")):
+            plan = self.cli("launch", "--role", "@" + name, "--in", self.home, "--expect", digest,
+                            "--bound", "--json")
+            event = {"event": "SessionStarted", "session_id": handle, "role": "sample", "source": "startup",
+                     "folder": str(self.home)}
+            subprocess.run(plan["run"], env=self.env, input=json.dumps(event), text=True, check=True, timeout=10)
+            self.assertEqual(self.status(handle)["member"], name)
+            self.assertEqual(self.status(handle)["observed"], plan["binding"])
+        self.cli("roster", "set", "first", "right:sample")
+        self.assertIn("role changed", self.cli("launch", "--role", "@first", "--in", self.home,
+                      "--expect", digest, "--bound", "--json", refused=True))
+        self.cli("roster", "remove", "first")
+        self.assertNotIn("first", self.cli("roster", "list", "--json"))
+        restart = self.cli("launch", "first", "--again", "--bound", "--json")
+        self.assertEqual(restart["binding"]["harness"], "left")
+        self.assertEqual(restart["member"], "first")
+        self.cli("hook", "left", event={"event": "SessionEnded", "session_id": "second"})
+        self.cli("hook", "left", event=dict(event, session_id="plain"))
+        self.assertEqual(self.status()["session"], "plain")
+
+    def test_roster_rejects_unqualified_roles_and_agent_edits(self):
+        self.offer("left")
+        self.cli("roster", "set", "member", "sample", refused=True)
+        self.cli("roster", "set", "member", "right:sample", refused=True)
+        self.env["TEST_SESSION"] = "agent"
+        self.assertIn("only the operator", self.cli("roster", "set", "member", "left:sample", refused=True))
+
     def test_bound_launch_is_read_only_until_the_matching_writer_registers(self):
         self.offer("left")
         self.offer("right", "careful", "r2")

@@ -2381,7 +2381,7 @@ const Host = struct {
                 }
                 self.new.what = row.id;
                 self.new.identity = .{};
-                if (row.id.tag == .role and self.hasIdentities()) {
+                if (row.id.tag == .role and row.id.text()[0] != '@' and self.hasIdentities()) {
                     self.new.choosing_identity = true;
                     self.list_state[@backingInt(List.roles)] = .{};
                     return;
