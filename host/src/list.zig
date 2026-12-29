@@ -44,6 +44,7 @@ pub const Id = struct {
         folder,
         start,
         exchange,
+        request,
     };
 
     /// For a name that may not fit in `key`: known by its hash.

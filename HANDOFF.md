@@ -1,6 +1,10 @@
 # boxstep handoff
 
-Updated 2026-12-29T02:40Z.
+Updated 2026-12-29T15:40Z.
+
+- **BOX-39**. Operator requests use a temporary terminal and a separate workspace grant. See README and core/CARD.md for delivery and approval semantics.
+
+- **Operator guide**. README covers setup, identity verification, roster and workspace access.
 
 - **BOX-38**. Local roster management and Alt+A launches. See README and core/CARD.md.
 
@@ -235,5 +239,3 @@ Carried over as they were, on purpose: this move changes no behaviour. Each is a
 - The pane, started from `adapters/herdr/inbox` as the manifest starts it, drew a list in a pty.
 - Not tested: the popup opened by herdr from this repo's plugin folders, and the hook run by
   Claude Code from this repo. Both need the live links re-pointed.
-
-- **BOX-39** (2026-12-29T14:34Z). Target preview for the consultation picker is in core. See core/HANDOFF.md.

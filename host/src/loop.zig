@@ -364,6 +364,7 @@ const Word = enum { none, working, asked, paused, ready, idle };
 /// store knows them, and what is pinned. What an agent's session is doing, and where a screen
 /// puts a thing, are the host's own to add.
 const Exchange = struct {
+    delivery: []const u8 = "",
     key: []const u8,
     id: []const u8,
     requester: []const u8,
@@ -418,6 +419,7 @@ const ThreadFact = struct {
     }
 };
 const AgentFact = struct {
+    can_request: bool = false,
     handle: []const u8,
     session: ?[]const u8 = null,
     pinned_at: ?f64 = null,
@@ -1815,7 +1817,7 @@ const Host = struct {
             }
             const data = (card.exchange orelse return result).value;
             result.who = data.id;
-            result.right = data.state;
+            result.right = if (data.delivery.len == 0) data.state else std.fmt.allocPrint(arena, "{s} · {s}", .{ data.state, data.delivery }) catch data.state;
             var parts: std.ArrayList(card_zig.Part) = .empty;
             for (data.messages) |msg| {
                 const heading = std.fmt.allocPrint(arena, "{s} · {s}", .{ msg.from, msg.kind }) catch return result;
@@ -2337,6 +2339,14 @@ const Host = struct {
     /// shell's row is that shell.
     fn goIn(self: *Host, kind: List, arena: std.mem.Allocator, model: list_zig.Model, row: list_zig.Row) void {
         switch (row.id.tag) {
+            .request => {
+                const who = self.agentOfId(self.viewed);
+                const fact = who.fact orelse return;
+                if (!fact.can_request) return;
+                const ws = if (who.term) |term| term.workspace else self.terms[self.active].workspace;
+                const run = [_][]const u8{ "boxstep", "request", fact.handle };
+                if (self.openRunning(ws, &run, true, .{}) == null) self.say("could not open consultation picker");
+            },
             .exchange => {
                 if (row.id.len != 32) return;
                 list_zig.wentIn(arena, model, &self.list_state[@backingInt(kind)]);
@@ -2878,7 +2888,7 @@ const Host = struct {
         const threads: []const ThreadFact = if (self.facts) |facts| facts.value.threads else &.{};
         const exchanges: []const Exchange = if (self.facts) |facts| facts.value.consultations else &.{};
         if (self.facts != null and self.facts.?.value.consultations_unavailable) model.title_right = "consultations unavailable";
-        const found = arena.alloc(Listed, 1 + threads.len + self.terms.len + exchanges.len) catch return model;
+        const found = arena.alloc(Listed, 2 + threads.len + self.terms.len + exchanges.len) catch return model;
         const at = wall();
         var n: usize = 0;
         if (who.term) |term| {
@@ -2958,6 +2968,14 @@ const Host = struct {
                 };
                 n += 1;
             }
+        }
+        if (who.fact != null and who.fact.?.can_request) {
+            found[n] = .{
+                .section = 6,
+                .thing = .{ .pinned = false, .order = -1, .said = "", .about = "" },
+                .row = .{ .id = list_zig.Id.of(.request, handle, 0), .who = "request consultation →", .can_open = true },
+            };
+            n += 1;
         }
         for (exchanges, 0..) |item, i| {
             const peer = if (std.mem.eql(u8, item.requester, handle)) item.recipient else if (std.mem.eql(u8, item.recipient, handle)) item.requester else continue;
@@ -3527,7 +3545,7 @@ const Host = struct {
         if (card.id.tag == .exchange) {
             for (self.facts.?.value.consultations) |item| {
                 if (!std.mem.eql(u8, item.key, card.id.text())) continue;
-                card.due = card.failed or card.exchange == null or card.exchange.?.value.count != item.count;
+                card.due = card.failed or card.exchange == null or card.exchange.?.value.count != item.count or !std.mem.eql(u8, card.exchange.?.value.delivery, item.delivery);
                 return;
             }
             self.leaveCard();

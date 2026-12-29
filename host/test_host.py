@@ -3433,6 +3433,35 @@ while read line; do [ "$line" = exit ] && exit; echo "heard-$line"; done
         """The box in the middle of a window, without what is drawn round it."""
         return [found.group() for found in (re.search("[┌│└].*[┐│┘]", row) for row in rows) if found]
 
+    def test_operator_requests_consultation_from_agent_view(self):
+        from core.test_exchange import scenario
+        from pathlib import Path
+        env, _ = scenario(self, self.tmp)
+        self.env["BOXSTEP_ADAPTERS"] = env["BOXSTEP_ADAPTERS"]
+        self.env["SNAPSHOT"] = env["SNAPSHOT"]
+        grant = Path(self.tmp) / ".config/boxstep/consultation-request.json"
+        grant.write_text('{"lab":["atlas"]}')
+        w = self.window(rows=36)
+        w.until("ready$")
+        w.type(ALT + b"1")
+        w.until(" > atlas")
+        w.type(RIGHT)
+        w.until("request consultation")
+        w.type(DOWN + RIGHT)
+        w.until("Teammate number")
+        w.type(b"1\r")
+        w.until("Question (Enter cancels)")
+        w.type(b"Review latest commit?\r")
+        w.until("Send?")
+        w.type(b"y\r")
+        w.until("Queued for delta")
+        w.type(b"\r")
+        w.until("ready$")
+        row = json.loads(self.boxstep("overview", "--json"))["consultations"][0]
+        self.assertEqual((row["requester"], row["recipient"], row["delivery"]), ("atlas", "delta", "queued"))
+        self.assertEqual(json.loads(self.boxstep("exchange", row["key"], "--json"))["messages"][0]["text"],
+                         "[Operator request] Review latest commit?")
+
     def test_consultation_and_desktop_show_same_result(self):
         from core.test_exchange import DESKTOP, scenario, check_desktop
         if not DESKTOP.exists():

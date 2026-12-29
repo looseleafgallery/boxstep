@@ -1,8 +1,9 @@
 # Inbox handoff
 
-Updated 2026-12-29T14:34Z.
+Updated 2026-12-29T15:40Z.
 
-- **BOX-39**. Read-only exchange-targets preview. Composition and delivery are still pending.
+- **BOX-39**. Operator requests use a temporary terminal and a separate workspace grant. See README and core/CARD.md for delivery and approval semantics.
+
 
 - **BOX-38**. roster.py owns local presets. Only a matching launch receipt creates a named instance. See test_catalog and test_identity.
 
