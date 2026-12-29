@@ -260,3 +260,25 @@ The demo illustrates three observation gaps. A working status can lag a permissi
 prompt (BOX-24). A trust prompt before registration can leave no writer to observe
 (BOX-25). A terminal title can repeat the session name (BOX-26). The client keeps
 those labels separate and shows an unknown task until a source reports one.
+
+### Follow a consultation
+
+Try `go run ./cmd/boxstep-desktop` with no configuration. Open the printed
+URL and choose **retention** under atlas or delta. Use the back link to
+return to the same instance.
+
+For live data, install the updated CLI and host. Set up the participant list
+as described above. To let the operator read all eligible consultations in
+the workspace named lab, put `["lab"]` in
+`~/.config/boxstep/consultation-view.json` (or under `$XDG_CONFIG_HOME`).
+This includes existing history. Remove the workspace to stop future reads.
+
+* **TUI** · Alt+1 opens agents. Enter an instance, select a row under
+  consultations and press Right. Left takes you back to the instance.
+* **Desktop** · Run `go run ./cmd/boxstep-desktop --live` from an operator
+  terminal. Select the exchange under either participant. Use Refresh to
+  follow replies. Artifact references are displayed as text.
+
+Reading a consultation does not acknowledge it or add it to the operator's
+ready list. See the [isolated experiment](docs/consultations.md) for the
+two-harness scenario and its limitations.

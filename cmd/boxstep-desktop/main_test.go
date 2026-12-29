@@ -83,3 +83,25 @@ func TestReadOnly(t *testing.T) {
 		}
 	}
 }
+
+func TestConsultationNavigation(t *testing.T) {
+	d := fixture(t)
+	d.Transcript[0].Text = "<script>bad()</script>"
+	h := handler("local", "/key/", d)
+	for _, tc := range []struct {
+		url  string
+		want []string
+	}{
+		{"", []string{"?exchange=demo&amp;from=atlas", "?exchange=demo&amp;from=delta"}},
+		{"?exchange=demo&from=delta", []string{"#agent-delta", "notes/import-window.md", "&lt;script&gt;", "2 ready"}},
+		{"?exchange=gone", []string{"Consultation unavailable"}},
+	} {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest("GET", "http://local/key/"+tc.url, nil))
+		for _, part := range tc.want {
+			if !strings.Contains(w.Body.String(), part) {
+				t.Error(tc.url, part)
+			}
+		}
+	}
+}

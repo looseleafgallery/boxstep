@@ -1,4 +1,13 @@
 {
+  "consultations": [
+    {"key":"demo","id":"retention","workspace":"studio","requester":"atlas","recipient":"delta","state":"completed","count":4}
+  ],
+  "transcript": [
+    {"sequence":1,"from":"atlas","kind":"send","text":"How far back do teams usually look?"},
+    {"sequence":2,"from":"delta","kind":"reply","text":"For audits or duplicate imports?"},
+    {"sequence":3,"from":"atlas","kind":"reply","text":"Duplicate imports only."},
+    {"sequence":4,"from":"delta","kind":"complete","text":"Most checks happen within 30 days.","artifacts":["notes/import-window.md"]}
+  ],
   "version": 1,
   "pins": 2,
   "agents": [

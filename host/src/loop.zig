@@ -363,7 +363,19 @@ const Word = enum { none, working, asked, paused, ready, idle };
 /// What `boxstep overview --json` says: every thread and agent the operator is shown, as the
 /// store knows them, and what is pinned. What an agent's session is doing, and where a screen
 /// puts a thing, are the host's own to add.
+const Exchange = struct {
+    key: []const u8,
+    id: []const u8,
+    requester: []const u8,
+    recipient: []const u8,
+    state: []const u8,
+    count: usize,
+    version: u32 = 0,
+    messages: []const struct { from: []const u8, kind: []const u8, text: []const u8, artifacts: []const []const u8 = &.{} } = &.{},
+};
 const Facts = struct {
+    consultations: []const Exchange = &.{},
+    consultations_unavailable: bool = false,
     version: u32 = 0,
     pins: u32 = 0,
     threads: []const ThreadFact = &.{},
@@ -437,6 +449,7 @@ const line_version = 1;
 
 /// The card that is drawn: one thread, what the store said of it, and what he has done on it.
 const Carded = struct {
+    exchange: ?std.json.Parsed(Exchange) = null,
     id: list_zig.Id,
     agent: [40:0]u8 = @splat(0),
     number: [16:0]u8 = @splat(0),
@@ -1678,6 +1691,7 @@ const Host = struct {
         self.keepDraft(card);
         if (self.running(.card).*) |*job| self.abandon(job);
         self.running(.card).* = null;
+        if (card.exchange) |data| data.deinit();
         if (card.facts) |facts| facts.deinit();
         self.card = null;
         self.dirty = true;
@@ -1793,6 +1807,25 @@ const Host = struct {
     /// knows of its agent.
     fn cardModel(self: *const Host, arena: std.mem.Allocator) card_zig.Model {
         const card = &self.card.?;
+        if (card.id.tag == .exchange) {
+            var result: card_zig.Model = .{ .who = "consultation", .right = "read only" };
+            if (card.failed or self.facts_failed) {
+                result.parts = &.{.{ .text = "consultation unavailable" }};
+                return result;
+            }
+            const data = (card.exchange orelse return result).value;
+            result.who = data.id;
+            result.right = data.state;
+            var parts: std.ArrayList(card_zig.Part) = .empty;
+            for (data.messages) |msg| {
+                const heading = std.fmt.allocPrint(arena, "{s} · {s}", .{ msg.from, msg.kind }) catch return result;
+                parts.append(arena, .{ .text = heading, .look = .title, .gap = true }) catch return result;
+                parts.append(arena, .{ .text = msg.text }) catch return result;
+                for (msg.artifacts) |ref| parts.append(arena, .{ .text = ref, .label = "artifact", .indent = 10 }) catch return result;
+            }
+            result.parts = parts.items;
+            return result;
+        }
         const row = self.threadOf(card.id.text());
         var model: card_zig.Model = .{ .who = std.fmt.allocPrint(arena, "{s} #{s}", .{ card.ofAgent(), card.ofNumber() }) catch card.id.text() };
         const facts: ?CardFact = if (card.facts) |parsed| parsed.value else null;
@@ -1996,6 +2029,20 @@ const Host = struct {
         defer job.said.deinit();
         const card = &(self.card orelse return);
         self.dirty = true;
+        if (card.id.tag == .exchange) {
+            card.failed = true;
+            if (how.ok and !job.over and !job.said.failed) {
+                const parsed = std.json.parseFromSlice(Exchange, alloc, job.said.slice(), .{ .ignore_unknown_fields = true, .allocate = .alloc_always }) catch return;
+                if (parsed.value.version != 1 or !std.mem.eql(u8, parsed.value.key, card.id.text())) {
+                    parsed.deinit();
+                    return;
+                }
+                if (card.exchange) |old| old.deinit();
+                card.exchange = parsed;
+                card.failed = false;
+            }
+            return;
+        }
         if (how.ok and !job.over and !job.said.failed) {
             if (std.json.parseFromSlice(CardFact, alloc, job.said.slice(), .{ .ignore_unknown_fields = true, .allocate = .alloc_always })) |parsed| {
                 if (parsed.value.version == card_version) return self.takeCard(card, parsed);
@@ -2290,6 +2337,15 @@ const Host = struct {
     /// shell's row is that shell.
     fn goIn(self: *Host, kind: List, arena: std.mem.Allocator, model: list_zig.Model, row: list_zig.Row) void {
         switch (row.id.tag) {
+            .exchange => {
+                if (row.id.len != 32) return;
+                list_zig.wentIn(arena, model, &self.list_state[@backingInt(kind)]);
+                var card: Carded = .{ .id = row.id, .from = kind };
+                @memcpy(card.agent[0..32], row.id.text());
+                self.card = card;
+                self.listed = null;
+                self.dirty = true;
+            },
             .thread => {
                 const thread = self.threadOf(row.id.text()) orelse return;
                 list_zig.wentIn(arena, model, &self.list_state[@backingInt(kind)]);
@@ -2820,7 +2876,9 @@ const Host = struct {
             .empty = if (lacks.len > 0) std.fmt.allocPrint(arena, "{s}, and no open threads", .{lacks}) catch lacks else self.emptyText("no longer listed"),
         };
         const threads: []const ThreadFact = if (self.facts) |facts| facts.value.threads else &.{};
-        const found = arena.alloc(Listed, 1 + threads.len + self.terms.len) catch return model;
+        const exchanges: []const Exchange = if (self.facts) |facts| facts.value.consultations else &.{};
+        if (self.facts != null and self.facts.?.value.consultations_unavailable) model.title_right = "consultations unavailable";
+        const found = arena.alloc(Listed, 1 + threads.len + self.terms.len + exchanges.len) catch return model;
         const at = wall();
         var n: usize = 0;
         if (who.term) |term| {
@@ -2901,23 +2959,32 @@ const Host = struct {
                 n += 1;
             }
         }
+        for (exchanges, 0..) |item, i| {
+            const peer = if (std.mem.eql(u8, item.requester, handle)) item.recipient else if (std.mem.eql(u8, item.recipient, handle)) item.requester else continue;
+            found[n] = .{
+                .section = 6,
+                .thing = .{ .pinned = false, .order = @floatFromInt(i), .said = "", .about = "" },
+                .row = .{ .id = list_zig.Id.of(.exchange, item.key, 0), .who = peer, .what = item.id, .when = item.state, .can_open = true },
+            };
+            n += 1;
+        }
         std.mem.sort(Listed, found[0..n], {}, Listed.before);
         const rows = arena.alloc(list_zig.Row, n) catch return model;
-        var counted: [6]usize = @splat(0);
+        var counted: [7]usize = @splat(0);
         for (found[0..n], rows) |one, *row| {
             row.* = one.row;
             counted[one.section] += 1;
         }
         // An outcome not yet seen follows the threads that ask, in their section.
-        const names = [_]list_zig.Section{ .{}, ready_section, ruled_section, .{ .name = "held up" }, .{ .name = "terminals" } };
-        const sizes = [_]usize{ counted[0], counted[1] + counted[2], counted[3], counted[4], counted[5] };
+        const names = [_]list_zig.Section{ .{}, ready_section, ruled_section, .{ .name = "held up" }, .{ .name = "terminals" }, .{ .name = "consultations" } };
+        const sizes = [_]usize{ counted[0], counted[1] + counted[2], counted[3], counted[4], counted[5], counted[6] };
         const sections = arena.alloc(list_zig.Section, names.len) catch return model;
         var from: usize = 0;
         for (names, sizes, sections) |name, size, *section| {
             section.* = .{ .name = name.name, .look = name.look, .rows = rows[from..][0..size] };
             from += size;
         }
-        model.sections = sections;
+        model.sections = if (counted[6] == 0) sections[0 .. sections.len - 1] else sections;
         return model;
     }
 
@@ -3457,6 +3524,15 @@ const Host = struct {
     /// lists keeps the card he opened.
     fn followCard(self: *Host) void {
         const card = &(self.card orelse return);
+        if (card.id.tag == .exchange) {
+            for (self.facts.?.value.consultations) |item| {
+                if (!std.mem.eql(u8, item.key, card.id.text())) continue;
+                card.due = card.failed or card.exchange == null or card.exchange.?.value.count != item.count;
+                return;
+            }
+            self.leaveCard();
+            return;
+        }
         const facts = card.facts orelse {
             card.due = card.due or card.failed;
             return;
@@ -3565,7 +3641,8 @@ const Host = struct {
         if (self.running(.change).* != null or self.changes_len > 0) return;
         card.due = false;
         const argv = [_:null]?[*:0]const u8{ "boxstep", "card", &card.agent, &card.number, "--json" };
-        self.running(.card).* = self.start(&argv);
+        const exchange = [_:null]?[*:0]const u8{ "boxstep", "exchange", &card.agent, "--json" };
+        self.running(.card).* = if (card.id.tag == .exchange) self.start(&exchange) else self.start(&argv);
         if (self.running(.card).* == null) card.failed = true;
     }
 
@@ -4936,4 +5013,29 @@ pub fn serve(taking_over: bool) ServeError!u8 {
         if (host.dirty) host.draw();
     }
     return host.done orelse 0;
+}
+
+test "consultations stay separate from threads and have no ruling controls" {
+    var host = try testHost(
+        \\{"version":1,"agents":[{"handle":"one"},{"handle":"two"},{"handle":"other"}],
+        \\ "consultations":[{"key":"12345678901234567890123456789012","id":"check","requester":"one","recipient":"two","count":1,"state":"open"}]}
+    );
+    defer host.facts.?.deinit();
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    for ([_][]const u8{ "one", "two" }) |handle| {
+        host.viewed = list_zig.Id.of(.agent, handle, 0);
+        const model = host.viewModel(arena.allocator());
+        const section = model.sections[model.sections.len - 1];
+        try std.testing.expectEqualStrings("consultations", section.name);
+        const row = section.rows[0];
+        try std.testing.expect(row.can_open and !row.can_pin and !row.asks);
+        host.goIn(.agent, arena.allocator(), model, row);
+        const detail = host.cardModel(arena.allocator());
+        try std.testing.expect(!detail.asks and !detail.can_pin);
+        host.leaveCard();
+        try std.testing.expect(host.listed == .agent);
+    }
+    host.viewed = list_zig.Id.of(.agent, "other", 0);
+    try std.testing.expectEqual(@as(usize, 5), host.viewModel(arena.allocator()).sections.len);
 }

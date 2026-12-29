@@ -114,3 +114,20 @@ print('{"version":1,"threads":[],"agents":[{"handle":"a","session_title":"label"
 		t.Fatal(a)
 	}
 }
+
+func TestExchange(t *testing.T) {
+	c := fixture(t, `assert sys.argv[1:] == ["exchange","abc","--json"]
+print('{"version":1,"key":"abc","count":1,"messages":[{"sequence":1,"text":"request"}]}')`)
+	if x, err := c.Exchange(context.Background(), "abc"); err != nil || x.Messages[0].Text != "request" {
+		t.Fatal(x, err)
+	}
+	for _, body := range []string{
+		`{"version":1,"key":"other","count":1,"messages":[{"sequence":1}]}`,
+		`{"version":1,"key":"abc","count":2,"messages":[{"sequence":1}]}`,
+		`{"version":1,"key":"abc","count":1,"messages":[{"sequence":2}]}`,
+	} {
+		if _, err := fixture(t, "print('"+body+"')").Exchange(context.Background(), "abc"); !errors.Is(err, ErrMalformed) {
+			t.Fatal(err)
+		}
+	}
+}

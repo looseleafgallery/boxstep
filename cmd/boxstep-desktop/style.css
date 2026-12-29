@@ -213,3 +213,24 @@ code {
     font-size: 11px;
   }
 }
+.exchange {
+  display: block;
+  margin-top: 12px;
+  padding: 8px 10px;
+  background: #161822;
+  border-left: 2px solid var(--violet);
+  font-size: 13px;
+  text-decoration: none;
+}
+.exchange span {
+  display: block;
+  color: var(--sub);
+}
+.exchange:hover, .exchange[aria-current] { background: #262338; }
+.message {
+  margin-top: 22px;
+  border-top: 1px solid var(--line);
+  padding-top: 16px;
+}
+.message small { margin-left: 8px; }
+article:target { background: #162829; }
