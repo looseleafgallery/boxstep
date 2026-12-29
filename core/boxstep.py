@@ -351,6 +351,12 @@ def cmd_hook(name):
     if not mod:
         raise ValueError("no harness adapter named %r" % name)
     payload = json.load(sys.stdin)
+    if hasattr(mod, "dispatch_hook"):
+        return mod.dispatch_hook(payload, lambda normalized: dispatch_hook(mods, mod, normalized))
+    return dispatch_hook(mods, mod, payload)
+
+
+def dispatch_hook(mods, mod, payload):
     try:
         return hooked(mods, mod, mod.hook_events(payload))
     finally:
@@ -832,8 +838,8 @@ def start_agent(mods, role, folder):
     if not os.path.isdir(path):
         return "nothing started: %s is not a folder" % folder
     name = name_in(role, path)
-    executable, args = selected.adapter.launch(role, name)
     try:
+        executable, args = selected.adapter.launch(role, name)
         run = identity.prepare({"folder": path, "run": [executable, *args]})["run"]
     except threads.Refused as e:
         return str(e)

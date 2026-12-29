@@ -3801,6 +3801,47 @@ while :; do sleep 0.1; done
         w.until("dev goes on, not restarted: binding changed")
         self.assertEqual(self.session_of("dev"), second)
 
+    def test_codex_launch_binding_and_restart(self):
+        from pathlib import Path
+        self.harness()
+        home = Path(self.tmp)
+        roles = home / ".config/boxstep/codex"
+        roles.mkdir(parents=True)
+        (roles / "audit.md").write_text("Audit the plan.")
+        (home / ".codex").mkdir()
+        shutil.copyfile(Path(HERE).parent / "adapters/codex/hooks.json", home / ".codex/hooks.json")
+        program = Path(self.bin) / "codex"
+        program.write_text(r'''#!/bin/sh
+set -e
+export CODEX_THREAD_ID="test-$$"
+hook() {
+    printf '{"session_id":"%s","hook_event_name":"%s","source":"startup","cwd":"%s"}' "$CODEX_THREAD_ID" "$1" "$PWD" | boxstep hook codex
+}
+trap 'hook SessionEnd' EXIT
+hook SessionStart
+echo "attached-$(boxstep whoami)"
+while read line; do [ "$line" != exit ] || exit 0; done
+''')
+        program.chmod(0o755)
+        w = self.window()
+        w.until("ready$")
+        w.type(ALT + b"a")
+        w.until(" > audit")
+        w.type(RIGHT)
+        w.until("start audit in")
+        w.type(RIGHT)
+        w.until("Audit the plan.")
+        w.until("attached-audit")
+        initial = json.loads(self.boxstep("binding", "audit", "--json"))
+        self.assertEqual(initial["binding"]["harness"], "codex")
+        self.assertTrue(initial["session"].startswith("codex-test-"))
+        w.type(ALT + b"s")
+        w.until("restart audit?")
+        w.type(RIGHT + b"\r")
+        self.another("audit", initial["session"])
+        restarted = json.loads(self.boxstep("binding", "audit", "--json"))
+        self.assertEqual(restarted["observed"], initial["binding"])
+
     def test_a_role_is_started_in_the_workspace_he_picks_with_the_one_he_is_in_first(self):
         w = self.newcomers()
         w.type(ALT + b"a")  # AC49
