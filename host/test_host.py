@@ -3818,7 +3818,7 @@ hook() {
     printf '{"session_id":"%s","hook_event_name":"%s","source":"startup","cwd":"%s"}' "$CODEX_THREAD_ID" "$1" "$PWD" | boxstep hook codex
 }
 trap 'hook SessionEnd' EXIT
-hook SessionStart
+hook SessionStart | python3 -c 'import json, sys; print(json.load(sys.stdin)["hookSpecificOutput"]["additionalContext"])'
 echo "attached-$(boxstep whoami)"
 while read line; do [ "$line" != exit ] || exit 0; done
 ''')
