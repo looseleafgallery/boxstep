@@ -25,6 +25,7 @@ Usage:
   boxstep waiting                how many threads wait on the operator, over every instance
   boxstep ready --json           what is ready for the operator, and what is pinned
   boxstep overview [--observed] --json        every thread and agent the operator is shown, as facts
+  boxstep exchange-targets HANDLE --json   operator preview of permitted peers
   boxstep exchange KEY --json   operator view of one enabled consultation
   boxstep card HANDLE N --json   one thread, whole, as facts
   boxstep line HANDLE N@V go|no|answer|discuss|drop --json [-- WORDS]
@@ -1309,7 +1310,7 @@ def _thread_rows(idx, handle, log, held_up):
             "holds_up": held_up.get((handle, thread["number"]), [])}
 
 
-def exchanges(key=None):
+def exchanges(key=None, requester=None):
     from pathlib import Path
     root = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
     policy = Path(root) / "boxstep/consultation-view.json"
@@ -1317,6 +1318,8 @@ def exchanges(key=None):
         return []
     import consult
     try:
+        if requester is not None:
+            return consult.targets(index.read(), policy, requester)
         return consult.review(index.read(), policy, key)
     except (ValueError, OSError, consult.sqlite3.Error, KeyError, TypeError, IndexError):
         return None
@@ -1600,8 +1603,8 @@ def main(argv):
         return cmd_overview("--observed" in argv)
     if argv == ["inherited", "--json"]:
         return cmd_inherited()
-    if argv[:1] == ["exchange"] and len(argv) == 3 and argv[2] == "--json":
-        result = exchanges(argv[1])
+    if len(argv) == 3 and argv[0] in ("exchange", "exchange-targets") and argv[2] == "--json":
+        result = exchanges(argv[1]) if argv[0] == "exchange" else exchanges(requester=argv[1])
         if not result:
             return refused("unavailable consultation")
         print(json.dumps(result))

@@ -46,6 +46,30 @@ class Mailbox(unittest.TestCase):
         out = self.cli(sid, "consult", *args, **kw)
         return out if kw.get("code") else json.loads(out)
 
+    def test_operator_target_preview_checks_both_grants_without_creating_mail(self):
+        self.start("c", "three")
+        self.start("d", "remote", "other")
+        self.start("e", "outside")
+        args = ("exchange-targets", "one", "--json")
+        self.cli("", *args, code=3)
+        view = self.policy.with_name("consultation-view.json")
+        view.write_text('["lab"]')
+        self.cli("a", *args, code=3)
+        self.cli("", "exchange-targets", "outside", "--json", code=3)
+        self.end("b")
+        self.assertEqual(json.loads(self.cli("", *args)), {
+            "version": 1, "workspace": "lab", "requester": "one",
+            "targets": [{"handle": "three", "running": True}, {"handle": "two", "running": False}]})
+        self.start("b2", "two")
+        self.policy.write_text('{"lab":["one","two"]}')
+        self.assertEqual(json.loads(self.cli("", *args))["targets"], [{"handle": "two", "running": True}])
+        view.write_text('[]')
+        self.cli("", *args, code=3)
+        view.write_text('["lab"]')
+        self.end("a")
+        self.cli("", *args, code=3)
+        self.assertFalse(list(self.home.rglob("v1.sqlite3")))
+
     def test_offline_delivery_and_crash_before_ack(self):
         self.end("b")
         question = self.mail("a", "send", "two", "q", text="Look?")

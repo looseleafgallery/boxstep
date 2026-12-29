@@ -159,6 +159,23 @@ def command(args, sid, text):
             raise Refused("could not access consultation storage") from error
 
 
+def targets(idx, policy, handle):
+    """Read-only picker data. A visible peer is never a grant to send."""
+    sid = index.writer(idx, handle)
+    if not sid:
+        return None
+    workspaces = json.loads(policy.read_text(encoding="utf-8"))
+    if not isinstance(workspaces, list) or idx["sessions"][sid].get("workspace") not in workspaces:
+        return None
+    try:
+        workspace, members = participants(idx, sid, handle)
+    except Refused:
+        return None
+    peers = [{"handle": peer, "running": index.writer(idx, peer) is not None}
+             for peer in sorted(members - {handle})]
+    return {"version": 1, "workspace": workspace, "requester": handle, "targets": peers}
+
+
 def review(idx, policy, key=None):
     """Operator projection. Recheck both grants and workspace on every read."""
     import hashlib

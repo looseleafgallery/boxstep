@@ -1,6 +1,8 @@
 # Inbox handoff
 
-Updated 2026-12-29T02:40Z.
+Updated 2026-12-29T14:34Z.
+
+- **BOX-39**. Read-only exchange-targets preview. Composition and delivery are still pending.
 
 - **BOX-38**. roster.py owns local presets. Only a matching launch receipt creates a named instance. See test_catalog and test_identity.
 

@@ -768,3 +768,14 @@ instance named from that member with the native role unchanged. Store `member`
 on that instance and report it in binding inspection. Plain role launches skip idle
 member instances. Restart by handle uses the saved binding and identity independently
 of later roster changes. Unbound role discovery remains unchanged.
+
+### Consultation target preview (BOX-39)
+
+`boxstep exchange-targets HANDLE --json` returns an operator-only snapshot with
+`version: 1`, `workspace`, `requester` and `targets` ordered by handle. Each peer
+has a `handle` and a `running` boolean indicating an indexed writer. This says
+nothing about readiness or approval. The requester must have a writer in a
+workspace enabled for operator viewing. Both handles must belong to that
+workspace and be listed in its participant policy. The requester is excluded.
+An empty list is valid. An unavailable requester or grant exits 3. This query
+creates no mailbox and grants no authority to send.
