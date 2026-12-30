@@ -49,7 +49,7 @@ key is: ctrl-b goes to the program. alt+`/` is a prefix for a keyboard where alt
 press it, then the key; until that key the status row, or the footer of a screen boxstep
 draws, names the keys that move you. Your
 terminal emulator must send option as escape and the key (in iTerm2, "Left Option key: Esc+";
-in Terminal, "Use Option as Meta key"). The map is `BOX-18`'s, and `src/keys.zig` holds it.
+in Terminal, "Use Option as Meta key"). The table below shows the defaults.
 
 | Keys | What they do |
 |---|---|
@@ -102,6 +102,37 @@ On a line you type on, the arrows and letters are the line's: enter sends, up or
 leaves it with what you typed kept. An answer can be given while the agent's session is in a
 terminal here and it is not paused at a question of its own.
 
+### Custom keybindings
+
+Save `keybindings.yaml` under `$XDG_CONFIG_HOME/boxstep/` or
+`~/.config/boxstep/`. The [complete example](src/keybindings.example.yaml)
+lists every configurable action and its default. Keep just the entries you
+want to override. The host checks for edits every half second while attached.
+Help, prefix hints and footers follow the active map.
+
+- `global` uses `alt+` chords. The prefix uses the same map without Alt on
+  the second key. For instance, with `prefix: alt+m` and `agent: alt+j`,
+  **Alt+M** then **J** does the same thing as **Alt+J**.
+- `list` and `card` each use independent bare keys. A letter entered in a
+  text field remains text. Navigation arrows, Enter, Escape and confirmation
+  controls stay fixed.
+- Set a binding to `none` to release it. An unclaimed Alt chord reaches
+  the foreground program in a terminal. To reuse a default key, move or
+  disable its original action in the same save. Swaps work in either order.
+- The supported YAML subset uses one action per line, two spaces of
+  indentation, simple or quoted values and space-separated `#` comments.
+  Use lowercase a–z, digits or one of `/ ? . , ; - =`. Global actions except
+  the prefix also accept `alt+left`, `alt+right`, `alt+up` and `alt+down`.
+  Alt+Right also claims Alt+F because some terminals send the same bytes.
+  The `go` binding still passes through when there is nothing to visit.
+- An invalid file leaves the last valid map active, or the defaults at
+  startup. Check the status line and `host.log` for a line number or the
+  conflicting actions. The file limit is 16 KiB.
+
+On macOS, Ghostty must send Option as Alt. If a chord types a symbol,
+try `macos-option-as-alt = left` in Ghostty and use left Option. A shortcut
+claimed by Ghostty or an outer multiplexer cannot reach Boxstep.
+
 **Your own colors.** Copy `src/style.example` to `~/.config/boxstep/style`, change a color and
 save: an open window follows within a second. Each name is one meaning, so `ready = #87d787` colors
 the dot, the count and the section name at once. A name left out keeps its color, so a file of that
@@ -109,7 +140,7 @@ one line will do; with no file you get the example's colors. The status row name
 read. Your terminal shows the exact color when it says it can (`COLORTERM=truecolor`), else the
 nearest of 256, where a small change may show nothing.
 
-alt+`p`, alt+`t` and alt+left are never taken. There is no key to detach: close the window.
+alt+`p`, alt+`t` and alt+left pass through by default. There is no key to detach: close the window.
 Run `attach` again, from any terminal, and you are back where you were.
 
 Terminals are grouped into **workspaces**: a name and a folder. The status line shows one

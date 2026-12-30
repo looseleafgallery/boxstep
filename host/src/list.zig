@@ -1,6 +1,7 @@
 //! A list the host draws: a name, a rule, sections of rows, a cursor that stays on a thing, and
 //! find. It does not know what it lists: the threads list, the agents list and an agent's view
 //! are this list with other rows.
+const keys = @import("keys.zig");
 const std = @import("std");
 const screen_zig = @import("screen.zig");
 const Cell = screen_zig.Cell;
@@ -249,14 +250,19 @@ pub fn footer(alloc: std.mem.Allocator, model: Model, state: *State, buf: *[foot
     if (row != null and row.?.can_open) parts.appendAssumeCapacity(if (row.?.starts) "\u{2192} start" else "\u{2192} open");
     parts.appendAssumeCapacity(if (state.finding or state.filter_len > 0) "\u{2190} clear" else "\u{2190} back");
     if (state.finding) return parts.items; // his letters are what he types
-    if (row != null and row.?.can_pin) parts.appendAssumeCapacity(if (row.?.pinned) "k unpin" else "k pin");
+    const map = keys.active.list;
+    if (row != null and row.?.can_pin) {
+        if (if (row.?.pinned) keys.hint(map.get(.pin), "unpin") else keys.hint(map.get(.pin), "pin")) |label| parts.appendAssumeCapacity(label);
+    }
     // INVARIANT: BOX-22 AC6, AC7.
     if (row != null) switch (row.?.session) {
         .none => {},
-        .start => parts.appendAssumeCapacity("s start"),
-        .restart => parts.appendAssumeCapacity("s restart"),
+        .start => if (keys.hint(map.get(.restart), "start")) |label| parts.appendAssumeCapacity(label),
+        .restart => if (keys.hint(map.get(.restart), "restart")) |label| parts.appendAssumeCapacity(label),
     };
-    if (canFind(model, state)) parts.appendAssumeCapacity("/ find");
+    if (canFind(model, state)) {
+        if (keys.hint(map.get(.find), "find")) |label| parts.appendAssumeCapacity(label);
+    }
     return parts.items;
 }
 

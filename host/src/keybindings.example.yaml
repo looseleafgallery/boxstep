@@ -1,0 +1,27 @@
+# Defaults. Keep only the actions you want to change.
+global:
+  agents: alt+1
+  agent: alt+a
+  threads: alt+i
+  before: alt+q
+  after: alt+e
+  back: alt+b
+  up: alt+v
+  look: alt+up
+  next: alt+n
+  go: alt+right
+  pin: alt+k
+  shell: alt+c
+  close: alt+x
+  rename: alt+r
+  restart: alt+s
+  page: alt+?
+  prefix: alt+/
+list:
+  find: /
+  pin: k
+  restart: s
+card:
+  pin: k
+  discuss: c
+  drop: d

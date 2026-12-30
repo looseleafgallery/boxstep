@@ -185,10 +185,13 @@ fn footer(model: Model, state: *const State, at_end: bool, buf: *[5][]const u8) 
     add(buf, &n, "\u{2190} back");
     if (state.cut_off) return buf[0..n];
     if (at_end and model.asks) {
-        add(buf, &n, "c discuss");
-        add(buf, &n, "d drop");
+        if (keys_zig.hint(keys_zig.active.card.get(.discuss), "discuss")) |label| add(buf, &n, label);
+        if (keys_zig.hint(keys_zig.active.card.get(.drop), "drop")) |label| add(buf, &n, label);
     }
-    if (model.can_pin) add(buf, &n, if (model.pinned) "k unpin" else "k pin");
+    if (model.can_pin) {
+        const pin = keys_zig.active.card.get(.pin);
+        if (if (model.pinned) keys_zig.hint(pin, "unpin") else keys_zig.hint(pin, "pin")) |label| add(buf, &n, label);
+    }
     return buf[0..n];
 }
 

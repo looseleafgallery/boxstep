@@ -833,6 +833,8 @@ const Host = struct {
     /// The colors boxstep draws with: the operator's, from his style file, or its own.
     palette: look.Palette = .{},
     style_file: StyleFile = .none,
+    key_file: StyleFile = .none,
+    notice_keys: bool = false,
     /// When to read it again, on `now`'s clock.
     style_due: i64 = 0,
 
@@ -3075,6 +3077,7 @@ const Host = struct {
     fn say(self: *Host, text: []const u8) void {
         self.notice_footed = false;
         self.notice_style = false;
+        self.notice_keys = false;
         self.notice_len = @min(text.len, self.notice.len);
         // Cut between characters: half of one would keep the whole sentence off the row.
         while (self.notice_len > 0 and !std.unicode.utf8ValidateSlice(text[0..self.notice_len])) self.notice_len -= 1;
@@ -3084,10 +3087,49 @@ const Host = struct {
 
     // ---- his own colors
 
+    fn readKeys(self: *Host) void {
+        const path = sys.configFile("keybindings.yaml") catch return;
+        var buf: [style_most]u8 = undefined;
+        const found: StyleFile = if (sys.readSmall(path.z(), &buf)) |text| .{ .text = text } else |err| switch (err) {
+            error.NotThere => .none,
+            error.Unreadable => .unreadable,
+        };
+        if (found.same(self.key_file)) return;
+        const kept: StyleFile = if (found == .text) .{ .text = alloc.dupe(u8, found.text) catch return } else found;
+        if (self.key_file == .text) alloc.free(self.key_file.text);
+        self.key_file = kept;
+        self.dirty = true;
+        const result: keys_zig.Result = switch (found) {
+            .none => .{ .map = .{} },
+            .unreadable => .{ .issue = .{ .line = 0, .why = "cannot read file (16 KiB max)" } },
+            .text => keys_zig.parse(found.text),
+        };
+        switch (result) {
+            .map => |map| {
+                keys_zig.active = map;
+                self.prefix = false;
+                if (self.notice_keys) self.notice_len = 0;
+                self.notice_keys = false;
+            },
+            .issue => |issue| {
+                var message: [256]u8 = undefined;
+                const why = if (issue.line == 0)
+                    std.fmt.bufPrint(&message, "keybindings.yaml: {s} {s} {s}", .{ issue.why, issue.action, issue.other }) catch return
+                else
+                    std.fmt.bufPrint(&message, "keybindings.yaml line {d}: {s} {s}", .{ issue.line, issue.why, issue.action }) catch return;
+                sys.writeAll(2, why) catch {};
+                sys.writeAll(2, "\n") catch {};
+                self.say(why);
+                self.notice_keys = true;
+            },
+        }
+    }
+
     /// Reads the style file and, when it has been saved, made or removed since, draws with what it
     /// says now. A stand-in for a `StyleSaved` event, which the file system would have to send.
     fn readStyle(self: *Host) void {
         self.style_due = now() + style_every;
+        self.readKeys();
         const path = sys.configFile("style") catch return;
         var buf: [style_most]u8 = undefined;
         const found: StyleFile = if (sys.readSmall(path.z(), &buf)) |text| .{ .text = text } else |err| switch (err) {
@@ -4345,10 +4387,17 @@ const Host = struct {
     /// INVARIANT: BOX-17 AC20. None that would do nothing.
     fn prefixKeys(self: *const Host, buf: *[5][]const u8) []const []const u8 {
         var parts: std.ArrayList([]const u8) = .initBuffer(buf);
-        parts.appendSliceAssumeCapacity(&.{ "? keys", "i threads", "1 agents" });
+        const map = keys_zig.active.global;
+        if (keys_zig.hint(map.get(.page), "keys")) |hint| parts.appendAssumeCapacity(hint);
+        if (keys_zig.hint(map.get(.threads), "threads")) |hint| parts.appendAssumeCapacity(hint);
+        if (keys_zig.hint(map.get(.agents), "agents")) |hint| parts.appendAssumeCapacity(hint);
         const ready = self.counts();
-        if (self.on_show != null or ready.pinned + ready.rest > 0) parts.appendAssumeCapacity("n next");
-        if (self.canGoBack()) parts.appendAssumeCapacity("b back");
+        if (self.on_show != null or ready.pinned + ready.rest > 0) {
+            if (keys_zig.hint(map.get(.next), "next")) |hint| parts.appendAssumeCapacity(hint);
+        }
+        if (self.canGoBack()) {
+            if (keys_zig.hint(map.get(.back), "back")) |hint| parts.appendAssumeCapacity(hint);
+        }
         return parts.items;
     }
 
