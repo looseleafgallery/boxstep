@@ -768,3 +768,39 @@ instance named from that member with the native role unchanged. Store `member`
 on that instance and report it in binding inspection. Plain role launches skip idle
 member instances. Restart by handle uses the saved binding and identity independently
 of later roster changes. Unbound role discovery remains unchanged.
+
+### Consultation target preview (BOX-39)
+
+`boxstep exchange-targets HANDLE --json` returns an operator-only snapshot with
+`version: 1`, `workspace`, `requester` and `targets` ordered by handle. Each peer
+has a `handle` and a `running` boolean indicating an indexed writer. This says
+nothing about readiness or approval. The requester must have a writer in a
+workspace enabled for operator viewing. Both handles must belong to that
+workspace and be listed in its participant policy. The requester is excluded.
+An empty list is valid. An unavailable requester or grant exits 3. This query
+creates no mailbox and grants no authority to send.
+
+### Operator requests (BOX-39)
+
+An operator can explicitly delegate initiation for selected requesters in
+`consultation-request.json` next to the two consultation policy files. Its
+shape is a workspace-to-handles object, for example `{"lab":["forge"]}`.
+Read access alone cannot send. An eligible running requester has
+`can_request: true` in operator overview. Invalid policy may set
+`requests_unavailable`. Without the grant the existing read-only flow remains.
+
+`boxstep request HANDLE` requires an interactive operator terminal. The
+picker uses instance handles, marks offline peers and asks for confirmation
+before sending a single line. A running writer may still need harness
+approval. Recheck all grants, workspace and both writer IDs under the index
+lock at submission. Changes require reopening the picker. This is a narrow
+exception to the writer-only rule for initial sends. The message starts with
+`[Operator request] ` for human readers. The prefix is descriptive and grants
+no authority. The named requester's mailbox receives replies. No input is
+injected into a running session. Agent commands still require their own
+writer, including for acknowledgement, reply, completion and cancellation.
+
+Overview and exchange detail include `delivery` for the original request.
+It is `queued` until explicitly `acknowledged`, independent of later replies
+and conversation state. Pickup requires polling. Reopen a conversation by
+its existing key after restarting either participant.

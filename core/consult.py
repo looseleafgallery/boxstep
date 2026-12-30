@@ -150,13 +150,56 @@ def command(args, sid, text):
             raise Refused("an indexed writer is required")
         actor = index.require_writer(idx, sid)
         workspace, members = participants(idx, sid, actor)
-        folder = Path(index.STATE_DIR) / "consultations"
-        try:
-            folder.mkdir(mode=0o700, exist_ok=True)
-            with closing(sqlite3.connect(folder / "v1.sqlite3")) as db, db:
-                return exchange(db, workspace, members, actor, args, text)
-        except (OSError, sqlite3.Error, ValueError) as error:
-            raise Refused("could not access consultation storage") from error
+        return persist(workspace, members, actor, args, text)
+
+
+def persist(workspace, members, actor, args, text):
+    """Caller holds the index lock and has checked grants and writer identity."""
+    folder = Path(index.STATE_DIR) / "consultations"
+    try:
+        folder.mkdir(mode=0o700, exist_ok=True)
+        with closing(sqlite3.connect(folder / "v1.sqlite3")) as db, db:
+            return exchange(db, workspace, members, actor, args, text)
+    except (OSError, sqlite3.Error, ValueError) as error:
+        raise Refused("could not access consultation storage") from error
+
+
+def view_policy():
+    root = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
+    return Path(root) / "boxstep/consultation-view.json"
+
+
+def requesters(policy):
+    """Read the separate operator grant once per overview or send attempt."""
+    grants = json.loads(policy.with_name("consultation-request.json").read_text(encoding="utf-8"))
+    views = json.loads(policy.read_text(encoding="utf-8"))
+    allowed = json.loads(policy.with_name("consultations.json").read_text(encoding="utf-8"))
+    if not isinstance(grants, dict) or not isinstance(views, list) or not isinstance(allowed, dict):
+        raise ValueError("invalid consultation settings")
+    result = set()
+    for workspace, names in grants.items():
+        members = allowed.get(workspace)
+        if workspace in views and all(isinstance(group, list) and all(isinstance(h, str) for h in group)
+                                      for group in (members, names)):
+            result.update((workspace, h) for h in set(names).intersection(members))
+    return result
+
+
+def targets(idx, policy, handle):
+    """Read-only picker data. A visible peer is never a grant to send."""
+    sid = index.writer(idx, handle)
+    if not sid:
+        return None
+    workspaces = json.loads(policy.read_text(encoding="utf-8"))
+    if not isinstance(workspaces, list) or idx["sessions"][sid].get("workspace") not in workspaces:
+        return None
+    try:
+        workspace, members = participants(idx, sid, handle)
+    except Refused:
+        return None
+    peers = [{"handle": peer, "running": index.writer(idx, peer) is not None}
+             for peer in sorted(members - {handle})]
+    return {"version": 1, "workspace": workspace, "requester": handle, "targets": peers}
 
 
 def review(idx, policy, key=None):
@@ -189,7 +232,8 @@ def review(idx, policy, key=None):
                 messages = doc["messages"]
                 state = {"complete": "completed", "cancel": "cancelled"}.get(messages[-1]["kind"], "open")
                 row = dict(key=token, id=cid, workspace=workspace, requester=owner, recipient=peer,
-                           state=state, count=len(messages))
+                           state=state, count=len(messages),
+                           delivery="acknowledged" if messages[0]["acknowledged"] else "queued")
                 if key is not None:
                     return dict(row, version=1, messages=messages, thread=doc.get("thread"),
                                 thread_status=link_status(owner, doc.get("thread")))

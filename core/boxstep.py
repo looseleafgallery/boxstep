@@ -25,6 +25,8 @@ Usage:
   boxstep waiting                how many threads wait on the operator, over every instance
   boxstep ready --json           what is ready for the operator, and what is pinned
   boxstep overview [--observed] --json        every thread and agent the operator is shown, as facts
+  boxstep request HANDLE       compose an operator request in a terminal
+  boxstep exchange-targets HANDLE --json   operator preview of permitted peers
   boxstep exchange KEY --json   operator view of one enabled consultation
   boxstep card HANDLE N --json   one thread, whole, as facts
   boxstep line HANDLE N@V go|no|answer|discuss|drop --json [-- WORDS]
@@ -1309,14 +1311,14 @@ def _thread_rows(idx, handle, log, held_up):
             "holds_up": held_up.get((handle, thread["number"]), [])}
 
 
-def exchanges(key=None):
-    from pathlib import Path
-    root = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
-    policy = Path(root) / "boxstep/consultation-view.json"
+def exchanges(key=None, requester=None):
+    import consult
+    policy = consult.view_policy()
     if not policy.is_file() or first(adapters(), "caller_session", os.environ)[0]:
         return []
-    import consult
     try:
+        if requester is not None:
+            return consult.targets(index.read(), policy, requester)
         return consult.review(index.read(), policy, key)
     except (ValueError, OSError, consult.sqlite3.Error, KeyError, TypeError, IndexError):
         return None
@@ -1324,6 +1326,16 @@ def exchanges(key=None):
 
 def cmd_overview(observed=False):
     doc = overview(observed)
+    import consult
+    policy = consult.view_policy()
+    if policy.with_name("consultation-request.json").is_file() and not first(adapters(), "caller_session", os.environ)[0]:
+        try:
+            grants = consult.requesters(policy)
+            for agent in doc["agents"]:
+                if agent["session"] and (agent["workspace"], agent["handle"]) in grants:
+                    agent["can_request"] = True
+        except (ValueError, OSError):
+            doc["requests_unavailable"] = True
     rows = exchanges()
     if rows:
         doc["consultations"] = rows
@@ -1547,6 +1559,16 @@ def cmd_pin(verb, handle, number=None):
 
 
 def main(argv):
+    if len(argv) == 2 and argv[0] == "request":
+        if first(adapters(), "caller_session", os.environ)[0]:
+            return refused("only the operator can compose a request")
+        if not sys.stdin.isatty() or not sys.stdout.isatty():
+            return refused("an interactive terminal is required")
+        import request
+        try:
+            return request.run(argv[1])
+        except (EOFError, KeyboardInterrupt):
+            return 0
     if argv[:1] == ["consult"]:
         import consult
         args = consult.parse(argv[1:])
@@ -1600,8 +1622,8 @@ def main(argv):
         return cmd_overview("--observed" in argv)
     if argv == ["inherited", "--json"]:
         return cmd_inherited()
-    if argv[:1] == ["exchange"] and len(argv) == 3 and argv[2] == "--json":
-        result = exchanges(argv[1])
+    if len(argv) == 3 and argv[0] in ("exchange", "exchange-targets") and argv[2] == "--json":
+        result = exchanges(argv[1]) if argv[0] == "exchange" else exchanges(requester=argv[1])
         if not result:
             return refused("unavailable consultation")
         print(json.dumps(result))

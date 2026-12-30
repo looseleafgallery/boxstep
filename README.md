@@ -131,12 +131,23 @@ review the [launch binding](core/CARD.md#launch-bindings) before accepting it.
 ## Optional collaboration settings
 
 Use the workspace name shown in the host and actual instance handles.
-Both files live in the Boxstep config directory.
+These files live in the Boxstep config directory.
 
 | File | Example contents | Effect |
 | --- | --- | --- |
 | `consultations.json` | `{"lab":["forge","sentinel"]}` | Allows these two instances to exchange requests in lab. |
 | `consultation-view.json` | `["lab"]` | Lets the operator read eligible exchanges in lab, including existing history. |
+| `consultation-request.json` | `{"lab":["forge"]}` | Also lets the operator initiate a request from forge in lab. |
+
+For a review, start both agents in lab. Press **Alt+1**, open forge and
+choose **request consultation**. Type the number beside sentinel, enter
+a one-line question with the commit or diff to review, then confirm with
+**y**. Blank input cancels. Offline peers cannot be selected.
+
+The request enters the recipient's mailbox with an operator label. Agents
+must poll with `boxstep consult receive`. A running session may still be
+waiting for harness approval. Open the exchange under either agent to
+follow acknowledgement and replies, including after a restart.
 
 See [consultations](docs/consultations.md) for a worked example. To follow
 live activity in the read-only desktop preview, run

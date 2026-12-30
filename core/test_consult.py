@@ -46,6 +46,84 @@ class Mailbox(unittest.TestCase):
         out = self.cli(sid, "consult", *args, **kw)
         return out if kw.get("code") else json.loads(out)
 
+    def test_operator_target_preview_checks_both_grants_without_creating_mail(self):
+        self.start("c", "three")
+        self.start("d", "remote", "other")
+        self.start("e", "outside")
+        args = ("exchange-targets", "one", "--json")
+        self.cli("", *args, code=3)
+        view = self.policy.with_name("consultation-view.json")
+        view.write_text('["lab"]')
+        self.cli("a", *args, code=3)
+        self.cli("", "exchange-targets", "outside", "--json", code=3)
+        self.end("b")
+        self.assertEqual(json.loads(self.cli("", *args)), {
+            "version": 1, "workspace": "lab", "requester": "one",
+            "targets": [{"handle": "three", "running": True}, {"handle": "two", "running": False}]})
+        self.start("b2", "two")
+        self.policy.write_text('{"lab":["one","two"]}')
+        self.assertEqual(json.loads(self.cli("", *args))["targets"], [{"handle": "two", "running": True}])
+        view.write_text('[]')
+        self.cli("", *args, code=3)
+        view.write_text('["lab"]')
+        self.end("a")
+        self.cli("", *args, code=3)
+        self.assertFalse(list(self.home.rglob("v1.sqlite3")))
+
+    def test_operator_composer_rechecks_consent_and_writers(self):
+        import os
+        import pty
+        import select
+        view = self.policy.with_name("consultation-view.json")
+        grant = self.policy.with_name("consultation-request.json")
+        view.write_text('["lab"]')
+        self.assertNotIn("can_request", json.loads(self.cli("", "overview", "--json"))["agents"][0])
+        grant.write_text('{"lab":["one"]}')
+        self.cli("a", "request", "one", code=3)
+        self.cli("", "request", "one", code=3)
+        self.assertEqual([a["handle"] for a in json.loads(self.cli("", "overview", "--json"))["agents"]
+                          if a.get("can_request")], ["one"])
+
+        def compose(confirm, change=lambda: None):
+            master, slave = pty.openpty()
+            with subprocess.Popen([sys.executable, CLI, "request", "one"], env=self.env,
+                                  stdin=slave, stdout=slave, stderr=slave) as job:
+                os.close(slave)
+                def wait_for(marker):
+                    buf = b""
+                    while marker not in buf:
+                        self.assertTrue(select.select([master], [], [], 5)[0], buf)
+                        buf += os.read(master, 4096)
+                try:
+                    wait_for(b"Teammate number")
+                    os.write(master, b"1\nCheck the diff?\n")
+                    wait_for(b"Send?")
+                    change()
+                    os.write(master, confirm + b"\n\n")
+                    return job.wait(timeout=10)
+                finally:
+                    os.close(master)
+                    if job.poll() is None:
+                        job.kill()
+
+        self.assertEqual(compose(b"n"), 0)
+        self.assertEqual(compose(b"y", lambda: grant.write_text("{}")), 3)
+        grant.write_text('{"lab":["one"]}')
+        self.assertEqual(compose(b"y", lambda: self.end("b")), 3)
+        self.start("b2", "two")
+        self.assertFalse(self.mail("b2", "receive")["messages"])
+        self.assertEqual(compose(b"y"), 0)
+        incoming, = self.mail("b2", "receive")["messages"]
+        self.assertEqual(incoming["message"]["text"], "[Operator request] Check the diff?")
+        cid = incoming["conversation"]
+        def row():
+            return json.loads(self.cli("", "overview", "--json"))["consultations"][0]
+        self.assertEqual(row()["delivery"], "queued")
+        self.mail("b2", "ack", cid, cid)
+        self.assertEqual(row()["delivery"], "acknowledged")
+        self.mail("b2", "reply", cid, "result", text="Reviewed")
+        self.assertEqual(self.mail("a", "receive")["messages"][0]["message"]["text"], "Reviewed")
+
     def test_offline_delivery_and_crash_before_ack(self):
         self.end("b")
         question = self.mail("a", "send", "two", "q", text="Look?")

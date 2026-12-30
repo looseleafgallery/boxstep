@@ -1,6 +1,8 @@
 # Terminal host handoff
 
-Updated 2026-12-29T02:40Z.
+Updated 2026-12-29T15:40Z.
+
+- **BOX-39**. Operator requests use a temporary terminal and a separate workspace grant. See README and core/CARD.md for delivery and approval semantics.
 
 - **BOX-38**. Alt+A accepts @member rows from bound discovery. Skip the one-off identity picker for those rows. See test_roster_launch_and_restart_use_member_handle_and_native_role.
 

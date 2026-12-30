@@ -1,6 +1,8 @@
 # boxstep handoff
 
-Updated 2026-12-29T14:33Z.
+Updated 2026-12-29T15:40Z.
+
+- **BOX-39**. Operator requests use a temporary terminal and a separate workspace grant. See README and core/CARD.md for delivery and approval semantics.
 
 - **Operator guide**. README covers setup, identity verification, roster and workspace access.
 
