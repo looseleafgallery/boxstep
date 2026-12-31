@@ -1,6 +1,8 @@
 # Terminal host handoff
 
-Updated 2026-12-30T15:46Z.
+Updated 2026-12-31T15:10Z.
+
+- **BOX-25**. The host marks a launched agent as waiting after five seconds without a first session. The deadline uses the monotonic clock and survives upgrades between hosts that carry it. A session clears the mark for that launch. See the first_hook and upgrade_while_an_agent tests in test_host.py.
 
 - **BOX-43**. The terminal host reloads keybindings.yaml with its style settings. See host/src/keybindings.example.yaml for defaults and host/README.md for collision and reload behavior.
 

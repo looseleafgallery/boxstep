@@ -40,6 +40,12 @@ with alt (option) held. Then:
    `host.log` says why.
 6. `exit` in the last terminal ends the host.
 
+When an agent launched or restarted by the host takes more than five seconds to
+report its first session, the status row shows `●` and the agents list says
+`waiting`. Use alt+`n` to select it and alt+right to check its terminal for a
+folder trust prompt or another startup delay. The mark clears when the session
+reports in or the terminal closes.
+
 If the screen stays empty above the status line, the host is not hearing from the shell:
 `boxstep-host ctl read 1` prints what the host has from it, and `host.log` in
 `~/.local/state/boxstep` has anything the host complained of.

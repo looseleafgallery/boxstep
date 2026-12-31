@@ -133,7 +133,9 @@ const Term = struct {
     meant: list_zig.Id = .{},
     /// A session has run in it.
     held: bool = false,
-    /// When it was opened, on `now`'s clock; 0 in a host that took it over from another.
+    /// No session has checked in by the deadline. The host cannot tell why.
+    waiting: bool = false,
+    /// When it was opened on `now`'s clock. Older hosts omit this at handover.
     opened: i64 = 0,
     /// What was typed and its program has not taken yet, from `owed_from` on.
     owed: render.Out = .{ .alloc = alloc },
@@ -166,6 +168,11 @@ const Term = struct {
         const name = std.fs.path.basename(std.mem.span(run[0].?));
         self.name_len = @min(name.len, self.name.len);
         @memcpy(self.name[0..self.name_len], name[0..self.name_len]);
+    }
+
+    fn startupDeadline(self: *const Term) ?i64 {
+        if (self.meant.tag == .none or self.held or self.waiting or self.leaving or self.again != null or self.opened == 0) return null;
+        return self.opened + 5000;
     }
 
     /// It is an agent's terminal, and not a shell of his: a session is in it, or is to be.
@@ -358,7 +365,23 @@ const Status = enum {
 };
 
 /// What an agent is doing, in the one word the operator is shown.
-const Word = enum { none, working, asked, paused, ready, idle };
+const Word = enum {
+    none,
+    working,
+    asked,
+    paused,
+    waiting,
+    ready,
+    idle,
+
+    fn mark(self: Word) row_zig.Mark {
+        return switch (self) {
+            .asked, .paused, .waiting, .ready => .ready,
+            .working => .moving,
+            .idle, .none => .none,
+        };
+    }
+};
 
 /// What `boxstep overview --json` says: every thread and agent the operator is shown, as the
 /// store knows them, and what is pinned. What an agent's session is doing, and where a screen
@@ -2261,8 +2284,8 @@ const Host = struct {
 
     fn agentRow(self: *const Host, arena: std.mem.Allocator, agent: AgentRow) Listed {
         const pinned = agent.pinned_at != null;
-        // INVARIANT: BOX-14 AC6, AC7. What is ready for him is an agent that asked, paused or is ready.
-        const ready = agent.doing.word == .asked or agent.doing.word == .paused or agent.doing.word == .ready;
+        // INVARIANT: BOX-14 AC6, AC7. The list and status row agree on who needs attention.
+        const ready = agent.doing.word.mark() == .ready;
         const here = self.terms.len > 0 and agent.term != null and agent.term.? == self.terms[self.active];
         const tail = if (!here) agent.place else if (agent.place.len == 0) "here" else std.fmt.allocPrint(arena, "{s}   here", .{agent.place}) catch agent.place;
         return .{
@@ -3193,7 +3216,7 @@ const Host = struct {
 
     /// The one word for what a terminal's agent is doing.
     fn wordOf(self: *const Host, term: *const Term) Word {
-        if (term.session_len == 0) return .none;
+        if (term.session_len == 0) return if (term.waiting) .waiting else .none;
         switch (term.status) {
             .working => return .working,
             .blocked => return .paused,
@@ -3206,12 +3229,12 @@ const Host = struct {
         return if (term.status == .idle) .idle else .none;
     }
 
-    /// The word of an agent that is ready for the operator, paused or finished out of his
+    /// The word of an agent that is ready for the operator, waiting at startup, paused or finished out of his
     /// sight, or null. One that asks is ready by its thread, which is counted for itself.
     fn readyWord(self: *const Host, term: *const Term) ?Word {
         if (term.leaving) return null;
         const doing = self.wordOf(term);
-        if (doing == .paused or (doing == .ready and term.settled)) return doing;
+        if (doing == .waiting or doing == .paused or (doing == .ready and term.settled)) return doing;
         return null;
     }
 
@@ -3628,6 +3651,13 @@ const Host = struct {
             self.orphans[i] = self.orphans[self.orphans_len];
         }
         for (self.terms) |term| {
+            if (term.startupDeadline()) |deadline| {
+                if (now() >= deadline) {
+                    term.waiting = true;
+                    term.since = wall();
+                    self.dirty = true;
+                }
+            }
             if (term.kill_at == 0 or now() < term.kill_at) continue;
             if (term.again) |again| if (again.group > 0) {
                 _ = c.kill(-again.group, .KILL);
@@ -3722,9 +3752,10 @@ const Host = struct {
         }
         if (self.client != null) at = @min(at, self.style_due);
         if (self.orphans_len > 0 or self.becoming != null) at = @min(at, now() + 200);
-        for (self.terms) |term| if (term.kill_at > 0) {
-            at = @min(at, term.kill_at);
-        };
+        for (self.terms) |term| {
+            if (term.startupDeadline()) |deadline| at = @min(at, deadline);
+            if (term.kill_at > 0) at = @min(at, term.kill_at);
+        }
         for (self.terms) |term| if (term.again) |again| {
             if (again.over) at = @min(at, now() + 20);
         };
@@ -3880,7 +3911,10 @@ const Host = struct {
                     }
                     @memcpy(term.session[0..session.len], session);
                     term.session_len = session.len;
-                    if (session.len > 0) term.held = true;
+                    if (session.len > 0) {
+                        term.held = true;
+                        term.waiting = false;
+                    }
                     self.dirty = true;
                 }
                 out.add("{}");
@@ -4007,7 +4041,7 @@ const Host = struct {
         handover.putNumber(&out, 0);
         // From here on the file is pairs of a name and a value, so that a later version adds
         // names and no positions: `term.<id>.<what>`.
-        handover.putNumber(&out, @intCast(self.terms.len * 5 + 9));
+        handover.putNumber(&out, @intCast(self.terms.len * 8 + 9));
         // What the store last said, so the row does not go to `?` and back.
         handover.put(&out, "overview");
         handover.put(&out, if (self.facts_failed) "" else self.facts_text);
@@ -4034,6 +4068,12 @@ const Host = struct {
             var key: [48]u8 = undefined;
             handover.put(&out, std.fmt.bufPrint(&key, "term.{d}.since", .{term.pty.id}) catch unreachable);
             handover.putNumber(&out, term.since);
+            handover.put(&out, std.fmt.bufPrint(&key, "term.{d}.opened", .{term.pty.id}) catch unreachable);
+            handover.putNumber(&out, term.opened);
+            handover.put(&out, std.fmt.bufPrint(&key, "term.{d}.held", .{term.pty.id}) catch unreachable);
+            handover.putNumber(&out, @intFromBool(term.held));
+            handover.put(&out, std.fmt.bufPrint(&key, "term.{d}.waiting", .{term.pty.id}) catch unreachable);
+            handover.putNumber(&out, @intFromBool(term.waiting));
             handover.put(&out, std.fmt.bufPrint(&key, "term.{d}.looked", .{term.pty.id}) catch unreachable);
             handover.putNumber(&out, @intFromBool(term.looked));
             handover.put(&out, std.fmt.bufPrint(&key, "term.{d}.visited", .{term.pty.id}) catch unreachable);
@@ -4230,6 +4270,9 @@ const Host = struct {
                 const what = parts.next() orelse continue;
                 for (self.terms) |term| {
                     if (term.pty.id != id) continue;
+                    if (std.mem.eql(u8, what, "opened")) term.opened = value;
+                    if (std.mem.eql(u8, what, "held")) term.held = value != 0;
+                    if (std.mem.eql(u8, what, "waiting")) term.waiting = value != 0;
                     if (std.mem.eql(u8, what, "since")) term.since = value;
                     if (std.mem.eql(u8, what, "looked")) term.looked = value != 0;
                     if (std.mem.eql(u8, what, "visited")) term.visited = @intCast(@max(value, 0));
@@ -4449,11 +4492,7 @@ const Host = struct {
             if (self.covered() or term.workspace != active.workspace or term.leaving or n == cells.len) continue;
             cells[n] = .{
                 .name = self.nameOf(term),
-                .mark = switch (self.wordOf(term)) {
-                    .asked, .paused, .ready => .ready,
-                    .working => .moving,
-                    .idle, .none => .none,
-                },
+                .mark = self.wordOf(term).mark(),
                 .guessed = guessing(term),
                 .here = term == active,
             };

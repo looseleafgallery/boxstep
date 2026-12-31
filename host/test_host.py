@@ -3427,6 +3427,7 @@ while read line; do [ "$line" = exit ] && exit; echo "heard-$line"; done
         w.until(" > go to agent →")
         w.type(RIGHT)
         w.until(edge(" work  sh [dev]", ""))
+        w.until(edge(" work  sh [● dev]", "1"))
 
     # ---- a new session for an agent (BOX-22)
 
@@ -3624,6 +3625,46 @@ while read line; do [ "$line" = exit ] && exit; echo "heard-$line"; done
         w.until(edge(" work [sh] dev  sh", ""))
         w.type(ALT + b"b")  # back still knows the terminal
         w.until(edge(" work  sh [dev] sh", ""))
+
+    def test_a_restarted_agent_waits_for_its_own_first_hook(self):
+        w = self.running()
+        self.harness('echo "Trust this folder?"; read answer')
+        w.type(ALT + b"s")
+        w.until("restart dev?")
+        w.type(RIGHT + b"\r")
+        w.until("Trust this folder?")
+        w.until(edge(" work  sh [dev] sh", ""))
+        w.until(edge(" work  sh [● dev] sh", "1"))
+        w.type(b"no\n")
+        w.until("dev ended and did not start again")
+        self.gone([1, 3])
+        self.assertNotIn("●", w.later(0.3)[-1])
+
+    def test_an_agent_waiting_for_its_first_hook_can_be_found_from_its_row(self):
+        self.harness('echo "Trust this folder?"; read answer')
+        self.idle("s1", "dev", self.work, "work")
+        w = self.window()
+        w.until("ready$")
+        self.agents_view(w)
+        w.until("s start")
+        w.type(b"s")
+        w.until("s restart")
+        self.assertNotIn("waiting", "\n".join(w.later(0.5)))
+        rows = w.until("waiting")
+        self.assertIn("ready for you", "\n".join(rows))
+        self.assertTrue(rows[-1].endswith(" 1"), rows[-1])
+        w.type(ALT + b"n")
+        w.until("dev waiting  1/1")
+        w.type(ALT_RIGHT)
+        w.until("Trust this folder?")
+        w.until(edge(" work  sh [● dev]", "1"))
+        self.ctl("agent", "2", "new")
+        w.until(edge(" work  sh [dev]", ""))
+        self.ctl("status", "2", "new", "working")
+        w.until(edge(" work  sh [○ dev]", ""))
+        self.ctl("agent", "2")
+        w.until(edge(" work  sh [dev]", ""))
+        self.assertNotIn("●", w.later(0.3)[-1])
 
     def test_s_on_an_agent_with_no_session_starts_it_and_he_stays_on_its_row(self):
         self.harness()
