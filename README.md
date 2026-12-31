@@ -173,3 +173,43 @@ follow acknowledgement and replies, including after a restart.
 See [consultations](docs/consultations.md) for a worked example. To follow
 live activity in the read-only desktop preview, run
 `go run ./cmd/boxstep-desktop --live` from the checkout in an operator shell.
+
+## Automatic code review
+
+Run this from an operator shell in a trusted, clean Git worktree on a feature
+branch. Sign in to both CLIs first. Each turn starts a fresh process using
+your local accounts and permissions. Claude Code needs permission to edit,
+test and commit in print mode. Codex needs support for read-only execution
+and structured output. Each turn can incur usage charges.
+
+```sh
+boxstep review start "Fix the empty search results page" --max-revisions 2
+```
+
+Claude Code implements the task and commits locally. Codex reviews the full
+change from the starting commit. If it finds problems, Boxstep sends the
+findings back to Claude Code and asks Codex to review the result again.
+The default allows two fixes and up to three reviews. A clean review stops
+the loop early. A zero limit still permits the initial implementation.
+
+To review existing commits without making edits, give the starting revision
+and a zero limit. This only needs Codex.
+
+```sh
+boxstep review start "Check empty search results" --base main --max-revisions 0
+```
+
+The command stays in the foreground. In another terminal in the same
+worktree, use `boxstep review status` for the run ID, commits and findings.
+Use `boxstep review cancel ID` or Ctrl+C to stop. Inspect any partial work.
+After a failed turn, `boxstep review retry ID` resumes from the last clean
+checkpoint if the branch and commit still match.
+
+For `awaiting_approval`, inspect the diff and tests, then run
+`boxstep review approve ID FULL_COMMIT` and type `approve`. For
+`limit_reached`, inspect the remaining findings. Cancel and address them
+manually, or explicitly add `--accept-findings` to approve with them open.
+Approval records your decision locally. Boxstep never pushes or merges.
+
+See the [review contract](core/CARD.md#automatic-code-review) for recovery,
+storage and permission boundaries.

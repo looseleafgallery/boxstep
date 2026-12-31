@@ -1,6 +1,8 @@
 # boxstep handoff
 
-Updated 2026-12-31T15:10Z.
+Updated 2026-12-31T15:15Z.
+
+- **BOX-40**. Run automatic code review from a feature branch. See README and core/CARD.md.
 
 - **BOX-25**. Agents that have not reported a session after five seconds appear as waiting. See host/HANDOFF.md.
 
