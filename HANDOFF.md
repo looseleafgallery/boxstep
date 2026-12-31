@@ -1,6 +1,8 @@
 # boxstep handoff
 
-Updated 2026-12-30T15:46Z.
+Updated 2026-12-31T15:10Z.
+
+- **BOX-25**. Agents that have not reported a session after five seconds appear as waiting. See host/HANDOFF.md.
 
 - **BOX-43**. The terminal host reloads keybindings.yaml with its style settings. See host/src/keybindings.example.yaml for defaults and host/README.md for collision and reload behavior.
 
