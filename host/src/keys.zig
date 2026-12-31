@@ -37,62 +37,201 @@ pub const Key = enum {
     up,
     /// Look back through what scrolled away.
     look,
-    /// The keys page.
     page,
-    /// alt+/: the next key acts as if alt were held.
     prefix,
 };
 
-/// The keys page's two columns, in the footer's words. Its own key is not there: he is on it.
-pub const named = [_][2][]const u8{
-    .{ "i threads", "k pin" },
-    .{ "1 agents", "c shell" },
-    .{ "n next", "a agent" },
-    .{ "b back", "s restart" },
-    .{ "q e terminals", "x close" },
-    .{ "v up", "r rename" },
-    .{ "\u{2192} go to", "\u{2191} look back" },
+pub const InList = enum { pin, restart, find };
+pub const OnCard = enum { pin, discuss, drop };
+
+const right = 128;
+const up_arrow = 129;
+const left = 130;
+const down_arrow = 131;
+const chars = "abcdefghijklmnopqrstuvwxyz0123456789/?.,;-=";
+
+pub const Map = struct {
+    global: std.enums.EnumArray(Key, u8) = .init(.{
+        .threads = 'i',
+        .agents = '1',
+        .agent = 'a',
+        .back = 'b',
+        .before = 'q',
+        .after = 'e',
+        .next = 'n',
+        .go = right,
+        .pin = 'k',
+        .shell = 'c',
+        .close = 'x',
+        .rename = 'r',
+        .restart = 's',
+        .up = 'v',
+        .look = up_arrow,
+        .page = '?',
+        .prefix = '/',
+    }),
+    list: std.enums.EnumArray(InList, u8) = .init(.{ .pin = 'k', .restart = 's', .find = '/' }),
+    card: std.enums.EnumArray(OnCard, u8) = .init(.{ .pin = 'k', .discuss = 'c', .drop = 'd' }),
 };
-pub const how = "hold alt (option), or press alt+/ first";
 
-pub const Found = struct { key: Key, len: usize };
+// One event loop owns the host. Input and rendering always see the same complete map.
+pub var active: Map = .{};
 
-// INVARIANT: BOX-18 AC6. `p` and `t` are never here: alt+p and alt+t are Claude Code's.
-fn letter(byte: u8) ?Key {
-    return switch (byte) {
-        'i' => .threads,
-        '1' => .agents,
-        'a' => .agent,
-        // Some emulators send option+left as alt+b: there it is back too.
-        'b' => .back,
-        'q' => .before,
-        'e' => .after,
-        'n' => .next,
-        'k' => .pin,
-        'c' => .shell,
-        'x' => .close,
-        'r' => .rename,
-        's' => .restart,
-        'v' => .up,
-        '?' => .page,
-        // INVARIANT: alt+f is only ever alt+right: some emulators send option+right as it.
-        'f' => .go,
-        else => null,
+fn lookup(comptime E: type, map: std.enums.EnumArray(E, u8), code: u8) ?E {
+    if (code == 0) return null;
+    for (std.enums.values(E)) |action| {
+        const bound = map.get(action);
+        // Option+Right is often encoded as Alt+f.
+        if (bound == code or (bound == right and code == 'f')) return action;
+    }
+    return null;
+}
+
+pub fn inList(byte: u8) ?InList {
+    return lookup(InList, active.list, byte);
+}
+
+pub fn onCard(byte: u8) ?OnCard {
+    return lookup(OnCard, active.card, byte);
+}
+
+pub fn symbol(code: u8) []const u8 {
+    if (code == right) return "→";
+    if (code == up_arrow) return "↑";
+    if (code == down_arrow) return "↓";
+    if (code == left) return "←";
+    for (chars, 0..) |ch, i| if (ch == code) return chars[i..][0..1];
+    return "";
+}
+
+/// Constant slices for footer rows that outlive their builder.
+pub fn hint(code: u8, comptime label: []const u8) ?[]const u8 {
+    if (code == 0) return null;
+    inline for (chars) |ch| if (code == ch) return &[_]u8{ch} ++ " " ++ label;
+    return switch (code) {
+        right => "→ " ++ label,
+        left => "← " ++ label,
+        up_arrow => "↑ " ++ label,
+        down_arrow => "↓ " ++ label,
+        else => unreachable,
     };
 }
 
-const Arrow = struct { []const u8, Key };
-/// Right and up with alt held, as the emulators send them. Alt+left and alt+down are not keys
-/// of boxstep's.
-const with_alt = [_]Arrow{
-    .{ "\x1b[1;3C", .go },   .{ "\x1b\x1b[C", .go },   .{ "\x1b\x1bOC", .go },
-    .{ "\x1b[1;3A", .look }, .{ "\x1b\x1b[A", .look }, .{ "\x1b\x1bOA", .look },
+const Context = enum { global, list, card };
+const Issue = struct {
+    line: usize,
+    why: []const u8,
+    action: []const u8 = "",
+    other: []const u8 = "",
 };
-const alone = [_]Arrow{ .{ "\x1b[C", .go }, .{ "\x1bOC", .go }, .{ "\x1b[A", .look }, .{ "\x1bOA", .look } };
+pub const Result = union(enum) { map: Map, issue: Issue };
+
+fn assign(comptime E: type, map: *std.enums.EnumArray(E, u8), seen: *std.enums.EnumSet(E), name: []const u8, raw: []const u8, line: usize) ?Issue {
+    const action = std.meta.stringToEnum(E, name) orelse return .{ .line = line, .why = "unknown action" };
+    if (seen.contains(action)) return .{ .line = line, .why = "duplicate action", .action = @tagName(action) };
+    seen.insert(action);
+    if (std.mem.eql(u8, raw, "none")) {
+        map.set(action, 0);
+        return null;
+    }
+    var value = raw;
+    if (E == Key) {
+        if (!std.mem.startsWith(u8, raw, "alt+")) return .{ .line = line, .why = "expected alt+key or none" };
+        value = raw[4..];
+    }
+    const code: u8 = if (value.len == 1 and std.mem.indexOfScalar(u8, chars, value[0]) != null)
+        value[0]
+    else if (E == Key and action != .prefix and std.mem.eql(u8, value, "right"))
+        right
+    else if (E == Key and action != .prefix and std.mem.eql(u8, value, "up"))
+        up_arrow
+    else if (E == Key and action != .prefix and std.mem.eql(u8, value, "left"))
+        left
+    else if (E == Key and action != .prefix and std.mem.eql(u8, value, "down"))
+        down_arrow
+    else
+        return .{ .line = line, .why = "unsupported key", .action = @tagName(action) };
+    map.set(action, code);
+    return null;
+}
+
+fn conflict(comptime E: type, map: std.enums.EnumArray(E, u8), context: []const u8) ?Issue {
+    for (std.enums.values(E)) |a| {
+        const code = map.get(a);
+        if (code == 0) continue;
+        const other = lookup(E, map, if (code == right) 'f' else code) orelse unreachable;
+        if (other != a) return .{ .line = 0, .why = context, .action = @tagName(a), .other = @tagName(other) };
+    }
+    return null;
+}
+
+/// A small YAML subset: two-level block mappings, simple scalars and comments.
+/// Validate the final map so swapping two actions never depends on line order.
+pub fn parse(text: []const u8) Result {
+    var map: Map = .{};
+    var context: ?Context = null;
+    var sections: std.enums.EnumSet(Context) = .{};
+    var globals: std.enums.EnumSet(Key) = .{};
+    var lists: std.enums.EnumSet(InList) = .{};
+    var cards: std.enums.EnumSet(OnCard) = .{};
+    var lines = std.mem.splitScalar(u8, text, '\n');
+    var line: usize = 0;
+    while (lines.next()) |raw| {
+        line += 1;
+        const end = std.mem.indexOfScalar(u8, raw, '#') orelse raw.len;
+        if (end < raw.len and end > 0 and raw[end - 1] != ' ') return .{ .issue = .{ .line = line, .why = "space required before comment" } };
+        const part = std.mem.trimEnd(u8, raw[0..end], " \r");
+        if (part.len == 0) continue;
+        const invalid: Result = .{ .issue = .{ .line = line, .why = "expected section or two-space action: key" } };
+        if (part[0] != ' ') {
+            if (part[part.len - 1] != ':') return invalid;
+            const section = std.meta.stringToEnum(Context, part[0 .. part.len - 1]) orelse return .{ .issue = .{ .line = line, .why = "unknown context" } };
+            if (sections.contains(section)) return .{ .issue = .{ .line = line, .why = "duplicate context" } };
+            sections.insert(section);
+            context = section;
+            continue;
+        }
+        if (!std.mem.startsWith(u8, part, "  ")) return invalid;
+        const colon = std.mem.indexOf(u8, part, ": ") orelse return invalid;
+        const name = part[2..colon];
+        var value = std.mem.trim(u8, part[colon + 2 ..], " ");
+        if (value.len >= 2 and (value[0] == '"' or value[0] == '\'') and value[0] == value[value.len - 1]) value = value[1 .. value.len - 1];
+        const issue = switch (context orelse return invalid) {
+            .global => assign(Key, &map.global, &globals, name, value, line),
+            .list => assign(InList, &map.list, &lists, name, value, line),
+            .card => assign(OnCard, &map.card, &cards, name, value, line),
+        };
+        if (issue) |why| return .{ .issue = why };
+    }
+    if (conflict(Key, map.global, "global collision") orelse conflict(InList, map.list, "list collision") orelse conflict(OnCard, map.card, "card collision")) |why| return .{ .issue = why };
+    return .{ .map = map };
+}
+
+pub const Found = struct { key: Key, len: usize };
+
+fn letter(byte: u8) ?Key {
+    if (byte >= 128) return null;
+    return lookup(Key, active.global, byte);
+}
+
+const Arrow = struct { []const u8, u8 };
+const with_alt = [_]Arrow{
+    .{ "\x1b[1;3C", right },      .{ "\x1b\x1b[C", right },      .{ "\x1b\x1bOC", right },
+    .{ "\x1b[1;3A", up_arrow },   .{ "\x1b\x1b[A", up_arrow },   .{ "\x1b\x1bOA", up_arrow },
+    .{ "\x1b[1;3D", left },       .{ "\x1b\x1b[D", left },       .{ "\x1b\x1bOD", left },
+    .{ "\x1b[1;3B", down_arrow }, .{ "\x1b\x1b[B", down_arrow }, .{ "\x1b\x1bOB", down_arrow },
+};
+const alone = [_]Arrow{
+    .{ "\x1b[C", right }, .{ "\x1bOC", right }, .{ "\x1b[A", up_arrow },   .{ "\x1bOA", up_arrow },
+    .{ "\x1b[D", left },  .{ "\x1bOD", left },  .{ "\x1b[B", down_arrow }, .{ "\x1bOB", down_arrow },
+};
 
 fn arrow(bytes: []const u8, known: []const Arrow) ?Found {
     for (known) |one| {
-        if (std.mem.startsWith(u8, bytes, one[0])) return .{ .key = one[1], .len = one[0].len };
+        if (std.mem.startsWith(u8, bytes, one[0])) {
+            const key = lookup(Key, active.global, one[1]) orelse return null;
+            return .{ .key = key, .len = one[0].len };
+        }
     }
     return null;
 }
@@ -102,14 +241,13 @@ fn arrow(bytes: []const u8, known: []const Arrow) ?Found {
 pub fn held(bytes: []const u8, prefixed: bool) ?Found {
     if (bytes.len == 0) return null;
     if (prefixed) {
-        if (letter(bytes[0])) |key| return .{ .key = key, .len = 1 };
+        if (letter(bytes[0])) |key| return if (key == .prefix) null else .{ .key = key, .len = 1 };
         if (arrow(bytes, &alone)) |found| return found;
     }
     if (bytes[0] != 0x1b or bytes.len < 2) return null;
     if (arrow(bytes, &with_alt)) |found| return found;
     // INVARIANT: BOX-18 AC4. There is no second layer: the prefix after the prefix is no key.
-    if (bytes[1] == '/') return if (prefixed) null else .{ .key = .prefix, .len = 2 };
-    if (letter(bytes[1])) |key| return .{ .key = key, .len = 2 };
+    if (letter(bytes[1])) |key| return if (key == .prefix and prefixed) null else .{ .key = key, .len = 2 };
     return null;
 }
 
@@ -127,36 +265,12 @@ pub fn bare(bytes: []const u8) Typed {
         .{ "\x1b[5~", .page_up }, .{ "\x1b[6~", .page_down }, .{ "\r", .in },
     };
     for (known) |one| {
-        if (std.mem.startsWith(u8, bytes, one[0])) return .{ .key = one[1], .len = one[0].len };
+        if (std.mem.startsWith(u8, bytes, one[0])) {
+            return .{ .key = one[1], .len = one[0].len };
+        }
     }
     if (bytes.len == 1 and bytes[0] == 0x1b) return .{ .key = .out, .len = 1 };
     return .{ .key = .other, .len = length(bytes) };
-}
-
-/// A list's own letters, while it is not typing on its find line.
-/// INVARIANT: BOX-14 AC13, BOX-22 AC4. The keys that pin and restart are the letters that do so with alt held.
-pub const InList = enum { pin, restart, find };
-
-pub fn inList(byte: u8) ?InList {
-    return switch (byte) {
-        'k' => .pin,
-        's' => .restart,
-        '/' => .find,
-        else => null,
-    };
-}
-
-/// A card's own letters, while no line on it is open.
-/// INVARIANT: BOX-15 AC10. The key that pins is the letter that pins with alt held.
-pub const OnCard = enum { pin, discuss, drop };
-
-pub fn onCard(byte: u8) ?OnCard {
-    return switch (byte) {
-        'k' => .pin,
-        'c' => .discuss,
-        'd' => .drop,
-        else => null,
-    };
 }
 
 /// How many bytes the one key at the start of `bytes` is: a character, or an escape sequence.
@@ -212,7 +326,7 @@ test "what is the program's" {
     try std.testing.expect(held("\x1b", false) == null); // escape by itself
     try std.testing.expect(held("n", false) == null); // a bare letter
     try std.testing.expect(held("\x02", false) == null); // ctrl-b
-    try std.testing.expect(held("\x1bp", false) == null); // alt+p and alt+t are never taken
+    try std.testing.expect(held("\x1bp", false) == null); // alt+p and alt+t pass through by default
     try std.testing.expect(held("\x1bt", false) == null);
     try std.testing.expect(held("\x1b[A", false) == null); // an arrow
     try std.testing.expect(held("\x1b[C", false) == null); // right, with no alt
@@ -263,4 +377,34 @@ test "one key's bytes" {
     try std.testing.expectEqual(@as(usize, 3), length("\x1bOPq"));
     try std.testing.expectEqual(@as(usize, 2), length("\x1bzq"));
     try std.testing.expectEqual(@as(usize, 1), length("\x1b"));
+}
+
+test "partial overrides, swaps, prefix and unbinding" {
+    defer active = .{};
+    active = parse("global:\n  agent: alt+s\n  restart: alt+a\n  prefix: alt+m\n  close: none\nlist:\n  find: f\ncard:\n  discuss: f\n").map;
+    try std.testing.expectEqual(Key.agent, held("\x1bs", false).?.key);
+    try std.testing.expectEqual(Key.restart, held("a", true).?.key);
+    try std.testing.expectEqual(Key.prefix, held("\x1bm", false).?.key);
+    try std.testing.expect(held("\x1b/", false) == null and held("\x1bx", false) == null);
+    try std.testing.expect(inList('f') == .find and onCard('f') == .discuss and onCard('c') == null);
+    try std.testing.expectEqualStrings("f find", hint(active.list.get(.find), "find").?);
+}
+
+test "reject duplicate keys, aliases, actions, and malformed settings" {
+    for ([_][]const u8{ "global:\n  agent: alt+s", "global:\n  agent: alt+f", "list:\n  find: k", "card:\n  drop: d\n  drop: none", "global:\n  agent: ctrl+x", "global:\n  prefix: alt+up", "oops:", "  bind: x", "list:\n  unknown: x" }) |input| {
+        try std.testing.expect(parse(input) == .issue);
+    }
+}
+
+test "example is exactly the built-in map" {
+    try std.testing.expectEqualDeep(Map{}, parse(@embedFile("keybindings.example.yaml")).map);
+}
+
+test "arrow remap handles prefix, modified CSI and option alias release" {
+    defer active = .{};
+    active = parse("global:\n  before: alt+left\n  go: none\n  agent: alt+f").map;
+    try std.testing.expect(held("\x1b[1;3D", false).?.key == .before);
+    try std.testing.expect(held("\x1bOD", true).?.key == .before);
+    try std.testing.expect(held("\x1b[1;3C", false) == null);
+    try std.testing.expect(held("\x1bf", false).?.key == .agent);
 }

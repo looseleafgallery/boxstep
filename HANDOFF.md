@@ -1,6 +1,8 @@
 # boxstep handoff
 
-Updated 2026-12-29T15:40Z.
+Updated 2026-12-30T15:46Z.
+
+- **BOX-43**. The terminal host reloads keybindings.yaml with its style settings. See host/src/keybindings.example.yaml for defaults and host/README.md for collision and reload behavior.
 
 - **BOX-39**. Operator requests use a temporary terminal and a separate workspace grant. See README and core/CARD.md for delivery and approval semantics.
 

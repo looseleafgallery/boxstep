@@ -128,6 +128,27 @@ boxstep identity set sentinel review --confirm REVISION
 If the role itself changed, inspect `boxstep binding sentinel --json` and
 review the [launch binding](core/CARD.md#launch-bindings) before accepting it.
 
+## Keyboard shortcuts
+
+To put terminal navigation under your left hand, save this as
+`keybindings.yaml` in the Boxstep config directory.
+
+```yaml
+global:
+  before: alt+a
+  after: alt+d
+  up: alt+w
+  agent: alt+q
+list:
+  find: f
+```
+
+**Alt+A / Alt+D** switch terminals, **Alt+W** opens the current agent's
+view and **Alt+Q** starts a new agent. In lists, **F** starts a search.
+Press **Alt+?** to see the current map. Changes apply while the host runs.
+Delete the file to restore defaults. See the [full example](host/src/keybindings.example.yaml)
+and [binding rules](host/README.md#custom-keybindings).
+
 ## Optional collaboration settings
 
 Use the workspace name shown in the host and actual instance handles.

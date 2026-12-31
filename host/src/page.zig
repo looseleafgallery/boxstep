@@ -24,10 +24,25 @@ pub fn draw(cells: []Cell, cols: usize) void {
     const rows = cells.len / cols;
     put(cells, cols, 0, 1, "keys", .title);
     for (0..cols) |col| put(cells, cols, 1, col, rule, .rule);
-    put(cells, cols, 2, 1, keys.how, .frame);
-    for (keys.named, 3..) |pair, row| {
-        put(cells, cols, row, 1, pair[0], .text);
-        put(cells, cols, row, second, pair[1], .text);
+    const map = keys.active.global;
+    var buf: [96]u8 = undefined;
+    const how = if (map.get(.prefix) == 0) "hold alt (option)" else std.fmt.bufPrint(&buf, "hold alt (option), or press alt+{s} first", .{keys.symbol(map.get(.prefix))}) catch unreachable;
+    put(cells, cols, 2, 1, how, .frame);
+    const prev = keys.symbol(map.get(.before));
+    const next = keys.symbol(map.get(.after));
+    const terminals = std.fmt.bufPrint(&buf, "{s} {s} terminals", .{ prev, next }) catch unreachable;
+    const pairs = [_][2]?[]const u8{
+        .{ keys.hint(map.get(.threads), "threads"), keys.hint(map.get(.pin), "pin") },
+        .{ keys.hint(map.get(.agents), "agents"), keys.hint(map.get(.shell), "shell") },
+        .{ keys.hint(map.get(.next), "next"), keys.hint(map.get(.agent), "agent") },
+        .{ keys.hint(map.get(.back), "back"), keys.hint(map.get(.restart), "restart") },
+        .{ if (prev.len == 0) keys.hint(map.get(.after), "next terminal") else if (next.len == 0) keys.hint(map.get(.before), "prev terminal") else terminals, keys.hint(map.get(.close), "close") },
+        .{ keys.hint(map.get(.up), "up"), keys.hint(map.get(.rename), "rename") },
+        .{ keys.hint(map.get(.go), "go to"), keys.hint(map.get(.look), "look back") },
+    };
+    for (pairs, 3..) |pair, row| {
+        put(cells, cols, row, 1, pair[0] orelse "", .text);
+        put(cells, cols, row, second, pair[1] orelse "", .text);
     }
     @memset(cells[(rows - 1) * cols ..][0..cols], look.blank);
     put(cells, cols, rows - 1, 1, back, .keys);
