@@ -1,6 +1,8 @@
 # Claude Code adapter handoff
 
-Updated 2026-12-28T15:11Z.
+Updated 2026-12-31T15:15Z.
+
+- **BOX-40**. implement_review uses a fresh print-mode process with existing permissions. See core/test_review.py for the offline stand-in.
 
 - **BOX-33**. The adapter declares repo.read support for portable previews. Actual permissions remain session-specific.
 

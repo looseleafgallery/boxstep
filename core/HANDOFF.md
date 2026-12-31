@@ -1,6 +1,8 @@
 # Inbox handoff
 
-Updated 2026-12-29T15:40Z.
+Updated 2026-12-31T15:15Z.
+
+- **BOX-40**. review.py checkpoints the foreground loop. Run python3 -m unittest core.test_review for offline Git, harness and terminal coverage.
 
 - **BOX-39**. Operator requests use a temporary terminal and a separate workspace grant. See README and core/CARD.md for delivery and approval semantics.
 

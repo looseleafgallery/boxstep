@@ -12,6 +12,7 @@ Usage:
   boxstep hook ADAPTER        a harness adapter's hook entry: its hook input on stdin
   boxstep item-hash HANDLE N [--version V]
                               the hash of thread N's headline in HANDLE's instance
+  boxstep review --help          run a bounded local implementation and review loop
   boxstep consult --help         exchange messages with a permitted instance in this workspace
   boxstep propose [--thread N]   a new thread from a JSON item on stdin; prints its number.
                                  With --thread, a new version of one not yet ruled on
@@ -1559,6 +1560,14 @@ def cmd_pin(verb, handle, number=None):
 
 
 def main(argv):
+    if argv[:1] == ["review"]:
+        import review
+        mods = adapters()
+        try:
+            return review.command(argv[1:], mods, first(mods, "caller_session", os.environ)[0])
+        except (threads.Refused, OSError, ValueError, review.sqlite3.Error) as error:
+            print("review: %s" % error, file=sys.stderr)
+            return 3
     if len(argv) == 2 and argv[0] == "request":
         if first(adapters(), "caller_session", os.environ)[0]:
             return refused("only the operator can compose a request")

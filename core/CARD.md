@@ -804,3 +804,50 @@ Overview and exchange detail include `delivery` for the original request.
 It is `queued` until explicitly `acknowledged`, independent of later replies
 and conversation state. Pickup requires polling. Reopen a conversation by
 its existing key after restarting either participant.
+
+## Automatic code review
+
+`boxstep review` is an operator CLI workflow. It launches independent
+noninteractive harness processes and leaves ad hoc consultations, roster
+sessions, threads and rulings alone. It uses the current worktree and the
+harnesses' own configuration. The implementation prompt requests local
+commits only. The reviewer runs in a read-only sandbox. Boxstep grants no
+extra tool permissions. Use a trusted checkout and restrict the writer's
+permissions accordingly. Local approval is a record, not a Git access control.
+
+- `start TASK [--base REF] [--max-revisions N]` requires a clean named
+  branch other than main or master. The default base is the initial HEAD.
+  An explicit base must be an ancestor with a nonempty diff and skips the
+  initial implementation. The default N is 2. N must be nonnegative.
+- The runner checks the branch, clean tree and expected HEAD between turns.
+  An implementation must advance HEAD without merging and leave a nonempty
+  change from the base. Each review uses both full commit IDs. The reviewer
+  must return `clean` with no findings or `changes_requested` with a nonempty
+  array of nonblank strings. A successful revision consumes one unit of N.
+  Review always follows the last allowed revision.
+- `status` returns the most recent run in this worktree. `show ID` retrieves
+  a specific run. Version 1 JSON includes the task, branch, base and head,
+  adapter names, phase, state, revision count and limit, implementation
+  summaries, per-commit reviews, errors and any approval. Progress goes to
+  stderr. Start and retry exit 3 on failure or cancellation. Inspect the
+  returned state even on exit 0. Neither a clean review nor reaching the
+  limit grants approval.
+- `retry ID` runs the failed phase again. A runner that died without saving
+  a failure can be retried once its worktree lock is free. Check for orphaned
+  harness processes first. Dirty or moved worktrees are refused. To preserve
+  a partial change, inspect and commit it yourself, cancel the old run and
+  start a new review with its original base. No reset or rollback is performed.
+- `cancel ID` closes an unapproved run. The foreground runner polls for
+  cancellation during each turn and terminates the child process group.
+  A late result cannot overwrite cancellation.
+- `approve ID FULL_COMMIT [--accept-findings]` checks the reviewed HEAD
+  before and after terminal confirmation. Only `awaiting_approval` and
+  `limit_reached` qualify. The latter requires the flag. Approval stores
+  the commit, time and whether findings were accepted. Approval and
+  cancellation are final.
+- The local store is `reviews/v1.sqlite3` under the Boxstep state directory.
+  A lock named for the worktree path serializes runners. One unfinished run
+  is allowed per worktree. Task text and model replies persist in plaintext.
+  Indexed callers identified by their harness and children carrying
+  `BOXSTEP_REVIEW_RUN` cannot issue review commands. As with the other local
+  commands, processes running as the same OS user share a trust boundary.

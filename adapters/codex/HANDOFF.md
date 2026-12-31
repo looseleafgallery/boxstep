@@ -1,6 +1,8 @@
 # Codex adapter handoff
 
-Updated 2026-12-29T01:07Z.
+Updated 2026-12-31T15:15Z.
+
+- **BOX-40**. inspect_review reads the structured last message from an ephemeral read-only run. See core/test_review.py for the offline stand-in.
 
 BOX-37. See README for operator setup. Run `python3 -m unittest adapters/codex/test_codex.py`
 after building the consultation helper. The TUI integration test is
